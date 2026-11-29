@@ -17,6 +17,7 @@ import {
   LAST_HOUR,
   LAST_MINUTE,
   LAST_SECOND,
+  MAX_YEAR,
   MILLISECONDS_PER_SECOND,
   MINUTES_PER_HOUR,
   MONTHS_PER_YEAR,
@@ -59,7 +60,8 @@ function checkFields(kind: CalendarKind, fields: CalendarFields): void {
   const timeFields = ['hour', 'minute', 'second'] as const;
   if (timeFields.some((field) => present(field) !== has.time) || (!has.time && present('fractionalSecond')))
     invalidValue(kind, 'needs exactly its own time fields');
-  if (has.year && !Number.isSafeInteger(fields.year)) invalidValue(kind, 'needs a year that is a safe integer');
+  if (has.year && !inRange(fields.year, -MAX_YEAR, MAX_YEAR))
+    invalidValue(kind, `needs a year within ${MAX_YEAR} of zero`);
   if (has.month && !inRange(fields.month, 1, MONTHS_PER_YEAR)) invalidValue(kind, 'needs a month from 1 to 12');
   if (has.day && !inRange(fields.day, 1, daysInMonth(fields.year, fields.month ?? 1)))
     invalidValue(kind, 'needs a day that exists in its month');
@@ -104,7 +106,7 @@ function checkTime(kind: CalendarKind, fields: CalendarFields): void {
 export class XMLGregorianCalendar<K extends CalendarKind = CalendarKind> {
   /** The type, such as `XS.date`. */
   readonly xmlSchemaType: AtomicType<K>;
-  /** The year, any safe integer; year 0 is 1 BCE, as XML Schema 1.1 counts. */
+  /** The year, within 2147483647 (2^31 - 1) of zero; year 0 is 1 BCE, as XML Schema 1.1 counts. */
   readonly year: Field<K, YearKind, number>;
   /** The month, 1 to 12. */
   readonly month: Field<K, MonthKind, number>;

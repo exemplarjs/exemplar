@@ -1,7 +1,7 @@
 import { at, labels, parse } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
-import { ANY_KIND, ANY_NAME, Axis, NO_NAME, NodeKind, type XdmNode } from '@/index';
-import { nodeListOnAxis } from '@/internal';
+import { ANY_KIND, ANY_NAME, Axis, NameTable, NO_NAME, NodeKind, type XdmNode } from '@/index';
+import { AttributePool, nodeListOnAxis } from '@/internal';
 
 const document = parse('<a xmlns:p="urn:p" p:x="1" y="2"><b>t</b><c/></a>');
 const a = at(document, 0);
@@ -95,5 +95,14 @@ describe('nodeListOnAxis', () => {
         expect(nodeListOnAxis(node, axis, any)).toEqual([...node.axis(axis, any)]);
       }
     }
+  });
+
+  it('gives an attribute that belongs to no element only itself, on the axes that hold their start', () => {
+    const lone = new AttributePool(new NameTable()).attribute('id', '', 'a1');
+    for (const axis of [Axis.SELF, Axis.DESCENDANT_OR_SELF, Axis.ANCESTOR_OR_SELF])
+      expect(labels(lone.axis(axis)), axis).toEqual(['attribute id']);
+    for (const axis of [Axis.PARENT, Axis.ANCESTOR, Axis.CHILD, Axis.FOLLOWING, Axis.PRECEDING_SIBLING])
+      expect(labels(lone.axis(axis)), axis).toEqual([]);
+    expect(labels(lone.axis(Axis.SELF, { kind: NodeKind.ELEMENT, name: ANY_NAME }))).toEqual([]);
   });
 });

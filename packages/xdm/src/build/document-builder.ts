@@ -28,7 +28,7 @@ import { XdmBuildingHandler } from './sax-handler.ts';
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
 const { START_ELEMENT, END_ELEMENT, NEED_INPUT } = events.EventType;
 
-/** A few characters fewer than the markup and text a node usually takes, to size the tree's arrays from a string's length. */
+/** A few characters fewer than the markup and text a node usually takes, to size the tree's arrays from a document's length. */
 const CHARACTERS_PER_NODE = 22;
 
 /** The element a fragment is read inside, so that the reader takes its content as an element's. */
@@ -215,11 +215,13 @@ function documentNode(tree: Tree): XdmNode {
   return XdmNode.of(tree, ROOT_NODE);
 }
 
-/** How many nodes a source probably holds, when it is a string. */
+/** How many nodes a source probably holds, when it is given whole, as a string or as bytes. */
 function expectedNodes(source: Source): number | undefined {
-  const text = typeof source === 'string' ? source : sourceObjectOf(source)?.text;
-  if (text === undefined) return undefined;
-  return Math.ceil(text.length / CHARACTERS_PER_NODE);
+  const object = sourceObjectOf(source);
+  const whole = object === undefined ? source : (object.text ?? object.bytes);
+  if (typeof whole !== 'string' && !(whole instanceof Uint8Array)) return undefined;
+  // Bytes count as characters, which is too many beyond ASCII; the finished tree is trimmed.
+  return Math.ceil(whole.length / CHARACTERS_PER_NODE);
 }
 
 /** The system id a source names, which becomes the document's URI, or the base URI it gives, if any. */

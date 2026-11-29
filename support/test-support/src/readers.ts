@@ -1,39 +1,55 @@
-import { EventType, type StreamReader, XMLError, type XMLInputFactory } from '@exemplarjs/xml';
-import { StreamReaderDelegate } from '@exemplarjs/xml/filters';
+import { EVENT_TYPES, type ReaderLike } from './events.ts';
 
-/** A delegate that upper-cases text. */
-export class UpperCaseText extends StreamReaderDelegate {
-  override text(): string {
-    return super.text().toUpperCase();
+/** A class of objects with a `text()` method, such as a stream reader delegate, which a mixin can extend. */
+// eslint-disable-next-line typescript/no-explicit-any -- a mixin's base constructor must take `any[]`
+type TextReaderClass = abstract new (...args: any[]) => { text(): string };
+
+/** A delegate class that upper-cases text, made from the delegate class it extends, such as `StreamReaderDelegate`. */
+export function createUpperCaseTextDelegate<Delegate extends TextReaderClass>(Base: Delegate) {
+  abstract class UpperCaseText extends Base {
+    override text(): string {
+      return super.text().toUpperCase();
+    }
   }
+  return UpperCaseText as unknown as Delegate;
 }
 
 /** A cursor over a document, moved to its start tag number `index`, counting from 0. */
-export function readerAt(factory: XMLInputFactory, xml: string, index: number): StreamReader {
+export function readerAt<Reader extends ReaderLike>(
+  factory: { createStreamReader(source: string): Reader },
+  xml: string,
+  index: number
+): Reader {
   const reader = factory.createStreamReader(xml);
   let seen = -1;
-  while (reader.next() !== EventType.START_ELEMENT || ++seen < index);
+  while (reader.next() !== EVENT_TYPES.START_ELEMENT || ++seen < index);
   return reader;
 }
 
-/** The XMLError a call throws; fails when it throws nothing or something else. */
-export function errorOf(call: () => unknown): XMLError {
+/** A class of errors, such as `XMLError`, whose instances a test expects. */
+type ErrorClass<Raised extends Error> = abstract new (...args: never[]) => Raised;
+
+/** The error of a class a call throws; fails when it throws nothing or something else. */
+export function errorOf<Raised extends Error>(kind: ErrorClass<Raised>, call: () => unknown): Raised {
   try {
     call();
   } catch (error) {
-    if (error instanceof XMLError) return error;
+    if (error instanceof kind) return error;
     throw error;
   }
-  throw new Error('Expected an XMLError, but nothing was thrown');
+  throw new Error(`Expected an error of class ${kind.name}, but nothing was thrown`);
 }
 
-/** The XMLError an asynchronous call rejects with. */
-export async function asyncErrorOf(call: () => Promise<unknown>): Promise<XMLError> {
+/** The error of a class an asynchronous call rejects with. */
+export async function asyncErrorOf<Raised extends Error>(
+  kind: ErrorClass<Raised>,
+  call: () => Promise<unknown>
+): Promise<Raised> {
   try {
     await call();
   } catch (error) {
-    if (error instanceof XMLError) return error;
+    if (error instanceof kind) return error;
     throw error;
   }
-  throw new Error('Expected an XMLError, but nothing was thrown');
+  throw new Error(`Expected an error of class ${kind.name}, but nothing was thrown`);
 }

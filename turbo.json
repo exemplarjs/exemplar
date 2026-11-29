@@ -32,7 +32,13 @@
     "@exemplarjs/test-support#lint": { "dependsOn": ["@exemplarjs/xml#compile"], "outputLogs": "new-only" },
     // Root files that belong to no package.
     "//#lint:root": {
-      "inputs": [".github/**", "vitest.config.js", "vitest.browser.config.js", ".oxlintrc.json"],
+      "inputs": [
+        ".github/**",
+        "vitest.config.js",
+        "vitest.browser.config.js",
+        "vitest.integration.config.js",
+        ".oxlintrc.json"
+      ],
       "outputLogs": "new-only"
     }
   }

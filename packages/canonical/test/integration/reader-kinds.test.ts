@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { CARRIERS, CUT_SHORT, DROPPING, UNBALANCING } from '@exemplarjs/test-support';
-import { ErrorCode, XMLInputFactory } from '@exemplarjs/xml';
+import { CUT_SHORT, DROPPING, UNBALANCING, createFilterPlacements } from '@exemplarjs/test-support';
+import { ErrorCode, XMLInputFactory, type StreamReader } from '@exemplarjs/xml';
+import { createFilteredReader, StreamReaderDelegate, type StreamFilter } from '@exemplarjs/xml/filters';
 import { canonicalize } from '@/index';
+
+/** Where a filter sits: what holds it, and the filtered reader made from a cursor. */
+const FILTER_PLACEMENTS = createFilterPlacements<StreamReader, StreamReaderDelegate, StreamFilter>(
+  createFilteredReader,
+  createFilteredReader,
+  StreamReaderDelegate
+);
 
 /** The error a reader gives for CUT_SHORT. */
 const CUT = expect.objectContaining({ code: ErrorCode.WF_UNEXPECTED_END, line: 1, column: 22 }) as unknown;
@@ -11,24 +19,24 @@ const MISMATCH = expect.objectContaining({ code: ErrorCode.WF_END_TAG_MISMATCH }
 const factory = new XMLInputFactory();
 
 describe.each(DROPPING)('canonicalizing a reader behind a filter that drops %s', (_dropped, filter, xml, reads) => {
-  it.each(CARRIERS)('on %s, gives the form of the document without them', (_carrier, carry) => {
-    const reader = carry(factory.createStreamReader(xml), filter());
+  it.each(FILTER_PLACEMENTS)('on %s, gives the form of the document without them', (_placement, place) => {
+    const reader = place(factory.createStreamReader(xml), filter());
     expect(canonicalize(reader, { comments: true })).toBe(canonicalize(factory.createStreamReader(reads)));
   });
 });
 
 describe.each(UNBALANCING)('canonicalizing a reader behind a filter that drops %s', (_dropped, filter, xml) => {
-  it.each(CARRIERS)('on %s, fails as for a document whose tags do not match', (_carrier, carry) => {
-    expect(() => canonicalize(carry(factory.createStreamReader(xml), filter()))).toThrow(MISMATCH);
+  it.each(FILTER_PLACEMENTS)('on %s, fails as for a document whose tags do not match', (_placement, place) => {
+    expect(() => canonicalize(place(factory.createStreamReader(xml), filter()))).toThrow(MISMATCH);
   });
 });
 
 describe('canonicalize reading a reader over a document that is cut short', () => {
-  it.each(CARRIERS)(
+  it.each(FILTER_PLACEMENTS)(
     'behind a filter on %s, fails with the reader’s error, where the document ends',
-    (_carrier, carry) => {
+    (_placement, place) => {
       const [, filter] = DROPPING[0] as (typeof DROPPING)[number];
-      expect(() => canonicalize(carry(factory.createStreamReader(CUT_SHORT), filter()))).toThrow(CUT);
+      expect(() => canonicalize(place(factory.createStreamReader(CUT_SHORT), filter()))).toThrow(CUT);
     }
   );
 });

@@ -61,9 +61,12 @@ export class CursorLoader implements EntityListener {
         break;
       }
       case CHARACTERS:
-      case SPACE:
       case CDATA: {
         this.#builder.text(this.reader.text());
+        break;
+      }
+      // Whitespace in element content makes no text node as XDM builds a tree from an infoset.
+      case SPACE: {
         break;
       }
       default: {

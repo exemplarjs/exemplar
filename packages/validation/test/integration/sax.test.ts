@@ -55,9 +55,9 @@ describe('validating through SAX', () => {
     expect(characters).toEqual(['x']);
   });
 
-  it('reports no whitespace as ignorable without a validator', () => {
+  it('reports the same whitespace as ignorable without a validator, as the JDK does once it has read the DTD', () => {
     const ignorable: string[] = [];
     new SAXParser().parse(DOCUMENTS[0] as string, { ignorableWhitespace: (text) => ignorable.push(text) });
-    expect(ignorable).toEqual([]);
+    expect(ignorable).toEqual(['\n  ', '\n  ', '\n']);
   });
 });

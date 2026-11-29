@@ -1,10 +1,13 @@
 import { recorder } from '@test/helpers/recorder';
 import { describe, expect, it } from 'vitest';
-import { UpperCaseText } from '@exemplarjs/test-support';
+import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import { type EntityResolver, EventType, type ResolveRequest, XMLError, XMLInputFactory } from '@exemplarjs/xml';
 import { createFilteredReader, StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import { accessAllows, accessRefusedError, type Validator } from '@exemplarjs/xml/internal';
 import { type Attributes, type SAXHandler, SAXParser } from '@/index';
+
+/** A delegate that upper-cases text. */
+const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
 const BASE = 'http://example.org/docs/';
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
@@ -303,6 +306,15 @@ describe('SAXParser.parse (SAX2 ContentHandler)', () => {
     expect(calls('<a>\n  <b>x</b>\n</a>', factory, ['characters', 'ignorableWhitespace'])).toEqual([
       'ignorableWhitespace(\n  )',
       'characters(x)',
+      'ignorableWhitespace(\n)',
+    ]);
+  });
+
+  it('reports whitespace in the element content a DTD declares as ignorableWhitespace without validating, as the JDK does', () => {
+    const document = '<!DOCTYPE a [<!ELEMENT a (b*)><!ELEMENT b (#PCDATA)>]><a>\n  <b> </b>\n</a>';
+    expect(calls(document, new XMLInputFactory(), ['characters', 'ignorableWhitespace'])).toEqual([
+      'ignorableWhitespace(\n  )',
+      'characters( )',
       'ignorableWhitespace(\n)',
     ]);
   });

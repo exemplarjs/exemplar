@@ -67,8 +67,11 @@ describe('parseCalendarFields', () => {
     expect(parseCalendarFields('02024-01-01', 'date')).toBeUndefined();
   });
 
-  it('raises FODT0001 for a year beyond the safe integers', () => {
-    expect(codeOf(() => parseCalendarFields('9007199254740993-01-01', 'date'))).toBe('FODT0001');
+  it('raises FODT0001 for a year beyond 2^31 - 1 either side of zero', () => {
+    expect(parseCalendarFields('2147483647-01-01', 'date')?.year).toBe(2_147_483_647);
+    expect(parseCalendarFields('-2147483647-01-01', 'date')?.year).toBe(-2_147_483_647);
+    expect(codeOf(() => parseCalendarFields('2147483648-01-01', 'date'))).toBe('FODT0001');
+    expect(codeOf(() => parseCalendarFields('-2147483648-01-01', 'date'))).toBe('FODT0001');
   });
 
   it('allows February 29 only in leap years, but always in a gMonthDay', () => {

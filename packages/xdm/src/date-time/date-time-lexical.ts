@@ -14,7 +14,7 @@ import {
   MINUTES_PER_HOUR,
   MONTHS_PER_YEAR,
   safeCount,
-  safeYear,
+  checkYear,
   SECONDS_PER_DAY,
   SECONDS_PER_HOUR,
   SECONDS_PER_MINUTE,
@@ -150,7 +150,7 @@ export function parseCalendarFields(text: string, kind: CalendarKind): CalendarF
   const match = LEXICAL[kind].exec(text);
   if (match === null) return undefined;
   const groups = match.groups as LexicalGroups;
-  const year = groups.year === undefined ? undefined : safeYear(BigInt(groups.year));
+  const year = groups.year === undefined ? undefined : checkYear(BigInt(groups.year));
   const month = groups.month === undefined ? undefined : Number(groups.month);
   const day = groups.day === undefined ? undefined : Number(groups.day);
   if (day !== undefined && day > daysInMonth(year, month ?? 1)) return undefined;

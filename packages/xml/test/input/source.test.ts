@@ -146,6 +146,20 @@ describe('reading bytes as text', () => {
     expect(first + drain(text).join('')).toBe('<?xml version="1.0" encoding="ISO-8859-1"?><a/>');
   });
 
+  it('reads chunks that share one buffer, which the caller fills again for each', () => {
+    const doc = utf8('<?xml version="1.0" encoding="UTF-8"?><a>é</a>');
+    function* reused(size: number): Generator<Uint8Array> {
+      const buffer = new Uint8Array(size);
+      for (let start = 0; start < doc.length; start += size) {
+        const part = doc.subarray(start, start + size);
+        buffer.set(part);
+        yield buffer.subarray(0, part.length);
+      }
+    }
+    for (const size of [1, 2, 7, 64])
+      expect(decoded(reused(size))).toBe('<?xml version="1.0" encoding="UTF-8"?><a>é</a>');
+  });
+
   it('decodes a document shorter than four bytes, waiting for the end only while it may begin a wider form', () => {
     const waiting = openSource(utf8('<'), registry).text;
     expect(drain(waiting)).toEqual(['<']);
@@ -219,7 +233,7 @@ describe('reading bytes as text', () => {
     );
   });
 
-  it('gives the well-formed UTF-8 text when a decoder registered for UTF-8 fails on it', () => {
+  it('gives no text from a decoder registered for UTF-8 that fails without saying what it decoded', () => {
     const picky = (): Decoder => ({
       decode: (data?: Uint8Array) => {
         if (data?.includes(0x7e)) throw new TypeError('no tildes');
@@ -227,7 +241,7 @@ describe('reading bytes as text', () => {
       },
     });
     expect(decoded([utf8('<a>'), utf8('x~é</a>')], new DecoderRegistry({ 'utf-8': picky }))).toBe(
-      '<a>x~é</a>!ENCODING_INVALID_BYTES'
+      '<a>!ENCODING_INVALID_BYTES'
     );
   });
 

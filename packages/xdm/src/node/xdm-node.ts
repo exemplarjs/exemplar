@@ -1,16 +1,21 @@
 import { QName } from '@exemplarjs/xml';
-import { ANY_NODE, Axis, type NodeName, type NodeTest } from '@/axes/axis';
+import { isAllWhitespace } from '@exemplarjs/xml/internal';
+import { ANY_NODE, Axis, type NodeName, type NodeTest, passes } from '@/axes/axis';
 import { NO_NAME } from '@/names/name-table';
 import { kindName, NodeKind } from '@/node-kind';
 import { baseURI } from '@/tree/base-uri';
-import type { NamespaceBinding } from '@/tree/namespaces';
+import { inScopeNamespaces, type NamespaceBinding, namespaceForPrefix } from '@/tree/namespaces';
 import { AttributeFlag, NO_NODE, type Tree } from '@/tree/tree';
-import { XS_NAMESPACE } from '@/types/built-in-types';
-import { nodeListOnAxis, nodesOnAxis } from './node-axes.ts';
-import { compareOrder, ownerOf } from './order.ts';
+import { XS, XS_NAMESPACE } from '@/types/built-in-types';
+import { uncheckedAtomicValue, type XdmAtomicValue } from '@/values/atomic-value';
+import { attributeOrNamespacePasses, nodeListOnAxis, nodesOnAxis } from './node-axes.ts';
+import { compareOrder, namespacePosition, ownerOf } from './order.ts';
 
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
-const { ATTRIBUTE, DOCUMENT, ELEMENT, NAMESPACE, TEXT } = NodeKind;
+const { ATTRIBUTE, COMMENT, DOCUMENT, ELEMENT, NAMESPACE, PROCESSING_INSTRUCTION, TEXT } = NodeKind;
+
+/** What no namespace binding is in scope at: any node but an element. */
+const NO_BINDINGS: readonly NamespaceBinding[] = [];
 
 const UNTYPED = new QName(XS_NAMESPACE, 'untyped', 'xs');
 const UNTYPED_ATOMIC = new QName(XS_NAMESPACE, 'untypedAtomic', 'xs');
@@ -26,15 +31,15 @@ const UNTYPED_ATOMIC = new QName(XS_NAMESPACE, 'untypedAtomic', 'xs');
  * item?.parent?.nodeName?.localName; // 'list'
  * ```
  *
- * A node is a small view of a tree: a kind, a number in the tree, and for a namespace node its
+ * A node is a small view of a tree: a kind, an index in the tree, and for a namespace node its
  * binding. Two views of one node are different objects, so compare nodes with `isSameNode`.
- * Elements, text, comments, processing instructions and documents are numbered in the tree's
+ * Elements, text, comments, processing instructions and documents are indexed in the tree's
  * node arrays, attributes in its attribute table, and a namespace node by its element.
  */
 export class XdmNode {
   readonly tree: Tree;
   readonly kind: NodeKind;
-  /** The node's number: in the tree's node arrays, its attribute table for an attribute, or its element's for a namespace. */
+  /** The node's index: in the tree's node arrays, its attribute table for an attribute, or its element's for a namespace. */
   readonly index: number;
   /** A namespace node's prefix and URI; null for other kinds. */
   readonly binding: NamespaceBinding | null;
@@ -97,21 +102,33 @@ export class XdmNode {
     }
   }
 
-  /** `dm:parent`: the element of an attribute or namespace node, otherwise the parent, or null for a root. */
+  /** Whether the string value is empty or all whitespace; an element's or document's is not made to find out. */
+  get isBlank(): boolean {
+    const { kind } = this;
+    return kind === ATTRIBUTE || kind === NAMESPACE ? isAllWhitespace(this.stringValue) : this.tree.isBlank(this.index);
+  }
+
+  /** `dm:parent`: the element of an attribute or namespace node, otherwise the parent; null for a root, and for an attribute that belongs to no element. */
   get parent(): XdmNode | null {
-    if (this.kind === ATTRIBUTE || this.kind === NAMESPACE) return XdmNode.of(this.tree, ownerOf(this));
+    if (this.kind === ATTRIBUTE || this.kind === NAMESPACE) {
+      // An attribute constructed on its own belongs to no element.
+      const owner = ownerOf(this);
+      return owner === NO_NODE ? null : XdmNode.of(this.tree, owner);
+    }
     const parent = this.tree.parent(this.index);
     return parent === NO_NODE ? null : XdmNode.of(this.tree, parent);
   }
 
   /** The root of the node's tree, as `fn:root` finds it: usually its document node. */
   get root(): XdmNode {
-    return XdmNode.of(this.tree, this.tree.root(ownerOf(this)));
+    const owner = ownerOf(this);
+    return owner === NO_NODE ? this : XdmNode.of(this.tree, this.tree.root(owner));
   }
 
   /** `dm:base-uri`, as XML Base gives it; null for a namespace node, or when none is known. */
   get baseURI(): string | null {
-    return this.kind === NAMESPACE ? null : baseURI(this.tree, ownerOf(this));
+    const owner = ownerOf(this);
+    return this.kind === NAMESPACE || owner === NO_NODE ? null : baseURI(this.tree, owner);
   }
 
   /** `dm:document-uri`: the URI a document node was read from, null for other nodes. */
@@ -139,6 +156,18 @@ export class XdmNode {
     if (this.kind === ELEMENT) return UNTYPED;
     if (this.kind === ATTRIBUTE || this.kind === TEXT) return UNTYPED_ATOMIC;
     return null;
+  }
+
+  /** `dm:typed-value`: the string value as `xs:untypedAtomic`, or as `xs:string` for a comment, processing instruction or namespace node. */
+  get typedValue(): XdmAtomicValue {
+    // A node's string value is text from a tree, which every string type can hold unchecked.
+    return uncheckedAtomicValue(this.hasUntypedValue ? XS.untypedAtomic : XS.string, this.stringValue);
+  }
+
+  /** Whether the typed value is `xs:untypedAtomic`: for every kind but comments, processing instructions and namespace nodes. */
+  get hasUntypedValue(): boolean {
+    const { kind } = this;
+    return kind !== COMMENT && kind !== PROCESSING_INSTRUCTION && kind !== NAMESPACE;
   }
 
   /**
@@ -175,6 +204,38 @@ export class XdmNode {
     return attribute === NO_NODE ? undefined : this.tree.attributeValue(attribute);
   }
 
+  /** The value of an attribute on this node or the nearest ancestor that has it, as `xml:lang` and `xml:space` apply; undefined when none has. */
+  inheritedAttribute(localName: string, namespaceURI = ''): string | undefined {
+    let value = this.attribute(localName, namespaceURI);
+    for (let node = this.parent; value === undefined && node !== null; node = node.parent)
+      value = node.attribute(localName, namespaceURI);
+    return value;
+  }
+
+  /** Whether the node's name has a local name in a namespace URI, `''` (the default) for none; a node without a name has the local name `''`. */
+  hasName(localName: string, namespaceURI = ''): boolean {
+    const name = this.nodeName;
+    return (name?.localName ?? '') === localName && (name?.namespaceURI ?? '') === namespaceURI;
+  }
+
+  /** Whether the node passes a node test, whatever its kind. */
+  matches(test: NodeTest): boolean {
+    const { kind } = this;
+    return kind === ATTRIBUTE || kind === NAMESPACE
+      ? attributeOrNamespacePasses(this, test)
+      : passes(this.tree, this.index, test);
+  }
+
+  /** The namespaces in scope at an element, `xml` first; none for any other node. */
+  inScopeNamespaces(): readonly NamespaceBinding[] {
+    return this.kind === ELEMENT ? inScopeNamespaces(this.tree, this.index) : NO_BINDINGS;
+  }
+
+  /** The URI a prefix is bound to at an element, `''` for no default namespace; undefined for an unbound prefix or a node that is no element. */
+  namespaceForPrefix(prefix: string): string | undefined {
+    return this.kind === ELEMENT ? namespaceForPrefix(this.tree, this.index, prefix) : undefined;
+  }
+
   /** `dm:namespace-nodes`: an element's namespace nodes, one per namespace in scope, `xml` first. */
   namespaceNodes(): XdmNode[] {
     return nodeListOnAxis(this, Axis.NAMESPACE, ANY_NODE);
@@ -194,6 +255,23 @@ export class XdmNode {
   /** `dm:unparsed-entity-public-id` of the node's document, or null when the entity is unknown or has none. */
   unparsedEntityPublicId(name: string): string | null {
     return this.tree.unparsedEntities.get(name)?.publicId || null;
+  }
+
+  /** Whether another node is this one or inside it: a descendant, or an attribute or namespace node of one; as DOM's `Node.contains`. */
+  contains(other: XdmNode): boolean {
+    if (other.tree !== this.tree) return false;
+    if (this.kind === ATTRIBUTE || this.kind === NAMESPACE) return this.isSameNode(other);
+    const owner = ownerOf(other);
+    return owner >= this.index && owner < this.tree.end(this.index);
+  }
+
+  /**
+   * An identifier of the node, the same each time it is asked and unique among the nodes of every
+   * tree, as `fn:generate-id` gives it: ASCII letters and digits, starting with a letter.
+   */
+  generateId(): string {
+    const place = this.kind === NAMESPACE ? `n${namespacePosition(this)}` : '';
+    return `t${this.tree.number}k${this.kind}i${this.index}${place}`;
   }
 
   /** Whether another view is of the same node. */

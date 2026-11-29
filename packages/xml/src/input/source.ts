@@ -1,4 +1,4 @@
-import { DecodeError, textBeforeBadBytes, withCarry } from '@/encodings/decoders';
+import { DecodeError } from '@/encodings/decoders';
 import { ErrorCode } from '@/errors/codes';
 import { canonicalEncoding, type Decoder, type DecoderRegistry } from '@/input/decoders';
 import { detect, type Detection } from '@/input/detect';
@@ -115,23 +115,6 @@ function stringDocument(text: string): StringSource {
   return new StringSource(text.charCodeAt(0) === Char.BYTE_ORDER_MARK ? text.slice(1) : text);
 }
 
-/** The most bytes of an unfinished character a UTF-8 chunk can end with: one fewer than its longest character takes. */
-const MAX_HELD_BYTES = 3;
-
-/** The bytes ending `tail` that start a character not yet complete, which a streaming decoder holds back. */
-function heldBytes(tail: Uint8Array): Uint8Array {
-  for (let start = 0; start < tail.length; start++) {
-    const rest = tail.subarray(start);
-    try {
-      // Only the start of an unfinished character decodes to nothing; a continuation byte fails.
-      if (new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rest, { stream: true }) === '') return rest;
-    } catch {
-      // Not where a character starts.
-    }
-  }
-  return NO_BYTES;
-}
-
 /** Byte chunks as a source gives them: a chunk, undefined at the end, or PENDING while the next has yet to arrive. */
 interface ByteChunks {
   next(): Chunk<Uint8Array>;
@@ -207,17 +190,17 @@ class ByteSource implements TextSource {
   readonly #externalEncoding: string | undefined;
   /** The decoder detection chose; undefined until it has. */
   #decoder: Decoder | undefined;
-  /** The bytes read before detection decides, in the first `#headLength` of a buffer that doubles as it fills. */
+  /** The bytes read before detection decides, in the first `#headLength` of the first chunk or of a buffer that doubles as it fills. */
   #head: Uint8Array = NO_BYTES;
   #headLength = 0;
+  /** Whether `#head` is a view of the first chunk, whose bytes belong to the caller. */
+  #headIsChunk = false;
   /** How many of those bytes detection has already searched for the end of the XML declaration. */
   #bytesSearched = 0;
   /** Whether the byte chunks have ended. */
   #ended = false;
   /** The failure the next read throws, after the valid text before the bad bytes was returned. */
   #pendingFailure: DecodingFailureError | undefined;
-  /** For UTF-8, the last bytes decoded, which end with any character the decoder holds until the next chunk completes it. */
-  #tail: Uint8Array = NO_BYTES;
   detection: Detection | undefined;
 
   constructor(chunks: ByteChunks, registry: DecoderRegistry, external: string | undefined) {
@@ -260,11 +243,23 @@ class ByteSource implements TextSource {
     const head = this.#head.subarray(0, this.#headLength);
     const detection = detect(head, this.#ended, this.#externalEncoding, this.#bytesSearched);
     this.#bytesSearched = head.length;
+    // More chunks are needed, and the caller may fill the first one's buffer again for the next.
+    if (detection === undefined && this.#headIsChunk) {
+      this.#head = head.slice();
+      this.#headIsChunk = false;
+    }
     return detection;
   }
 
-  /** Copies a chunk after the bytes read before detection, doubling the buffer when it is full. */
+  /** Adds a chunk to the bytes read before detection: the first as it is, later ones copied into a buffer that doubles. */
   #append(chunk: Uint8Array): void {
+    if (this.#headLength === 0) {
+      // A plain view of the chunk's bytes, copied only if detection needs more than this chunk.
+      this.#head = new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.length);
+      this.#headLength = chunk.length;
+      this.#headIsChunk = true;
+      return;
+    }
     const length = this.#headLength + chunk.length;
     if (length > this.#head.length) this.#head = grown(this.#head, length, this.#headLength);
     this.#head.set(chunk, this.#headLength);
@@ -287,25 +282,14 @@ class ByteSource implements TextSource {
   /** Decodes one chunk, or flushes at the end; on bad bytes it returns the valid text and fails on the next read. */
   #decode(chunk: Uint8Array | undefined): string {
     const decoder = this.#decoder as Decoder;
-    const isUtf8 = this.detection?.decoderName === 'utf-8';
     try {
-      if (chunk === undefined) return decoder.decode();
-      const text = decoder.decode(chunk, { stream: true });
-      if (isUtf8) {
-        const last = chunk.length >= MAX_HELD_BYTES ? chunk : withCarry(this.#tail, chunk);
-        this.#tail = last.slice(-MAX_HELD_BYTES);
-      }
-      return text;
+      return chunk === undefined ? decoder.decode() : decoder.decode(chunk, { stream: true });
     } catch (error) {
       this.#pendingFailure = ErrorFactory.create(
         DecodingFailureError,
         `The bytes are not legal ${(this.detection as Detection).decoderName}`
       );
-      if (error instanceof DecodeError) return error.decoded;
-      if (chunk === undefined || !isUtf8) return '';
-      // The valid text runs from the bytes the decoder held back.
-      const bytes = withCarry(heldBytes(this.#tail), chunk);
-      return textBeforeBadBytes(bytes, () => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }));
+      return error instanceof DecodeError ? error.decoded : '';
     }
   }
 }

@@ -83,4 +83,13 @@ describe('baseURI', () => {
     expect(comment?.baseURI).toBe('http://example.com/doc.xml');
     expect(outside?.baseURI).toBe('http://example.com/doc.xml');
   });
+
+  it('takes an absolute xml:base as it is written', () => {
+    const document = parse({
+      systemId: 'http://example.com/dir/doc.xml',
+      text: '<a xml:base="urn:other:base"><b xml:base="http://other.example/x y/"/></a>',
+    });
+    expect(baseURI(document.tree, at(document, 0).index)).toBe('urn:other:base');
+    expect(baseURI(document.tree, at(document, 0, 0).index)).toBe('http://other.example/x y/');
+  });
 });

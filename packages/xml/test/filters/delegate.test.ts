@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { UpperCaseText } from '@exemplarjs/test-support';
+import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import type { StreamReader as Cursor } from '@/cursor/stream-reader';
 import { cursorOf, StreamReaderDelegate } from '@/filters/delegate';
 import { IllegalStateError } from '@/index';
 import type { AsyncStreamReader as StreamReader } from '@/index';
 import { EventType, XMLInputFactory } from '@/index';
+
+/** A delegate that upper-cases text. */
+const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
 /** Every method a delegate forwards, with the arguments to call it with. */
 const CALLS: readonly (readonly [keyof StreamReaderDelegate & keyof StreamReader, ...unknown[]])[] = [

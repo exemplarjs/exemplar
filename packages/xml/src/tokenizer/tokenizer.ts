@@ -400,8 +400,9 @@ export class Tokenizer implements ScanState {
     return !this.#waitingForInput;
   }
 
-  /** Appends a chunk to the buffer, dropping the text before the current token first. */
+  /** Appends a chunk to the buffer, dropping the text before the current token first; an empty chunk changes nothing. */
   append(chunk: string): void {
+    if (chunk.length === 0) return;
     this[DROP_BEFORE_TOKEN]();
     this.buffer += chunk;
     if (this.#allOneByte && ABOVE_LATIN_1.test(chunk)) this.#allOneByte = false;

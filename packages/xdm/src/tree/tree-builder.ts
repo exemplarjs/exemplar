@@ -128,7 +128,7 @@ export class TreeBuilder {
     this.endElement();
   }
 
-  /** Starts an element with a name code from `names`; returns its node number. */
+  /** Starts an element with a name code from `names`; returns its node index. */
   startElement(nameCode: number): number {
     const node = this.#addNode(ELEMENT, nameCode);
     this.#current = node;
@@ -164,6 +164,16 @@ export class TreeBuilder {
     this.#namespaceURIs.push(uri);
   }
 
+  /** Adds a text node with no text, which only a node that stands on its own can be. */
+  emptyText(): void {
+    if (this.#openText === NO_NODE) this.#openText = this.#addNode(TEXT, NO_NAME);
+  }
+
+  /** How long the tree's text is so far: where the next text added starts in the finished tree's `text`. */
+  get textLength(): number {
+    return this.#textLength;
+  }
+
   /** Adds text, joining it to text just before it. */
   text(text: string): void {
     if (text === '') return;
@@ -187,7 +197,7 @@ export class TreeBuilder {
     this.#openText = NO_NODE;
   }
 
-  /** Adds a processing instruction, its target a name code in no namespace, and returns its number. */
+  /** Adds a processing instruction, its target a name code in no namespace, and returns its index. */
   processingInstruction(targetCode: number, data: string): number {
     const node = this.#addNode(PROCESSING_INSTRUCTION, targetCode);
     this.#contents.set(node, data);
@@ -240,7 +250,7 @@ export class TreeBuilder {
     });
   }
 
-  /** Adds a node to the one being filled; returns its number. */
+  /** Adds a node to the one being filled; returns its index. */
   #addNode(kind: NodeKind, nameCode: number): number {
     const node = this.#size;
     if (this.#current === NO_NODE && node !== 0) secondRoot();

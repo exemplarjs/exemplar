@@ -47,7 +47,7 @@ const SEARCH_BLOCK_BYTES = 4096;
  * The text before the first bytes a fatal `TextDecoder` refuses: what a streaming decoder made by
  * `fatalDecoder` gives for the longest start of `bytes` it decodes without failing.
  */
-export function textBeforeBadBytes(bytes: Uint8Array, fatalDecoder: () => TextDecoder): string {
+function textBeforeBadBytes(bytes: Uint8Array, fatalDecoder: () => TextDecoder): string {
   // Whole blocks, up to the one that holds the bad bytes.
   let text = '';
   let blockStart = 0;
@@ -213,6 +213,60 @@ export class Utf16Decoder implements Decoder {
     const first = bytes[pos] as number;
     const second = bytes[pos + 1] as number;
     return this.#littleEndian ? first | (second << BYTE_BITS) : (first << BYTE_BITS) | second;
+  }
+}
+
+/** The first lead bytes of UTF-8's two-, three- and four-byte characters, in turn, and the last lead byte of all. */
+// eslint-disable-next-line no-magic-numbers -- the lead bytes Unicode's UTF-8 table gives
+const UTF8_FIRST_LEADS = [0xc2, 0xe0, 0xf0] as const;
+const UTF8_LAST_LEAD = 0xf4;
+/** The two bits that mark a UTF-8 continuation byte, and the mask that reads them. */
+const UTF8_CONTINUATION_BITS = 0x80;
+const UTF8_CONTINUATION_MASK = 0xc0;
+
+/** How many bytes the UTF-8 character that a byte starts takes; 1 for a byte that starts no longer one. */
+function utf8CharacterLength(lead: number): number {
+  let length = 1;
+  if (lead > UTF8_LAST_LEAD) return length;
+  for (const firstLead of UTF8_FIRST_LEADS) if (lead >= firstLead) length++;
+  return length;
+}
+
+/** How many bytes at the end of `bytes` start a UTF-8 character that the bytes don't finish. */
+function unfinishedUtf8Length(bytes: Uint8Array): number {
+  const longest = Math.min(bytes.length, UTF8_FIRST_LEADS.length);
+  for (let held = 1; held <= longest; held++) {
+    const byte = bytes[bytes.length - held] as number;
+    // The last byte that is not a continuation byte starts the last character.
+    if ((byte & UTF8_CONTINUATION_MASK) !== UTF8_CONTINUATION_BITS) return utf8CharacterLength(byte) > held ? held : 0;
+  }
+  return 0;
+}
+
+/** A fatal native UTF-8 decoder, which keeps U+FEFF. */
+function createNativeUtf8(): TextDecoder {
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+}
+
+/**
+ * UTF-8 through a fatal `TextDecoder`, which decodes each chunk whole: runtimes decode whole input faster than
+ * a stream, and into more compact strings. A character split between chunks waits here for the rest of its bytes.
+ * At bad bytes it reports the text before them, as exemplar's own decoders do.
+ */
+export class Utf8Decoder implements Decoder {
+  readonly #native = createNativeUtf8();
+  #carry = NO_BYTES;
+
+  decode(bytes?: Uint8Array, options?: { stream?: boolean }): string {
+    const input = withCarry(this.#carry, bytes);
+    const end = options?.stream === true ? input.length - unfinishedUtf8Length(input) : input.length;
+    this.#carry = end === input.length ? NO_BYTES : input.slice(end);
+    const whole = input.subarray(0, end);
+    try {
+      return this.#native.decode(whole);
+    } catch {
+      throw ErrorFactory.create(DecodeError, 'UTF-8', textBeforeBadBytes(whole, createNativeUtf8));
+    }
   }
 }
 

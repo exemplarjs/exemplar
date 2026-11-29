@@ -1,9 +1,19 @@
 import { validating, validityErrors, withSubset } from '@test/helpers/validity';
 import { describe, expect, it } from 'vitest';
 import { SAXParser } from '@exemplarjs/sax';
-import { type AnyReader, CARRIERS } from '@exemplarjs/test-support';
-import { EventType, type XMLError } from '@exemplarjs/xml';
-import type { StreamFilter } from '@exemplarjs/xml/filters';
+import { createFilterPlacements } from '@exemplarjs/test-support';
+import { EventType, type XMLError, type StreamReader } from '@exemplarjs/xml';
+import { type StreamFilter, StreamReaderDelegate, createFilteredReader } from '@exemplarjs/xml/filters';
+
+/** A reader as a consumer is given one: a cursor, or a delegate over one. */
+type AnyReader = StreamReader | StreamReaderDelegate;
+
+/** Where a filter sits: what holds it, and the filtered reader made from a cursor. */
+const FILTER_PLACEMENTS = createFilterPlacements<StreamReader, StreamReaderDelegate, StreamFilter>(
+  createFilteredReader,
+  createFilteredReader,
+  StreamReaderDelegate
+);
 
 /** An invalid document: a repeated ID, a missing attribute, an undeclared child and a misplaced element. */
 const INVALID = withSubset(
@@ -34,11 +44,11 @@ const CONSUMERS: readonly (readonly [string, (reader: AnyReader) => void])[] = [
 const summary = (errors: readonly XMLError[]): string[] => errors.map((e) => `${e.code} ${e.line}:${e.column}`);
 
 describe.each(CONSUMERS)('%s reading a validating reader behind a filter', (_consumer, consume) => {
-  it.each(CARRIERS)(
+  it.each(FILTER_PLACEMENTS)(
     'on %s, has every validity error reported, though the filter drops the content',
-    (_carrier, carry) => {
+    (_placement, place) => {
       const errors: XMLError[] = [];
-      consume(carry(validating(errors).createStreamReader(INVALID), rootOnly));
+      consume(place(validating(errors).createStreamReader(INVALID), rootOnly));
       expect(summary(errors)).toEqual(summary(validityErrors(INVALID)));
       expect(errors.length).toBeGreaterThan(0);
     }

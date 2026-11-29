@@ -48,10 +48,6 @@ const {
 } = events.EventType;
 const { ENTITY_REFERENCE_NODE, TEXT_NODE } = NodeType;
 
-/** What `#elementContent` holds for an open element: whether the DTD gives it element content. */
-const ELEMENT_CONTENT = 1;
-const OTHER_CONTENT = 0;
-
 /** The map a key holds in a map of maps, added when missing. */
 function entry<K, V>(maps: Map<string, Map<K, V>>, key: string): Map<K, V> {
   let map = maps.get(key);
@@ -88,10 +84,6 @@ export class TreeBuilder implements EntityListener {
   readonly #options: TreeOptions;
   /** The node being filled: the document, an open element, or an entity reference. */
   #current: Node;
-  /** Whether each open element has element content, which makes its whitespace ignorable. */
-  readonly #elementContent: number[] = [];
-  /** The element names the DTD gives element content. */
-  readonly #elementOnly = new Set<string>();
   /** The declared attributes, by element name and attribute name. */
   readonly #declared = new Map<string, Map<string, AttributeDeclaration>>();
   /** One TypeInfo for each attribute type the tree's attributes have. */
@@ -117,14 +109,13 @@ export class TreeBuilder implements EntityListener {
       }
       case END_ELEMENT: {
         this.#current = this.#current._parent as Node;
-        if (this.#elementOnly.size > 0) this.#elementContent.pop();
         break;
       }
       case CHARACTERS: {
-        const isIgnorable = this.#inElementContent() && this.reader.isWhitespace();
-        this.#characters(isIgnorable ? 'ignorable' : 'content');
+        this.#characters('content');
         break;
       }
+      // The reader reports whitespace in the element content the DTD declares as SPACE.
       case SPACE: {
         this.#characters('ignorable');
         break;
@@ -207,11 +198,7 @@ export class TreeBuilder implements EntityListener {
     }
     for (const notation of doctype.notations) node._notations.push(notationNode(document, notation));
     for (const item of cursorOf(reader)[DTD_ITEMS]()) {
-      if (item.kind === 'element' && hasElementContent(item.declaration.content)) {
-        this.#elementOnly.add(item.declaration.name);
-      } else if (item.kind === 'attribute') {
-        this.#attributeDeclaration(item.declaration);
-      }
+      if (item.kind === 'attribute') this.#attributeDeclaration(item.declaration);
     }
     sealDoctype(node);
     this.#doctype = node;
@@ -275,9 +262,6 @@ export class TreeBuilder implements EntityListener {
     if (this.#current.nodeType === ENTITY_REFERENCE_NODE) this.#entityBase(element);
     this.#current._append(element);
     this.#current = element;
-    if (this.#elementOnly.size > 0) {
-      this.#elementContent.push(this.#elementOnly.has(name) ? ELEMENT_CONTENT : OTHER_CONTENT);
-    }
   }
 
   /** The cursor's attribute at an index, owned by its element; typed when the DTD declares it. */
@@ -322,11 +306,6 @@ export class TreeBuilder implements EntityListener {
   inherit(bindings: ReadonlyMap<string, string>): void {
     const element = this.#current as Element;
     for (const [prefix, uri] of bindings) element.setAttributeNodeNS(xmlnsAttribute(this.document, prefix, uri));
-  }
-
-  /** Whether the open element has element content, which makes whitespace in it ignorable. */
-  #inElementContent(): boolean {
-    return this.#elementOnly.size > 0 && this.#elementContent.at(-1) === ELEMENT_CONTENT;
   }
 
   /** Gives an element at the top of an external entity, directly or through internal ones, the URI the cursor read it from. */
@@ -425,11 +404,6 @@ export function xmlnsAttribute(document: Document, prefix: string, uri: string):
   const attr = new Attr(document, declarationName(prefix), XMLNS_NAMESPACE, localName);
   attr._setParsed(uri, true);
   return attr;
-}
-
-/** Whether an element declaration's content model gives element content: children, not EMPTY, ANY or Mixed (XML 1.0 [46]). */
-export function hasElementContent(content: string): boolean {
-  return content.startsWith('(') && !content.startsWith('(#PCDATA');
 }
 
 /** A read-only entity reference node, for an entity the parser did not expand. */

@@ -7,6 +7,7 @@ import {
   SINGLE_BYTE_DECODERS,
   Utf16Decoder,
   Utf32Decoder,
+  Utf8Decoder,
   withCarry,
 } from '@/encodings/decoders';
 import { SINGLE_BYTE_TABLES } from '@/encodings/tables';
@@ -173,6 +174,54 @@ describe('UTF-16', () => {
     const decoder = new Utf16Decoder('UTF-16BE');
     expect(decoder.decode(be(0x41, 0xd8_3d), { stream: true })).toBe('A');
     expect(failure(() => decoder.decode())).toMatchObject({ decoded: '', message: 'The bytes are not legal UTF-16BE' });
+  });
+});
+
+describe('UTF-8', () => {
+  it('decodes characters of every length, keeping a byte-order mark for the caller to strip', () => {
+    expect(new Utf8Decoder().decode(utf8('\uFEFFAé€😀'))).toBe('\uFEFFAé€😀');
+    expect(new Utf8Decoder().decode(utf8('Aé€😀'), { stream: true })).toBe('Aé€😀');
+    expect(new Utf8Decoder().decode()).toBe('');
+  });
+
+  it('carries a character a chunk does not finish to the next chunk when streaming', () => {
+    const text = 'Aé€😀B';
+    const data = utf8(text);
+    for (let size = 1; size < data.length; size++) {
+      const decoder = new Utf8Decoder();
+      const parts = split(data, size).map((chunk) => decoder.decode(chunk, { stream: true }));
+      expect(parts.join('') + decoder.decode()).toBe(text);
+    }
+    const decoder = new Utf8Decoder();
+    expect(decoder.decode(data.subarray(0, 5), { stream: true })).toBe('Aé');
+    expect(decoder.decode(data.subarray(5, 8), { stream: true })).toBe('€');
+    expect(decoder.decode(data.subarray(8))).toBe('😀B');
+  });
+
+  it.each([
+    ['a byte that starts no character', bytes(0x41, 0xff), 'A'],
+    ['an overlong lead byte', bytes(0x41, 0xc0), 'A'],
+    ['a lone continuation byte', bytes(0x41, 0x80), 'A'],
+    ['three continuation bytes with no lead', bytes(0x41, 0x80, 0x80, 0x80), 'A'],
+  ])('rejects %s at the end of a chunk at once, with the text before it', (_, data, decoded) => {
+    expect(failure(() => new Utf8Decoder().decode(data, { stream: true }))).toMatchObject({
+      decoded,
+      message: 'The bytes are not legal UTF-8',
+    });
+  });
+
+  it('rejects bad bytes after a carried character, with the text before them', () => {
+    const decoder = new Utf8Decoder();
+    expect(decoder.decode(bytes(0x41, 0xe8, 0xaf), { stream: true })).toBe('A');
+    expect(failure(() => decoder.decode(bytes(0xaf, 0x78, 0xed, 0xa0, 0x80), { stream: true }))).toMatchObject({
+      decoded: '误x',
+    });
+  });
+
+  it('rejects a character left unfinished when the stream ends', () => {
+    const decoder = new Utf8Decoder();
+    expect(decoder.decode(bytes(0x41, 0xf0, 0x9f), { stream: true })).toBe('A');
+    expect(failure(() => decoder.decode())).toMatchObject({ decoded: '', message: 'The bytes are not legal UTF-8' });
   });
 });
 

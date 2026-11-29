@@ -30,6 +30,7 @@ export {
   locationOf,
 } from './util/structure.ts';
 export { EventDispatcher, declareEntity } from './events/event-dispatch.ts';
+export { hasElementContent } from './cursor/element-content.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';
 export { DecodeError, UNDEFINED_CHARACTER, UTF16_UNIT_BYTES, withCarry } from './encodings/decoders.ts';
@@ -77,7 +78,7 @@ export {
 } from './util/chars.ts';
 export { Radix, upperHex } from './util/numbers.ts';
 export { abandon } from './util/promises.ts';
-export { GROWTH_FACTOR } from './util/arrays.ts';
+export { GROWTH_FACTOR, grown } from './util/arrays.ts';
 export { LruCache } from './util/lru-cache.ts';
 export { NameCache } from './util/name-cache.ts';
 export { NameCheck } from './util/name-check.ts';
@@ -117,6 +118,7 @@ export {
 export {
   collapseWhitespace,
   isAllWhitespace,
+  isWhitespaceSpan,
   isWhitespaceChar,
   normalizePublicId,
   splitWhitespace,

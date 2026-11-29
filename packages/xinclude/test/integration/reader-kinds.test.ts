@@ -5,17 +5,27 @@ import { canonicalize } from '@exemplarjs/canonical';
 import { DocumentBuilder } from '@exemplarjs/dom';
 import { SAXParser } from '@exemplarjs/sax';
 import {
-  type AnyReader,
-  CARRIERS,
   CUT_SHORT,
   DROPPING,
   eventTagsOf,
   tagsOf,
   UNBALANCING,
+  createFilterPlacements,
 } from '@exemplarjs/test-support';
 import { StringSink, XMLOutputFactory } from '@exemplarjs/writer';
 import { XdmDocumentBuilder, type XdmNode } from '@exemplarjs/xdm';
 import { type StreamReader, ErrorCode, XMLInputFactory } from '@exemplarjs/xml';
+import { StreamReaderDelegate, createFilteredReader, type StreamFilter } from '@exemplarjs/xml/filters';
+
+/** A reader as a consumer is given one: a cursor, or a delegate over one. */
+type AnyReader = StreamReader | StreamReaderDelegate;
+
+/** Where a filter sits: what holds it, and the filtered reader made from a cursor. */
+const FILTER_PLACEMENTS = createFilterPlacements<StreamReader, StreamReaderDelegate, StreamFilter>(
+  createFilteredReader,
+  createFilteredReader,
+  StreamReaderDelegate
+);
 
 /** The error a reader gives whose filter leaves a tag without its partner. */
 const MISMATCH = expect.objectContaining({ code: ErrorCode.WF_END_TAG_MISMATCH }) as unknown;
@@ -80,34 +90,40 @@ const CONSUMERS: readonly Consumer[] = [
 
 describe.each(CONSUMERS)('%s reading an XInclude reader behind a filter', (_consumer, consume) => {
   describe.each(DROPPING)('that drops %s', (_dropped, filter, xml, reads) => {
-    it.each(CARRIERS)('on %s, reads the document without them', (_carrier, carry) => {
-      const reader = carry(including(xml), filter());
+    it.each(FILTER_PLACEMENTS)('on %s, reads the document without them', (_placement, place) => {
+      const reader = place(including(xml), filter());
       expect(consume(reader)).toEqual(consume(inPlace(reads)));
     });
   });
 });
 
 describe.each(UNBALANCING)('an XInclude reader behind a filter that drops %s', (_dropped, filter, xml) => {
-  it.each(CARRIERS)('on %s, gives events whose end tags are named as the cursor names them', (_carrier, carry) => {
-    const events = plain.createEventReader(carry(including(xml), filter()));
-    const again = carry(including(xml), filter());
-    expect(eventTagsOf(events)).toEqual(tagsOf(again));
-  });
+  it.each(FILTER_PLACEMENTS)(
+    'on %s, gives events whose end tags are named as the cursor names them',
+    (_placement, place) => {
+      const events = plain.createEventReader(place(including(xml), filter()));
+      const again = place(including(xml), filter());
+      expect(eventTagsOf(events)).toEqual(tagsOf(again));
+    }
+  );
 
-  it.each(CARRIERS)('on %s, is refused by the consumers that need whole elements', (_carrier, carry) => {
+  it.each(FILTER_PLACEMENTS)('on %s, is refused by the consumers that need whole elements', (_placement, place) => {
     for (const [, consume] of WHOLE_ELEMENT_CONSUMERS) {
-      expect(() => consume(carry(including(xml), filter()))).toThrow(MISMATCH);
+      expect(() => consume(place(including(xml), filter()))).toThrow(MISMATCH);
     }
   });
 });
 
 describe.each(CONSUMERS)('%s reading an XInclude reader whose included document is cut short', (_consumer, consume) => {
-  it.each(CARRIERS)('behind a filter on %s, fails with the error of the included document', (_carrier, carry) => {
-    const [, filter] = DROPPING[0] as (typeof DROPPING)[number];
-    const cut = expect.objectContaining({
-      code: ErrorCode.WF_UNEXPECTED_END,
-      systemId: 'file:///doc/part.xml',
-    }) as unknown;
-    expect(() => consume(carry(including(CUT_SHORT), filter()))).toThrow(cut);
-  });
+  it.each(FILTER_PLACEMENTS)(
+    'behind a filter on %s, fails with the error of the included document',
+    (_placement, place) => {
+      const [, filter] = DROPPING[0] as (typeof DROPPING)[number];
+      const cut = expect.objectContaining({
+        code: ErrorCode.WF_UNEXPECTED_END,
+        systemId: 'file:///doc/part.xml',
+      }) as unknown;
+      expect(() => consume(place(including(CUT_SHORT), filter()))).toThrow(cut);
+    }
+  );
 });

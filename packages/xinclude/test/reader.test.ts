@@ -112,7 +112,7 @@ describe('xi:include with parse="xml" (XInclude §4.2)', () => {
   });
 
   it('fails as the included document does when it is not well-formed (§4.2)', () => {
-    const error = errorOf(() => read(FILES, `<r ${XI}><xi:include href="bad.xml"/></r>`));
+    const error = errorOf(XMLError, () => read(FILES, `<r ${XI}><xi:include href="bad.xml"/></r>`));
     expect(error.code).toBe('WF_UNCLOSED_ELEMENT');
     expect(error.systemId).toBe('file:///doc/bad.xml');
   });
@@ -259,7 +259,7 @@ describe('xi:fallback (XInclude §3.2, §4.4)', () => {
   });
 
   it('fails with XINCLUDE_RESOURCE on a resource error without a fallback (§4.4)', () => {
-    const error = errorOf(() => read(FILES, `<r ${XI}>\n  <xi:include href="missing.xml"/></r>`));
+    const error = errorOf(XMLError, () => read(FILES, `<r ${XI}>\n  <xi:include href="missing.xml"/></r>`));
     expect([error.code, error.line, error.systemId]).toEqual(['XINCLUDE_RESOURCE', 2, MAIN]);
   });
 
@@ -314,7 +314,7 @@ describe('xi:include attribute errors (XInclude §3.1)', () => {
   });
 
   it('reports the attribute error at the xi:include', () => {
-    const error = errorOf(() => read(FILES, `<r ${XI}>\n<xi:include href="a#b"/></r>`));
+    const error = errorOf(XMLError, () => read(FILES, `<r ${XI}>\n<xi:include href="a#b"/></r>`));
     expect([error.line, error.column]).toEqual([2, 1]);
   });
 });
@@ -464,7 +464,7 @@ describe('replacing the document element (XInclude §4.5)', () => {
   it('rejects replacing it with two elements of a fallback an intra-document reference selects', () => {
     const inner = '<xi:include xml:id="two" href="missing.xml"><xi:fallback><f/><g/></xi:fallback></xi:include>';
     const main = `<xi:include ${XI} xpointer="two"><xi:fallback>${inner}</xi:fallback></xi:include>`;
-    expect(errorOf(() => read(FILES, main))).toMatchObject({
+    expect(errorOf(XMLError, () => read(FILES, main))).toMatchObject({
       code: 'XINCLUDE_ROOT',
       message: expect.stringContaining('The document element must be replaced with exactly one element'),
     });
@@ -500,12 +500,12 @@ describe('XIncludeReader', () => {
     ['a bad parse attribute', `<r ${XI}><xi:include href="plain.xml" parse="bogus"/>after</r>`, 'XINCLUDE_ATTRIBUTE'],
   ])('ends the document at %s, throwing it again on every later call (§1.2)', (_, main, code) => {
     const reader = factory(FILES).createStreamReader({ text: main, systemId: MAIN });
-    const error = errorOf(() => {
+    const error = errorOf(XMLError, () => {
       while (reader.next() !== EventType.END_DOCUMENT);
     });
     expect(error.code).toBe(code);
-    expect(errorOf(() => reader.next())).toBe(error);
-    expect(errorOf(() => reader.next())).toBe(error);
+    expect(errorOf(XMLError, () => reader.next())).toBe(error);
+    expect(errorOf(XMLError, () => reader.next())).toBe(error);
   });
 
   it('needs a namespace-aware reader', () => {

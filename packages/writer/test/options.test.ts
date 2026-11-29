@@ -15,6 +15,7 @@ describe('resolveOutputOptions', () => {
       cdataSectionElements: new Set(),
       suppressIndentation: new Set(),
       characterMap: new Map(),
+      normalizationForm: undefined,
       encoding: 'UTF-8',
       namespaceAware: true,
     });
@@ -34,6 +35,7 @@ describe('resolveOutputOptions', () => {
         cdataSectionElements: ['script', 'p:style'],
         suppressIndentation: ['pre'],
         characterMap: { $: '\u00A3' },
+        normalizationForm: 'NFC',
         encoding: 'ISO-8859-1',
         namespaceAware: false,
       })
@@ -49,6 +51,7 @@ describe('resolveOutputOptions', () => {
       cdataSectionElements: new Set(['script', 'p:style']),
       suppressIndentation: new Set(['pre']),
       characterMap: new Map([['$', '\u00A3']]),
+      normalizationForm: 'NFC',
       encoding: 'ISO-8859-1',
       namespaceAware: false,
     });

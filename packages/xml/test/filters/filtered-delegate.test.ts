@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { UpperCaseText } from '@exemplarjs/test-support';
+import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import { createFilteredReader, StreamReaderDelegate } from '@/filters/index';
 import { EventType, XMLInputFactory } from '@/index';
+
+/** A delegate that upper-cases text. */
+const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
 const xml = new XMLInputFactory();
 

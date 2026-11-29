@@ -15,7 +15,7 @@ import {
   floorModulo,
   MONTHS_PER_YEAR,
   safeCount,
-  safeYear,
+  checkYear,
   splitSeconds,
 } from './gregorian.ts';
 
@@ -91,7 +91,7 @@ function durationsArithmetic(
 function addMonths(value: XMLGregorianCalendar, months: number): XMLGregorianCalendar {
   const yearMonths = BigInt(MONTHS_PER_YEAR);
   const total = BigInt(value.year as number) * yearMonths + BigInt((value.month as number) - 1) + BigInt(months);
-  const year = safeYear(floorDivide(total, yearMonths));
+  const year = checkYear(floorDivide(total, yearMonths));
   const month = Number(floorModulo(total, yearMonths)) + 1;
   const day = Math.min(value.day as number, daysInMonth(year, month));
   return new XMLGregorianCalendar(movedType(value), { ...fieldsOf(value), year, month, day });

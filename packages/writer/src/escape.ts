@@ -10,6 +10,7 @@ import {
 } from '@exemplarjs/xml/internal';
 import { unicodeEscape } from './encoders.ts';
 import { WriterError } from './error.ts';
+import type { NormalizationForm } from './options.ts';
 
 const { AMPERSAND, CARRIAGE_RETURN, DOUBLE_QUOTE, GREATER_THAN, LESS_THAN, LINE_FEED, LINE_SEPARATOR, NEXT_LINE, TAB } =
   Char;
@@ -30,6 +31,8 @@ export interface EscapeOptions {
   readonly checkCharacters: boolean;
   /** Characters written as the strings they map to, unescaped; none by default. */
   readonly characterMap?: ReadonlyMap<string, string>;
+  /** The normalization form for text and attribute values, around what the character map replaces; none by default. */
+  readonly normalizationForm: NormalizationForm | undefined;
 }
 
 /** Escapes character data and attribute values. */
@@ -69,7 +72,7 @@ function codeUnitEscapes(text: string): string {
 
 /** Builds the escaper for one writer's options. */
 export function escaper(options: EscapeOptions): Escaper {
-  const { minimal, version11, unencodable, checkCharacters, characterMap } = options;
+  const { minimal, version11, unencodable, checkCharacters, characterMap, normalizationForm: form } = options;
   // The character class without its brackets.
   const special = (version11 ? SPECIAL_XML_11 : NOT_CHAR_XML_10).source.slice(1, -1);
   const mapped = [...(characterMap?.keys() ?? [])].map((char) => `|${codeUnitEscapes(char)}`).join('');
@@ -110,10 +113,24 @@ export function escaper(options: EscapeOptions): Escaper {
     if (!minimal && (code === TAB || code === LINE_FEED || code === CARRIAGE_RETURN)) return `&#${code};`;
     return escapeCharacter(char, code);
   };
+  // Without a character map, text is normalized whole before the test that finds anything to escape.
+  const mapsCharacters = characterMap !== undefined && characterMap.size > 0;
+  const formBetweenMapped = mapsCharacters ? form : undefined;
+  const formForWholeText = mapsCharacters ? undefined : form;
   return {
     options,
-    text: (text) => (textNeedsEscaping.test(text) ? mapCharacters(text, characterMap, escapeInText) : text),
-    attribute: (value) => (valueNeedsEscaping.test(value) ? mapCharacters(value, characterMap, escapeInValue) : value),
+    text: (text) => {
+      const normalized = formForWholeText === undefined ? text : text.normalize(formForWholeText);
+      return formBetweenMapped !== undefined || textNeedsEscaping.test(normalized)
+        ? mapCharacters(normalized, characterMap, escapeInText, formBetweenMapped)
+        : normalized;
+    },
+    attribute: (value) => {
+      const normalized = formForWholeText === undefined ? value : value.normalize(formForWholeText);
+      return formBetweenMapped !== undefined || valueNeedsEscaping.test(normalized)
+        ? mapCharacters(normalized, characterMap, escapeInValue, formBetweenMapped)
+        : normalized;
+    },
   };
 }
 
@@ -123,6 +140,7 @@ export type CharacterWriter = (char: string, code: number, text: string, index: 
 /**
  * Writes each character as the character map maps it, else as `other` writes it (unchanged by default);
  * a surrogate pair counts as one character. XSLT's character maps, for an output method that writes its own text.
+ * With a normalization form, the text between mapped characters is normalized before `other` writes it.
  *
  * @example
  * mapCharacters('a-b', new Map([['-', '&#x2D;']])); // 'a&#x2D;b'
@@ -130,8 +148,10 @@ export type CharacterWriter = (char: string, code: number, text: string, index: 
 export function mapCharacters(
   text: string,
   characterMap: ReadonlyMap<string, string> | undefined,
-  other?: CharacterWriter
+  other?: CharacterWriter,
+  normalizationForm?: NormalizationForm
 ): string {
+  if (normalizationForm !== undefined) return normalizeAndMap(text, characterMap, other, normalizationForm);
   if (other === undefined && (characterMap === undefined || characterMap.size === 0)) return text;
   let written = '';
   for (let i = 0; i < text.length; i++) {
@@ -143,6 +163,27 @@ export function mapCharacters(
     i += char.length - 1;
   }
   return written;
+}
+
+/** `mapCharacters` with a normalization form: what the map replaces is left out of normalizing, and what normalizing makes is not mapped. */
+function normalizeAndMap(
+  text: string,
+  characterMap: ReadonlyMap<string, string> | undefined,
+  other: CharacterWriter | undefined,
+  form: NormalizationForm
+): string {
+  let written = '';
+  let run = '';
+  for (const char of text) {
+    const mapped = characterMap?.get(char);
+    if (mapped === undefined) {
+      run += char;
+      continue;
+    }
+    written += mapCharacters(run.normalize(form), undefined, other) + mapped;
+    run = '';
+  }
+  return written + mapCharacters(run.normalize(form), undefined, other);
 }
 
 /** Throws when markup that cannot hold references holds a character XML or the encoding does not allow. */

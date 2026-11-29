@@ -143,9 +143,8 @@ export class XdmBuildingHandler {
     else this.#started().text(text);
   }
 
-  ignorableWhitespace(text: string): void {
-    this.characters(text);
-  }
+  /** Whitespace in element content, which makes no text node as XDM builds a tree from an infoset. */
+  ignorableWhitespace(_text: string): void {}
 
   comment(text: string): void {
     if (!this.#inDTD) this.#started().comment(copyString(text));

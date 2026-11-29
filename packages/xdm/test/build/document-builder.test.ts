@@ -1,9 +1,12 @@
 import { at, labels } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
-import { streamOf, utf8, UpperCaseText } from '@exemplarjs/test-support';
+import { streamOf, utf8, createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import { EventType, InvalidArgumentError, type Source, XMLError, XMLInputFactory } from '@exemplarjs/xml';
-import { createFilteredReader } from '@exemplarjs/xml/filters';
+import { createFilteredReader, StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import { NodeKind, XdmDocumentBuilder } from '@/index';
+
+/** A delegate that upper-cases text. */
+const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
 describe('XdmDocumentBuilder', () => {
   it('parses a document into a tree and returns its document node', () => {

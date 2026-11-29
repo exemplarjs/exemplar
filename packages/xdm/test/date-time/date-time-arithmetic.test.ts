@@ -1,6 +1,7 @@
 import { codeOf, decimal } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
 import { addSeconds } from '@/date-time/date-time-arithmetic';
+import { MAX_YEAR } from '@/date-time/gregorian';
 import {
   type ArithmeticOperator,
   atomicArithmetic,
@@ -16,7 +17,8 @@ import {
 /** Minutes east of UTC of some implicit timezones. */
 const UTC = 0;
 const MINUS_FIVE_HOURS = -300;
-const LAST_YEAR = Number.MAX_SAFE_INTEGER;
+/** The most months a duration can have. */
+const MAX_MONTHS = Number.MAX_SAFE_INTEGER;
 
 /** A value of a type from its lexical form. */
 const value = (type: AtomicType, text: string): XdmAtomicValue => castAs(XdmAtomicValue.string(text), type);
@@ -58,7 +60,7 @@ describe('atomicArithmetic between durations (F&O §8.4 examples)', () => {
   });
 
   it('raises FODT0002 when months overflow', () => {
-    const most = XdmAtomicValue.duration(new Duration(XS.yearMonthDuration, LAST_YEAR, Decimal.of(0n)));
+    const most = XdmAtomicValue.duration(new Duration(XS.yearMonthDuration, MAX_MONTHS, Decimal.of(0n)));
     expect(failure('+', most, yearMonth('P1M'))).toBe('FODT0002');
     expect(failure('-', yearMonth('-P1M'), most)).toBe('FODT0002');
   });
@@ -195,8 +197,8 @@ describe('atomicArithmetic moving dates and times by durations (F&O §9.7 exampl
     );
   });
 
-  it('raises FODT0001 for a year beyond the safe integers', () => {
-    const lastDay = date(`${LAST_YEAR}-12-31`);
+  it('raises FODT0001 for a year beyond 2^31 - 1', () => {
+    const lastDay = date(`${MAX_YEAR}-12-31`);
     expect(failure('+', lastDay, yearMonth('P1M'))).toBe('FODT0001');
     expect(failure('+', lastDay, dayTime('P1D'))).toBe('FODT0001');
   });

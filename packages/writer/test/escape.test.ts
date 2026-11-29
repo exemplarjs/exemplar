@@ -3,7 +3,14 @@ import { cdataSections, cdataSectionsAround, checkLiteral, type EscapeOptions, e
 
 /** Escape options: round-trip XML 1.0, checked, every character encodable, with any changes given. */
 function options(changes: Partial<EscapeOptions> = {}): EscapeOptions {
-  return { minimal: false, version11: false, unencodable: undefined, checkCharacters: true, ...changes };
+  return {
+    minimal: false,
+    version11: false,
+    unencodable: undefined,
+    checkCharacters: true,
+    normalizationForm: undefined,
+    ...changes,
+  };
 }
 
 /** What ISO-8859-1 lacks: everything from U+0100, surrogates included. */
@@ -228,5 +235,15 @@ describe('mapCharacters', () => {
     });
     expect(written).toBe('&lt;\u{1F600}_x');
     expect(seen).toEqual(['60@0', '128512@1', '120@4']);
+  });
+});
+
+describe('normalization with a character map', () => {
+  it('normalizes the text around mapped characters, and maps nothing normalizing makes', () => {
+    const map = new Map([['c', '#\u00E7#']]);
+    // NFD makes c and a cedilla of the \u00E7 in the text; that c is not mapped, and the mapped string is not normalized.
+    expect(mapCharacters('ac\u00E7', map, undefined, 'NFD')).toBe('a#\u00E7#c\u0327');
+    const { text } = escaper(options({ characterMap: map, normalizationForm: 'NFD' }));
+    expect(text('c<\u00E7')).toBe('#\u00E7#&lt;c\u0327');
   });
 });

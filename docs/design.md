@@ -16,10 +16,10 @@ so speed comes from how the work is laid out.
 | Tokenizer          | Turns what the scanner finds into tokens, as offsets into the buffer; the scanner runs inside it    |
 | Cursor             | The pull reader, `StreamReader`. Every other API reads through one                                  |
 | Sliced string      | V8's representation of `s.slice(a, b)` of 13 or more characters: a view that keeps all of `s` alive |
-| Node number        | A node's index in an XDM tree's arrays, which is its place in document order                        |
-| End                | The number of the first node after a node's subtree                                                 |
+| Node index         | A node's place in an XDM tree's arrays, which is its place in document order                        |
+| End                | The index of the first node after a node's subtree                                                  |
 | Name code          | A small integer for a prefix, namespace URI and local name, given out by a `NameTable`              |
-| View               | An `XdmNode`: a tree, a node number and a kind, made when asked for                                 |
+| View               | An `XdmNode`: a tree, a node index and a kind, made when asked for                                  |
 | Evaluator          | A compiled XPath expression: a function from the dynamic context to its value                       |
 | Stream form        | An evaluator's items handed out one at a time, as a consumer asks for them                          |
 | Pausable evaluator | An evaluator that may give a promise, because something inside it may wait for a resource           |
@@ -210,24 +210,25 @@ load in any order.
 
 ### XDM
 
-The XDM tree is for reading, not changing, so it holds its nodes in arrays, in document order, numbered so that each
-node's subtree is the run of numbers up to its end, as in the pre/size encodings of XML databases.
+The XDM tree is for reading, not changing, so it holds its nodes in arrays, in document order, indexed so that each
+node's subtree is the run of indexes up to its end, as in the pre/size encodings of XML databases.
 
 - **Columns.** Each node has an entry in six columns: kind (a byte), parent, end, name code, text offset and attribute
   offset, 21 bytes a node. The first child of `n` is `n + 1` when that is below its end, its next sibling is its end
-  when that is below its parent's end, and its descendants are the numbers up to its end. The columns of a tree share
+  when that is below its parent's end, and its descendants are the indexes up to its end. The columns of a tree share
   one ArrayBuffer, and small trees share 64 KB buffers, as V8's ArrayBuffers are slow to allocate and collect. They are
   sized from the source's length and copied to their exact size when much is left unused.
 - **Text.** All of a tree's text is one string. A node's text offset is how much text comes before it, so the string
   value of an element is one slice. Pieces are joined in chunks as the tree is built, so the input slices they often are
   can be collected young. Names, values, comments and instructions are copied, so a tree never holds its input.
-- **Other tables.** An element's attributes are numbered from its attribute offset, in a table of owner, name code,
-  flags and value. Namespace declarations sit in a table sorted by element, found by binary search; the namespaces in
-  scope are gathered when asked for. Comments, PIs and base URIs live in maps.
+- **Other tables.** An element's attributes are indexed from its attribute offset, in a table of owner, name code, flags
+  and value. Namespace declarations sit in a table sorted by element, found by binary search; the namespaces in scope
+  are gathered when asked for. Comments, PIs and base URIs live in maps.
 - **Names.** The trees one builder makes share a `NameTable` until it holds more than 65,536 names. The table keeps one
-  copy of each namespace URI, so URIs compare by identity. A node test is a kind and an expanded-name id; when only one
-  name code has that expanded name, the forward axes compare codes directly.
-- **Navigation.** `axisIterator(tree, node, axis, test)` gives node numbers on any axis, with no object per node, and
+  copy of each namespace URI, so URIs compare by identity. A node test is a kind and an expanded-name id, or a
+  `NameWildcard` for `*:title` and `p:*`; when only one name code has that expanded name, the forward axes compare codes
+  directly, and a wildcard keeps an answer for each code of a table as its nodes are met.
+- **Navigation.** `axisIterator(tree, node, axis, test)` gives node indexes on any axis, with no object per node, and
   `XdmNode` is a view made when asked for, so views of one node are different objects.
 - **Values.** One `XdmAtomicValue` class serves every type, so code that handles values stays monomorphic. Integers are
   bigints, decimals a bigint of digits and a scale, so integer and decimal arithmetic is exact. Casting and arithmetic

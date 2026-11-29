@@ -1,7 +1,16 @@
 import { fc, test } from '@fast-check/vitest';
 import { codeOf } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
-import { civilDate, dayNumber, daysInMonth, floorDivide, isLeapYear, isTimezone } from '@/date-time/gregorian';
+import {
+  civilDate,
+  DAYS_PER_COMMON_YEAR,
+  dayNumber,
+  daysInMonth,
+  floorDivide,
+  isLeapYear,
+  isTimezone,
+  MAX_YEAR,
+} from '@/date-time/gregorian';
 
 const FEBRUARY = 2;
 const APRIL = 4;
@@ -70,7 +79,7 @@ describe('dayNumber and civilDate', () => {
 });
 
 describe('civilDate', () => {
-  it('raises FODT0001 for a year that is not a safe integer', () => {
+  it('raises FODT0001 for a year out of range', () => {
     expect(codeOf(() => civilDate(10n ** 20n))).toBe('FODT0001');
   });
 });
@@ -91,7 +100,7 @@ describe('isTimezone', () => {
 /** Any valid date, years well beyond those JavaScript's Date holds. */
 const anyDate = fc
   .record({
-    year: fc.integer({ min: -1_000_000_000_000, max: 1_000_000_000_000 }),
+    year: fc.integer({ min: -MAX_YEAR, max: MAX_YEAR }),
     month: fc.integer({ min: 1, max: 12 }),
     day: fc.integer({ min: 1, max: 31 }),
   })
@@ -101,7 +110,10 @@ test.prop([anyDate])('civilDate gives back the date dayNumber was given', (date)
   expect(civilDate(dayNumber(date.year, date.month, date.day))).toEqual(date);
 });
 
-test.prop([fc.bigInt({ min: -(10n ** 12n), max: 10n ** 12n })])(
+/** The days either side of 1970 within which every date's year is in range. */
+const DAYS_IN_RANGE = BigInt(MAX_YEAR) * DAYS_PER_COMMON_YEAR;
+
+test.prop([fc.bigInt({ min: -DAYS_IN_RANGE, max: DAYS_IN_RANGE })])(
   'dayNumber gives back the day civilDate was given',
   (days) => {
     const date = civilDate(days);

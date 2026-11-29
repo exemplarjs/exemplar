@@ -6,6 +6,14 @@ import { NO_NODE, type Tree } from './tree.ts';
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
 const { DOCUMENT, ELEMENT, PROCESSING_INSTRUCTION } = NodeKind;
 
+/** A URI that starts with a scheme. */
+const ABSOLUTE_URI = /^[a-zA-Z][a-zA-Z0-9+.\-]*:/v;
+
+/** An `xml:base` against the base above it: an absolute URI is the base as it is written, and only a relative one is resolved. */
+function resolveXmlBase(reference: string, base: string | null): string | null {
+  return ABSOLUTE_URI.test(reference) ? reference : resolveEscapedTargetURI(reference, base ?? undefined);
+}
+
 /**
  * `dm:base-uri` by XML Base: the document's or external entity's URI, with each `xml:base` below it
  * resolved in turn; text, comments and other instructions take their parent's. Null if none.
@@ -38,7 +46,7 @@ export function baseURI(tree: Tree, node: number): string | null {
   }
   for (let i = pending.length - 1; i >= 0; i--) {
     const reference = pending[i] as string;
-    base = resolveEscapedTargetURI(reference, base ?? undefined);
+    base = resolveXmlBase(reference, base);
   }
   return base;
 }

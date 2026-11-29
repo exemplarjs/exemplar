@@ -1,13 +1,23 @@
 import { parse } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
-import { attributePasses } from '@/axes/axis';
+import {
+  anyAttributeMatches,
+  attributeNameCode,
+  attributePasses,
+  ChildIterator,
+  countAttributesMatching,
+  nameCodeOf,
+  passes,
+} from '@/axes/axis';
 import {
   ANY_KIND,
   ANY_NAME,
   Axis,
   axisIterator,
+  NameWildcard,
   NO_NAME,
   NO_NODE,
+  SEVERAL_CODES,
   type NodeIterator,
   NodeKind,
   nodesAfter,
@@ -105,5 +115,94 @@ describe('attributePasses', () => {
     expect(attributePasses(attributes, 1, { kind: NodeKind.ATTRIBUTE, name: x })).toBe(false);
     expect(attributePasses(attributes, 1, { kind: ANY_KIND, name: ANY_NAME })).toBe(true);
     expect(attributePasses(attributes, 0, { kind: NodeKind.ELEMENT, name: ANY_NAME })).toBe(false);
+  });
+});
+
+describe('wildcards', () => {
+  // 0 document, 1 r, 2 a:t, 3 t, 4 a:u, 5 <?t?>
+  const wild = parse('<r xmlns:a="urn:a" a:x="1" x="2" y="3"><a:t/><t/><a:u/><?t?></r>').tree;
+  const elements = (wildcard: NameWildcard) => ({ kind: NodeKind.ELEMENT, name: ANY_NAME, wildcard });
+
+  it('keep the elements whose names match, on forward and reverse axes', () => {
+    const t = elements(NameWildcard.withLocalName('t'));
+    const a = elements(NameWildcard.inNamespace('urn:a'));
+    expect(numbers(axisIterator(wild, 1, Axis.CHILD, t))).toEqual([2, 3]);
+    expect(numbers(axisIterator(wild, 0, Axis.DESCENDANT, a))).toEqual([2, 4]);
+    expect(numbers(axisIterator(wild, 4, Axis.PRECEDING_SIBLING, a))).toEqual([2]);
+    expect(numbers(axisIterator(wild, 5, Axis.PRECEDING, t))).toEqual([3, 2]);
+    expect(passes(wild, 5, { kind: ANY_KIND, name: ANY_NAME, wildcard: NameWildcard.withLocalName('t') })).toBe(true);
+    expect(passes(wild, 0, { kind: ANY_KIND, name: ANY_NAME, wildcard: NameWildcard.withLocalName('t') })).toBe(false);
+  });
+
+  it('keep the attributes whose names match', () => {
+    const x = { kind: NodeKind.ATTRIBUTE, name: ANY_NAME, wildcard: NameWildcard.withLocalName('x') };
+    const none = { kind: NodeKind.ATTRIBUTE, name: ANY_NAME, wildcard: NameWildcard.inNamespace('') };
+    expect([0, 1, 2].map((attribute) => attributePasses(wild, attribute, x))).toEqual([true, true, false]);
+    expect([0, 1, 2].map((attribute) => attributePasses(wild, attribute, none))).toEqual([false, true, true]);
+  });
+
+  it('are compared one node at a time, not by one code', () => {
+    const wildcard = NameWildcard.withLocalName('t');
+    expect(nameCodeOf(wild, { kind: NodeKind.ELEMENT, name: ANY_NAME, wildcard })).toBe(SEVERAL_CODES);
+    expect(attributeNameCode(wild, { kind: NodeKind.ATTRIBUTE, name: ANY_NAME, wildcard })).toBe(SEVERAL_CODES);
+  });
+});
+
+describe('nameCodeOf and attributeNameCode', () => {
+  const names = parse('<r xmlns:a="urn:x" xmlns:b="urn:x" x="1"><a:i/><b:i/><j/></r>').tree;
+
+  it('give the one code of a name, ANY_NAME, NO_NAME, or SEVERAL_CODES for a name several codes share', () => {
+    const j = names.names.lookup('', 'j');
+    expect(nameCodeOf(names, { kind: NodeKind.ELEMENT, name: j })).toBe(names.names.singleCode(j));
+    expect(nameCodeOf(names, { kind: NodeKind.ELEMENT, name: ANY_NAME })).toBe(ANY_NAME);
+    expect(nameCodeOf(names, { kind: NodeKind.ELEMENT, name: NO_NAME })).toBe(NO_NAME);
+    expect(nameCodeOf(names, { kind: NodeKind.ELEMENT, name: names.names.lookup('urn:x', 'i') })).toBe(SEVERAL_CODES);
+  });
+
+  it('give no attribute a test of another kind', () => {
+    expect(attributeNameCode(names, { kind: NodeKind.ELEMENT, name: ANY_NAME })).toBe(NO_NAME);
+    expect(attributeNameCode(names, { kind: ANY_KIND, name: ANY_NAME })).toBe(ANY_NAME);
+  });
+});
+
+describe('anyAttributeMatches and countAttributesMatching', () => {
+  // Attributes 0 a:x, 1 y, 2 b:x: a name two codes share, and a name with one.
+  const runs = parse('<r xmlns:a="urn:x" xmlns:b="urn:x"><s a:x="1" y="3"/><s b:x="2"/></r>').tree;
+  const x = { kind: NodeKind.ATTRIBUTE, name: runs.names.lookup('urn:x', 'x') };
+  const y = { kind: NodeKind.ATTRIBUTE, name: runs.names.lookup('', 'y') };
+  const any = { kind: NodeKind.ATTRIBUTE, name: ANY_NAME };
+  const none = { kind: NodeKind.ATTRIBUTE, name: NO_NAME };
+
+  it('find and count the attributes of a run that pass a test, by name code', () => {
+    expect([x, y, any, none].map((test) => anyAttributeMatches(runs, 0, 3, test))).toEqual([true, true, true, false]);
+    expect([x, y, any, none].map((test) => anyAttributeMatches(runs, 2, 3, test))).toEqual([true, false, true, false]);
+    expect([x, y, any].map((test) => countAttributesMatching(runs, 0, 3, test))).toEqual([2, 1, 3]);
+    expect(countAttributesMatching(runs, 2, 3, y)).toBe(0);
+    expect(anyAttributeMatches(runs, 1, 2, x)).toBe(false);
+  });
+
+  it('take the code when it is already known', () => {
+    expect(anyAttributeMatches(runs, 0, 3, y, attributeNameCode(runs, y))).toBe(true);
+    expect(countAttributesMatching(runs, 0, 3, x, SEVERAL_CODES)).toBe(2);
+  });
+});
+
+describe('ChildIterator', () => {
+  // 0 document, 1 a, 2 b, 3 "one", 4 c, 5 d, 6 "two", 7 e, 8 <?p?>, 9 f
+  const elements = { kind: NodeKind.ELEMENT, name: ANY_NAME };
+
+  it('gives the children of the parent it is reset to', () => {
+    const children = new ChildIterator(tree, elements);
+    expect(numbers(children.reset(1))).toEqual([2, 4, 9]);
+    expect(numbers(children.reset(4))).toEqual([5, 7]);
+  });
+
+  it('moves on to the children of each parent an iterator gives', () => {
+    const parents = new ChildIterator(tree, elements).reset(1);
+    expect(numbers(new ChildIterator(tree, { kind: ANY_KIND, name: ANY_NAME }, parents))).toEqual([3, 5, 7]);
+  });
+
+  it('gives nothing for a name the tree lacks', () => {
+    expect(numbers(new ChildIterator(tree, { kind: NodeKind.ELEMENT, name: NO_NAME }).reset(1))).toEqual([]);
   });
 });
