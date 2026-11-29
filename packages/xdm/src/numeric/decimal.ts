@@ -1,5 +1,5 @@
 import { InvalidArgumentError } from '@exemplarjs/xml';
-import { ErrorFactory } from '@exemplarjs/xml/internal';
+import { Char, ErrorFactory } from '@exemplarjs/xml/internal';
 import { XPathErrorCode, xdmError } from '@/errors';
 import { doubleParts } from '@/numeric/double-layout';
 
@@ -10,8 +10,10 @@ const DIVISION_SIGNIFICANT_DIGITS = 18;
 /** The most significant digits a result keeps, rounding half to even, so that precision cannot grow without bound. */
 const MAX_SIGNIFICANT_DIGITS = 100;
 
-/** The lexical form of `xs:decimal` (XML Schema Part 2, §3.2.3.1). */
-const DECIMAL_LEXICAL = /^([+-]?)(\d*)(?:\.(\d*))?$/;
+const { PLUS, HYPHEN, PERIOD, DIGIT_ZERO, DIGIT_NINE } = Char;
+
+/** The most trailing zeros removed at a time; then half as many, down to one. */
+const MAX_ZERO_RUN = 16;
 
 /** The powers of ten as bigints, made as needed. */
 const POWERS_OF_TEN: bigint[] = [1n];
@@ -95,23 +97,36 @@ export class Decimal {
   static of(digits: bigint, scale = 0): Decimal {
     let normalized = digits;
     let normalizedScale = scale;
-    while (normalizedScale > 0 && normalized % 10n === 0n) {
-      normalized /= 10n;
-      normalizedScale--;
+    // Zeros go in runs, the longest first, so that the many a division leaves take few steps.
+    if (scale > 0 && digits % 10n === 0n) {
+      for (let run = MAX_ZERO_RUN; run >= 1; run >>= 1) {
+        const power = powerOfTen(run);
+        while (normalizedScale >= run && normalized % power === 0n) {
+          normalized /= power;
+          normalizedScale -= run;
+        }
+      }
     }
     return normalizedScale < 0
       ? new Decimal(normalized * powerOfTen(-normalizedScale), 0)
       : new Decimal(normalized, normalizedScale);
   }
 
-  /** The decimal a lexical form such as `-1.50` or `.5` stands for, or undefined when it is not one. */
+  /** The decimal a lexical form such as `-1.50` or `.5` stands for (XML Schema Part 2, §3.2.3.1), or undefined when it is not one. */
   static parse(text: string): Decimal | undefined {
-    const match = DECIMAL_LEXICAL.exec(text);
-    if (match === null) return undefined;
-    const [, sign = '', whole = '', fraction = ''] = match;
-    if (whole === '' && fraction === '') return undefined;
-    const digits = BigInt(`${whole}${fraction}`);
-    return Decimal.of(sign === '-' ? -digits : digits, fraction.length);
+    const first = text.charCodeAt(0);
+    const start = first === PLUS || first === HYPHEN ? 1 : 0;
+    let point = text.length;
+    for (let index = start; index < text.length; index++) {
+      const code = text.charCodeAt(index);
+      if (code === PERIOD && point === text.length) point = index;
+      else if (code < DIGIT_ZERO || code > DIGIT_NINE) return undefined;
+    }
+    const fraction = text.slice(point + 1);
+    const unsigned = text.slice(start, point) + fraction;
+    if (unsigned === '') return undefined;
+    const digits = BigInt(unsigned);
+    return Decimal.of(first === HYPHEN ? -digits : digits, fraction.length);
   }
 
   /** The decimal a lexical form such as `-1.50` stands for; an InvalidArgumentError when it is not one. */

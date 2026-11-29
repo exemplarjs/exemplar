@@ -1,4 +1,7 @@
-import { type AsyncStreamReader, EventType, type StreamReader, type XMLEvent } from '@exemplarjs/xml';
+import { type AsyncReaderLike, EVENT_TYPES, type EventLike, type ReaderLike } from './events.ts';
+
+const { START_ELEMENT, END_ELEMENT, PROCESSING_INSTRUCTION, CHARACTERS, SPACE, CDATA, END_DOCUMENT, NEED_INPUT } =
+  EVENT_TYPES;
 
 const ESCAPES: Readonly<Record<string, string>> = {
   '&': '&amp;',
@@ -24,7 +27,7 @@ export function canonicalTag(name: string, attributes: readonly (readonly [strin
 }
 
 /** Writes the start tag a reader is at, with its attributes sorted by name. */
-function startTag(reader: StreamReader | AsyncStreamReader): string {
+function startTag(reader: ReaderLike): string {
   const attributes = Array.from(
     { length: reader.attributeCount() },
     (_, i) => [reader.attributeName(i), reader.attributeValue(i)] as const
@@ -33,20 +36,20 @@ function startTag(reader: StreamReader | AsyncStreamReader): string {
 }
 
 /** Writes one event in the first canonical form; comments, the DOCTYPE and skipped entities write nothing. */
-export function write(reader: StreamReader | AsyncStreamReader, event: EventType): string {
+export function write(reader: ReaderLike, event: number): string {
   switch (event) {
-    case EventType.START_ELEMENT: {
+    case START_ELEMENT: {
       return startTag(reader);
     }
-    case EventType.END_ELEMENT: {
+    case END_ELEMENT: {
       return `</${reader.name()}>`;
     }
-    case EventType.CHARACTERS:
-    case EventType.SPACE:
-    case EventType.CDATA: {
+    case CHARACTERS:
+    case SPACE:
+    case CDATA: {
       return escapeCanonical(reader.text());
     }
-    case EventType.PROCESSING_INSTRUCTION: {
+    case PROCESSING_INSTRUCTION: {
       return `<?${reader.piTarget()} ${reader.piData()}?>`;
     }
     default: {
@@ -56,42 +59,40 @@ export function write(reader: StreamReader | AsyncStreamReader, event: EventType
 }
 
 /** Reads a document to its end and returns it in the suite's first canonical form. */
-export function canonicalOf(reader: StreamReader): string {
+export function canonicalOf(reader: ReaderLike): string {
   let out = '';
-  for (let event = reader.next(); event !== EventType.END_DOCUMENT; event = reader.next()) out += write(reader, event);
+  for (let event = reader.next(); event !== END_DOCUMENT; event = reader.next()) out += write(reader, event);
   return out;
 }
 
 /** Reads a document with an asynchronous reader, awaiting `fill()` whenever it needs input. */
-export async function canonicalOfAsync(reader: AsyncStreamReader): Promise<string> {
+export async function canonicalOfAsync(reader: AsyncReaderLike): Promise<string> {
   let out = '';
-  for (let event = reader.next(); event !== EventType.END_DOCUMENT; event = reader.next()) {
+  for (let event = reader.next(); event !== END_DOCUMENT; event = reader.next()) {
     // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-    if (event === EventType.NEED_INPUT) await reader.fill();
+    if (event === NEED_INPUT) await reader.fill();
     else out += write(reader, event);
   }
   return out;
 }
 
 /** Writes one event object in the first canonical form. */
-export function writeEvent(event: XMLEvent): string {
+export function writeEvent(event: EventLike): string {
   switch (event.type) {
-    case EventType.START_ELEMENT: {
-      return canonicalTag(
-        event.name.toString(),
-        event.attributes.map((a) => [a.toString(), a.value] as const)
-      );
+    case START_ELEMENT: {
+      const attributes = (event.attributes ?? []).map((a) => [a.toString(), a.value] as const);
+      return canonicalTag(String(event.name), attributes);
     }
-    case EventType.END_ELEMENT: {
-      return `</${event.name.toString()}>`;
+    case END_ELEMENT: {
+      return `</${String(event.name)}>`;
     }
-    case EventType.CHARACTERS:
-    case EventType.SPACE:
-    case EventType.CDATA: {
-      return escapeCanonical(event.text);
+    case CHARACTERS:
+    case SPACE:
+    case CDATA: {
+      return escapeCanonical(event.text ?? '');
     }
-    case EventType.PROCESSING_INSTRUCTION: {
-      return `<?${event.target} ${event.data}?>`;
+    case PROCESSING_INSTRUCTION: {
+      return `<?${event.target ?? ''} ${event.data ?? ''}?>`;
     }
     default: {
       return '';

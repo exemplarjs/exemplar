@@ -9,6 +9,7 @@ import {
   type StreamReader,
   type XIncludeProcessor,
   XMLInputFactory,
+  XMLError,
 } from '@exemplarjs/xml';
 import { accessAllows, accessRefusedError, type DecoderRegistry } from '@exemplarjs/xml/internal';
 import { xincludeProcessor, type XIncludeOptions } from '@/index';
@@ -132,7 +133,7 @@ export function read(files: Files, main: string, setup: Setup = {}): string {
 
 /** The error code reading a document from MAIN with XInclude fails with. */
 export function failure(files: Files, main: string, setup: Setup = {}): string {
-  return errorOf(() => read(files, main, setup)).code;
+  return errorOf(XMLError, () => read(files, main, setup)).code;
 }
 
 /** The decoder registry a factory gives its readers, caught as XInclude is handed it. */

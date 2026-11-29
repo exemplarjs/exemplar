@@ -54,6 +54,22 @@ describe('NameTable', () => {
     expect(names.size).toBe(1);
   });
 
+  it('says whether it holds a name in a namespace, or with a local name', () => {
+    const names = new NameTable();
+    names.code('p:item', 'urn:x');
+    names.code('title', '');
+    expect([names.containsNamespace('urn:x'), names.containsNamespace(''), names.containsNamespace('urn:y')]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect([names.containsLocalName('item'), names.containsLocalName('title'), names.containsLocalName('p')]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
   it('keeps one copy of each namespace URI', () => {
     const names = new NameTable();
     const uri = names.namespace('urn:a-namespace-longer-than-a-slice');

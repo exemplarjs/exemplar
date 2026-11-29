@@ -1,8 +1,16 @@
 import { serialize } from '@test/helpers/dom';
 import { describe, expect, it } from 'vitest';
-import { CARRIERS, CUT_SHORT, DROPPING, UNBALANCING } from '@exemplarjs/test-support';
-import { ErrorCode, XMLInputFactory } from '@exemplarjs/xml';
+import { CUT_SHORT, DROPPING, UNBALANCING, createFilterPlacements } from '@exemplarjs/test-support';
+import { ErrorCode, XMLInputFactory, type StreamReader } from '@exemplarjs/xml';
+import { createFilteredReader, StreamReaderDelegate, type StreamFilter } from '@exemplarjs/xml/filters';
 import { DocumentBuilder } from '@/index';
+
+/** Where a filter sits: what holds it, and the filtered reader made from a cursor. */
+const FILTER_PLACEMENTS = createFilterPlacements<StreamReader, StreamReaderDelegate, StreamFilter>(
+  createFilteredReader,
+  createFilteredReader,
+  StreamReaderDelegate
+);
 
 /** The error a reader gives for CUT_SHORT. */
 const CUT = expect.objectContaining({ code: ErrorCode.WF_UNEXPECTED_END, line: 1, column: 22 }) as unknown;
@@ -15,8 +23,8 @@ const builder = new DocumentBuilder(factory);
 describe.each(DROPPING)(
   'DocumentBuilder reading a reader behind a filter that drops %s',
   (_dropped, filter, xml, reads) => {
-    it.each(CARRIERS)('on %s, builds the document without them', (_carrier, carry) => {
-      const built = builder.parse(carry(factory.createStreamReader(xml), filter()));
+    it.each(FILTER_PLACEMENTS)('on %s, builds the document without them', (_placement, place) => {
+      const built = builder.parse(place(factory.createStreamReader(xml), filter()));
       expect(serialize(built)).toBe(serialize(builder.parse(reads)));
     });
   }
@@ -25,18 +33,18 @@ describe.each(DROPPING)(
 describe.each(UNBALANCING)(
   'DocumentBuilder reading a reader behind a filter that drops %s',
   (_dropped, filter, xml) => {
-    it.each(CARRIERS)('on %s, fails as for a document whose tags do not match', (_carrier, carry) => {
-      expect(() => builder.parse(carry(factory.createStreamReader(xml), filter()))).toThrow(MISMATCH);
+    it.each(FILTER_PLACEMENTS)('on %s, fails as for a document whose tags do not match', (_placement, place) => {
+      expect(() => builder.parse(place(factory.createStreamReader(xml), filter()))).toThrow(MISMATCH);
     });
   }
 );
 
 describe('DocumentBuilder reading a reader over a document that is cut short', () => {
-  it.each(CARRIERS)(
+  it.each(FILTER_PLACEMENTS)(
     'behind a filter on %s, fails with the reader’s error, where the document ends',
-    (_carrier, carry) => {
+    (_placement, place) => {
       const [, filter] = DROPPING[0] as (typeof DROPPING)[number];
-      expect(() => builder.parse(carry(factory.createStreamReader(CUT_SHORT), filter()))).toThrow(CUT);
+      expect(() => builder.parse(place(factory.createStreamReader(CUT_SHORT), filter()))).toThrow(CUT);
     }
   );
 });

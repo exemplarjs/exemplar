@@ -17,9 +17,6 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint"
   },
-  "peerDependencies": {
-    "@exemplarjs/xml": "workspace:*"
-  },
   "devDependencies": {
     "@exemplarjs/build-config": "workspace:*",
     "typescript": "catalog:"

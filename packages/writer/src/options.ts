@@ -1,3 +1,6 @@
+/** A Unicode normalization form, as `String.prototype.normalize` takes it. */
+export type NormalizationForm = 'NFC' | 'NFD' | 'NFKC' | 'NFKD';
+
 /** The options of an `XMLOutputFactory`, after the JAXP serializer's output properties. */
 export interface OutputOptions {
   /** The string to indent each level with, such as two spaces; no indentation when absent, the default. */
@@ -22,6 +25,11 @@ export interface OutputOptions {
   readonly suppressIndentation?: readonly string[];
   /** Characters written as the strings they map to, unescaped, in text and attribute values, as XSLT's character maps do. */
   readonly characterMap?: Readonly<Record<string, string>>;
+  /**
+   * The Unicode normalization form for text, CDATA sections and attribute values; none by default. A character
+   * the character map replaces is not normalized, and a character normalizing makes is not mapped (Serialization 3.1 §4).
+   */
+  readonly normalizationForm?: NormalizationForm;
   /** The encoding for byte output, and the one the XML declaration names; UTF-8 by default. */
   readonly encoding?: string;
   /** Keep namespaces, the default; when false, names are written as given, colons and all. */
@@ -41,6 +49,7 @@ export interface ResolvedOutputOptions {
   readonly cdataSectionElements: ReadonlySet<string>;
   readonly suppressIndentation: ReadonlySet<string>;
   readonly characterMap: ReadonlyMap<string, string>;
+  readonly normalizationForm: NormalizationForm | undefined;
   readonly encoding: string;
   readonly namespaceAware: boolean;
 }
@@ -59,6 +68,7 @@ export function resolveOutputOptions(options: OutputOptions): ResolvedOutputOpti
     cdataSectionElements: new Set(options.cdataSectionElements),
     suppressIndentation: new Set(options.suppressIndentation),
     characterMap: new Map(Object.entries(options.characterMap ?? {})),
+    normalizationForm: options.normalizationForm,
     encoding: options.encoding ?? 'UTF-8',
     namespaceAware: options.namespaceAware ?? true,
   };

@@ -23,6 +23,7 @@ import {
   type ResolvedSource,
   type ResolveRequest,
   XMLInputFactory,
+  XMLError,
 } from '@exemplarjs/xml';
 import { fetchResolver } from '@exemplarjs/xml/resolvers';
 import { xincludeProcessor } from '@/index';
@@ -69,7 +70,7 @@ const WITH_FALLBACK = `<r ${XI}><xi:include href="part.xml"><xi:fallback>F</xi:f
 
 describe('the resolvers XInclude asks (XInclude §4.1)', () => {
   it('fails with RESOLVER_MISSING, fallback or not, for an include it may read with no resolver or catalog to read it', () => {
-    const error = errorOf(() => through(bare({ accessExternalEntities: 'all' }), WITH_FALLBACK));
+    const error = errorOf(XMLError, () => through(bare({ accessExternalEntities: 'all' }), WITH_FALLBACK));
     expect(error).toMatchObject({ code: 'RESOLVER_MISSING' });
     expect(error.description).toMatch(/^Reading \S+part\.xml is allowed but there is no resolver to read it/);
     expect(through(bare({}), WITH_FALLBACK)).toContain('F');
@@ -149,7 +150,9 @@ describe('the resolvers XInclude asks (XInclude §4.1)', () => {
         },
       },
     });
-    const error = errorOf(() => through(f, `<r ${XI}>\n <xi:include href="part.xml"><xi:fallback/></xi:include></r>`));
+    const error = errorOf(XMLError, () =>
+      through(f, `<r ${XI}>\n <xi:include href="part.xml"><xi:fallback/></xi:include></r>`)
+    );
     expect([error.code, error.line, error.column]).toEqual(['CATALOG_NO_MATCH', 2, 2]);
   });
 });
@@ -178,7 +181,7 @@ describe('documents with no URI', () => {
   it('fail with CATALOG_NO_MATCH under a strict catalog that matches nothing', () => {
     const f = bare({ catalog: fakeCatalog({}, 'strict').catalog, accessExternalEntities: ['file'] });
     expect(
-      errorOf(() => events(f.createStreamReader(`<r ${XI}><xi:include href="file:///doc/x.xml"/></r>`))).code
+      errorOf(XMLError, () => events(f.createStreamReader(`<r ${XI}><xi:include href="file:///doc/x.xml"/></r>`))).code
     ).toBe('CATALOG_NO_MATCH');
   });
 });
@@ -194,7 +197,7 @@ describe('external access for XInclude (XInclude §4.1)', () => {
   it('treats a read a resolver refuses for the access list as a resource error', () => {
     const f = bare({ entityResolver: memoryResolver(FILES) });
     expect(through(f, WITH_FALLBACK)).toBe(`<r ${XI}>F</r>`);
-    expect(errorOf(() => through(f, INCLUDE)).code).toBe('XINCLUDE_RESOURCE');
+    expect(errorOf(XMLError, () => through(f, INCLUDE)).code).toBe('XINCLUDE_RESOURCE');
   });
 
   it('reads only with the protocols accessExternalEntities allows', () => {
@@ -241,7 +244,7 @@ describe('catalogs for XInclude (XML Catalogs §7.2)', () => {
 
   it('fails with CATALOG_NO_MATCH for a target nothing matches under strict', () => {
     const f = bare({ catalog: fakeCatalog({}, 'strict').catalog, accessExternalEntities: ['file'] });
-    expect(errorOf(() => through(f, WITH_FALLBACK)).code).toBe('CATALOG_NO_MATCH');
+    expect(errorOf(XMLError, () => through(f, WITH_FALLBACK)).code).toBe('CATALOG_NO_MATCH');
   });
 
   it.each(['continue', 'ignore'] as const)(
@@ -300,13 +303,13 @@ describe('resolvers that answer with promises', () => {
 
   it('fails at the xi:include on a rejection with a ResolutionError', async () => {
     const f = answering(() => Promise.reject(new ResolutionError(ErrorCode.CATALOG_NO_MATCH, 'no')));
-    const error = await asyncErrorOf(() => readAsync(f, WITH_FALLBACK));
+    const error = await asyncErrorOf(XMLError, () => readAsync(f, WITH_FALLBACK));
     expect(error.code).toBe('CATALOG_NO_MATCH');
   });
 
   it('fails with XINCLUDE_RESOURCE when no fallback stands in for a rejection', async () => {
     const f = answering(() => Promise.reject(new Error('offline')));
-    const error = await asyncErrorOf(() => readAsync(f, INCLUDE));
+    const error = await asyncErrorOf(XMLError, () => readAsync(f, INCLUDE));
     expect(error.code).toBe('XINCLUDE_RESOURCE');
   });
 

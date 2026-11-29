@@ -1,9 +1,12 @@
 import { serialize } from '@test/helpers/dom';
 import { describe, expect, it } from 'vitest';
-import { streamOf, utf8, UpperCaseText } from '@exemplarjs/test-support';
+import { streamOf, utf8, createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import { EventType, XMLInputFactory } from '@exemplarjs/xml';
-import { createFilteredReader } from '@exemplarjs/xml/filters';
+import { createFilteredReader, StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import { type Attr, DocumentBuilder, type Element } from '@/index';
+
+/** A delegate that upper-cases text. */
+const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
 describe('DocumentBuilder: building from a reader', () => {
   it('builds a whole document from a reader at its start, through its filters and delegates, with its URI', () => {

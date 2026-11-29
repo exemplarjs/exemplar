@@ -84,4 +84,10 @@ describe('WHITESPACE_CLASS', () => {
     expect([' ', '\t', '\n', '\r'].every((character) => whitespace.test(character))).toBe(true);
     expect(whitespace.test('\u00A0')).toBe(false);
   });
+
+  it('collapses text that ends in one space after a word, and leaves empty text as it is', () => {
+    expect(collapseWhitespace('a b ')).toBe('a b');
+    expect(collapseWhitespace('a ')).toBe('a');
+    expect(collapseWhitespace('')).toBe('');
+  });
 });

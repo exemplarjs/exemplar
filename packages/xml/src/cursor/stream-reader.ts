@@ -12,6 +12,7 @@ import { isAllWhitespace, isWhitespaceSpan } from '@/util/whitespace';
 import { AsyncInput } from './async-input.ts';
 import { AttributeCollector } from './attribute-collector.ts';
 import { DtdLoader } from './dtd-loader.ts';
+import { createElementContentMarker } from './element-content.ts';
 import { ElementStack } from './element-stack.ts';
 import { EntityExpander } from './entity-expander.ts';
 import { EntityStack } from './entity-stack.ts';
@@ -164,6 +165,7 @@ export class StreamReader {
       attributes: this.#attributes,
       expander: this.#expander,
       validating,
+      onDtdRead: () => this.#markElementContent(),
     });
     this.#processing.connect(this.#core, options.validator?.create(this[VALIDATION_CONTEXT]()));
     this.#passesStraightThrough = this.#processing.passesStraightThrough;
@@ -202,6 +204,14 @@ export class StreamReader {
     }
   }
 
+  /** After the DTD, without a validator, has whitespace in the element content it declares reported as SPACE. */
+  #markElementContent(): void {
+    const processing = this.#processing;
+    if (processing.validation !== undefined) return;
+    processing.validation = createElementContentMarker(this.#core.store, this[VALIDATION_CONTEXT]());
+    this.#passesStraightThrough = processing.passesStraightThrough;
+  }
+
   /** What a failed `next()` throws: the error as an XMLError, which ends the document when it is one that does. */
   private [FAILED](error: unknown): unknown {
     const core = this.#core;
@@ -220,7 +230,9 @@ export class StreamReader {
       namespaceAware: this.#options.namespaceAware,
       standalone: () => this.#entities.document.declaration?.standalone === true,
       textHasReferences: () =>
-        this.#core.literalText === undefined && (this.#core.tokenizer.valueFlags & REFERENCE_FLAG) !== 0,
+        this.#core.literalText === undefined
+          ? (this.#core.tokenizer.valueFlags & REFERENCE_FLAG) !== 0
+          : this.#processing.mergedTextHasReferences,
       error: (code, message, location) =>
         this.#errors.error(
           code,

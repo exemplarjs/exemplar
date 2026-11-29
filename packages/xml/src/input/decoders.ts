@@ -1,4 +1,4 @@
-import { SINGLE_BYTE_DECODERS, Utf16Decoder, Utf32Decoder } from '@/encodings/decoders';
+import { SINGLE_BYTE_DECODERS, Utf16Decoder, Utf32Decoder, Utf8Decoder } from '@/encodings/decoders';
 import { ALIASES } from './aliases.ts';
 
 /** Anything that decodes bytes the way `TextDecoder` does. */
@@ -14,9 +14,9 @@ function nativeDecoder(label: string): DecoderFactory {
   return () => new TextDecoder(label, { fatal: true, ignoreBOM: true });
 }
 
-/** The decoders built in: `TextDecoder` for UTF-8 and GB18030, wrapped for UTF-16, and exemplar's own for the rest. */
+/** The decoders built in: `TextDecoder` for GB18030, wrapped for UTF-8 and UTF-16, and exemplar's own for the rest. */
 const BUILT_IN_DECODERS: Readonly<Record<string, DecoderFactory>> = {
-  'utf-8': nativeDecoder('utf-8'),
+  'utf-8': () => new Utf8Decoder(),
   'utf-16le': () => new Utf16Decoder('UTF-16LE'),
   'utf-16be': () => new Utf16Decoder('UTF-16BE'),
   gb18030: nativeDecoder('gb18030'),

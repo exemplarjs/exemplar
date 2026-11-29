@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DocumentBuilder } from '@exemplarjs/dom';
 import { errorOf } from '@exemplarjs/test-support';
 import { xincludeProcessor } from '@exemplarjs/xinclude';
-import { ErrorCode, EventType, ResolutionError, XMLInputFactory } from '@exemplarjs/xml';
+import { ErrorCode, EventType, ResolutionError, XMLInputFactory, XMLError } from '@exemplarjs/xml';
 
 const CATALOG: Files = {
   [ROOT]: file(
@@ -97,7 +97,7 @@ describe('XML Catalogs for DTDs and external entities', () => {
       catalog: catalog(CATALOG, { resolution: 'strict' }),
       accessExternalDTD: 'all',
     });
-    const error = errorOf(() => text(strict, xml));
+    const error = errorOf(XMLError, () => text(strict, xml));
     expect([error.code, error.line, error.column]).toEqual(['CATALOG_NO_MATCH', 1, 1]);
     const ignoring = new XMLInputFactory({
       catalog: catalog(CATALOG, { resolution: 'ignore' }),
@@ -133,7 +133,7 @@ describe('XML Catalogs for DTDs and external entities', () => {
   it('fails with CATALOG_CIRCULAR at the reference when the catalog files lead back to themselves', () => {
     const circular = { ...CATALOG, [ROOT]: file('<nextCatalog catalog="catalog.xml"/>') };
     const factory = new XMLInputFactory({ catalog: catalog(circular), accessExternalDTD: 'all' });
-    expect(errorOf(() => text(factory, '<!DOCTYPE d SYSTEM "http://example.com/d.dtd"><d/>')).code).toBe(
+    expect(errorOf(XMLError, () => text(factory, '<!DOCTYPE d SYSTEM "http://example.com/d.dtd"><d/>')).code).toBe(
       'CATALOG_CIRCULAR'
     );
   });
@@ -201,7 +201,7 @@ describe('XML Catalogs for XInclude', () => {
 
   it('fails with CATALOG_NO_MATCH for a target nothing matches under strict', () => {
     const xml = `<doc ${XI}><xi:include href="http://example.com/none.xml"><xi:fallback>F</xi:fallback></xi:include></doc>`;
-    expect(errorOf(() => text(including({ resolution: 'strict' }), xml)).code).toBe('CATALOG_NO_MATCH');
+    expect(errorOf(XMLError, () => text(including({ resolution: 'strict' }), xml)).code).toBe('CATALOG_NO_MATCH');
   });
 
   it('serves as the URI resolver itself', () => {
@@ -212,7 +212,7 @@ describe('XML Catalogs for XInclude', () => {
     });
     expect(text(factory, `<doc ${XI}><xi:include href="http://example.com/part.xml"/></doc>`)).toBe('<doc><part>');
     const unmatched = `<doc ${XI}><xi:include href="http://example.com/none.xml"><xi:fallback/></xi:include></doc>`;
-    expect(errorOf(() => text(factory, unmatched)).code).toBe('CATALOG_NO_MATCH');
+    expect(errorOf(XMLError, () => text(factory, unmatched)).code).toBe('CATALOG_NO_MATCH');
   });
 
   it('builds DOM trees with the targets the catalog maps to', () => {

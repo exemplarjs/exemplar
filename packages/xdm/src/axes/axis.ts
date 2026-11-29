@@ -1,9 +1,10 @@
 import { ANY_NAME, NO_NAME, SEVERAL_CODES } from '@/names/name-table';
+import type { NameWildcard } from '@/names/name-wildcard';
 import { NodeKind } from '@/node-kind';
 import { NO_NODE, type Tree } from '@/tree/tree';
 
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
-const { ELEMENT, PROCESSING_INSTRUCTION } = NodeKind;
+const { ATTRIBUTE, ELEMENT, PROCESSING_INSTRUCTION } = NodeKind;
 
 /** The XPath axes. */
 export const Axis = {
@@ -31,11 +32,13 @@ export { ANY_NAME } from '@/names/name-table';
 
 /**
  * Which nodes a step keeps: a kind, or ANY_KIND, and an expanded-name id from the tree's
- * NameTable, or ANY_NAME. A name the tree does not hold (NO_NAME) matches nothing.
+ * NameTable, or ANY_NAME. A name the tree does not hold (NO_NAME) matches nothing. With ANY_NAME,
+ * a wildcard keeps only the names that match it, as `*:title` and `p:*` do.
  */
 export interface NodeTest {
   readonly kind: number;
   readonly name: number;
+  readonly wildcard?: NameWildcard;
 }
 
 /** A node's name for `XdmNode.axis`: its local name and, when it has one, its namespace URI. */
@@ -47,7 +50,7 @@ export interface NodeName {
 /** The test that keeps every node, as `node()` does. */
 export const ANY_NODE: NodeTest = { kind: ANY_KIND, name: ANY_NAME };
 
-/** Steps through the nodes of an axis by node number; `next()` returns NO_NODE once they run out. */
+/** Steps through the nodes of an axis by node index; `next()` returns NO_NODE once they run out. */
 export interface NodeIterator {
   next(): number;
 }
@@ -56,19 +59,36 @@ export interface NodeIterator {
 export function passes(tree: Tree, node: number, test: NodeTest): boolean {
   const kind = tree.kinds[node] as number;
   if (test.kind !== ANY_KIND && kind !== test.kind) return false;
-  if (test.name === ANY_NAME) return true;
-  if (kind !== ELEMENT && kind !== PROCESSING_INSTRUCTION) return false;
-  return tree.names.expandedNames[tree.nameCodes[node] as number] === test.name;
+  if (test.name !== ANY_NAME) {
+    if (kind !== ELEMENT && kind !== PROCESSING_INSTRUCTION) return false;
+    return tree.names.expandedNames[tree.nameCodes[node] as number] === test.name;
+  }
+  const { wildcard } = test;
+  if (wildcard === undefined) return true;
+  return (
+    (kind === ELEMENT || kind === PROCESSING_INSTRUCTION) &&
+    wildcard.matches(tree.names, tree.nameCodes[node] as number)
+  );
+}
+
+/**
+ * The name code a test compares nodes with: ANY_NAME, the one code of its name, SEVERAL_CODES when
+ * each node is asked by `passes` (a name several codes share, or a wildcard), or NO_NAME.
+ */
+export function nameCodeOf(tree: Tree, test: NodeTest): number {
+  if (test.wildcard !== undefined) return SEVERAL_CODES;
+  if (test.name === ANY_NAME || test.name === NO_NAME) return test.name;
+  return tree.names.singleCode(test.name);
 }
 
 /**
  * Nodes from `start` up to `limit` in document order, stepping over subtrees when `siblings`. A
- * name only one code has is matched by comparing codes; otherwise by expanded name.
+ * name only one code has is matched by comparing codes; otherwise each node is asked by `passes`.
  */
 class ForwardIterator implements NodeIterator {
   readonly #tree: Tree;
   readonly #test: NodeTest;
-  readonly #limit: number;
+  #limit: number;
   readonly #siblings: boolean;
   /** The kind to keep, or ANY_KIND. */
   readonly #kind: number;
@@ -82,8 +102,14 @@ class ForwardIterator implements NodeIterator {
     this.#limit = limit;
     this.#siblings = siblings;
     this.#kind = test.kind;
-    this.#code = test.name === ANY_NAME ? ANY_NAME : tree.names.singleCode(test.name);
+    this.#code = nameCodeOf(tree, test);
     this.#next = start;
+  }
+
+  /** Moves the iterator to the nodes from another start up to another limit. */
+  reset(start: number, limit: number): void {
+    this.#next = start;
+    this.#limit = limit;
   }
 
   next(): number {
@@ -102,18 +128,25 @@ class ForwardIterator implements NodeIterator {
   }
 }
 
-/** Nodes from a list, last first. */
-class ReverseListIterator implements NodeIterator {
-  readonly #nodes: readonly number[];
-  #index: number;
+/** A node's preceding siblings that pass a test, nearest first, each found from the one after it. */
+class PrecedingSiblingIterator implements NodeIterator {
+  readonly #tree: Tree;
+  readonly #test: NodeTest;
+  #node: number;
 
-  constructor(nodes: readonly number[]) {
-    this.#nodes = nodes;
-    this.#index = nodes.length;
+  constructor(tree: Tree, node: number, test: NodeTest) {
+    this.#tree = tree;
+    this.#test = test;
+    this.#node = node;
   }
 
   next(): number {
-    return this.#index > 0 ? (this.#nodes[--this.#index] as number) : NO_NODE;
+    const tree = this.#tree;
+    for (let sibling = tree.previousSibling(this.#node); sibling !== NO_NODE; sibling = tree.previousSibling(sibling)) {
+      this.#node = sibling;
+      if (passes(tree, sibling, this.#test)) return sibling;
+    }
+    return NO_NODE;
   }
 }
 
@@ -173,7 +206,7 @@ class PrecedingIterator implements NodeIterator {
 const NOTHING: NodeIterator = { next: () => NO_NODE };
 
 /**
- * The node numbers on an axis from a tree node: document order for forward axes, nearest first for
+ * The node indexes on an axis from a tree node: document order for forward axes, nearest first for
  * reverse ones. Attributes and namespaces are numbered in tables of their own, so those axes give none.
  */
 export function axisIterator(tree: Tree, node: number, axis: Axis, test: NodeTest = ANY_NODE): NodeIterator {
@@ -230,19 +263,95 @@ function followingSiblings(tree: Tree, node: number, test: NodeTest): NodeIterat
   return parent === NO_NODE ? NOTHING : new ForwardIterator(tree, tree.end(node), tree.end(parent), true, test);
 }
 
-/** A node's preceding siblings, nearest first, gathered from the first sibling forward. */
+/** A node's preceding siblings, nearest first. */
 function precedingSiblings(tree: Tree, node: number, test: NodeTest): NodeIterator {
-  const parent = tree.parent(node);
-  if (parent === NO_NODE) return NOTHING;
-  const siblings: number[] = [];
-  for (let sibling = parent + 1; sibling < node; sibling = tree.end(sibling)) {
-    if (passes(tree, sibling, test)) siblings.push(sibling);
-  }
-  return new ReverseListIterator(siblings);
+  return tree.parent(node) === NO_NODE ? NOTHING : new PrecedingSiblingIterator(tree, node, test);
 }
 
 /** Whether an attribute passes a test: the attribute axis's principal kind is attribute. */
 export function attributePasses(tree: Tree, attribute: number, test: NodeTest): boolean {
-  if (test.kind !== ANY_KIND && test.kind !== NodeKind.ATTRIBUTE) return false;
-  return test.name === ANY_NAME || tree.names.expandedNames[tree.attributeNames[attribute] as number] === test.name;
+  if (test.kind !== ANY_KIND && test.kind !== ATTRIBUTE) return false;
+  const code = tree.attributeNames[attribute] as number;
+  if (test.name !== ANY_NAME) return tree.names.expandedNames[code] === test.name;
+  return test.wildcard === undefined || test.wildcard.matches(tree.names, code);
+}
+
+/**
+ * The name code a test compares attributes with, as `nameCodeOf` gives it, or NO_NAME when the
+ * test's kind is neither attribute nor any kind, so that no attribute can pass.
+ */
+export function attributeNameCode(tree: Tree, test: NodeTest): number {
+  return test.kind !== ANY_KIND && test.kind !== ATTRIBUTE ? NO_NAME : nameCodeOf(tree, test);
+}
+
+/** Whether any attribute from `first` up to `limit` passes a test, compared by its name code; no node is made. */
+export function anyAttributeMatches(
+  tree: Tree,
+  first: number,
+  limit: number,
+  test: NodeTest,
+  code = attributeNameCode(tree, test)
+): boolean {
+  if (code === ANY_NAME) return first < limit;
+  if (code === NO_NAME) return false;
+  if (code === SEVERAL_CODES) {
+    for (let attribute = first; attribute < limit; attribute++) if (attributePasses(tree, attribute, test)) return true;
+    return false;
+  }
+  const names = tree.attributeNames;
+  for (let attribute = first; attribute < limit; attribute++) if (names[attribute] === code) return true;
+  return false;
+}
+
+/** How many attributes from `first` up to `limit` pass a test, compared by its name code; no node is made. */
+export function countAttributesMatching(
+  tree: Tree,
+  first: number,
+  limit: number,
+  test: NodeTest,
+  code = attributeNameCode(tree, test)
+): number {
+  if (code === ANY_NAME) return limit - first;
+  const names = tree.attributeNames;
+  let count = 0;
+  for (let attribute = first; attribute < limit; attribute++)
+    if (names[attribute] === code || (code === SEVERAL_CODES && attributePasses(tree, attribute, test))) count++;
+  return count;
+}
+
+/**
+ * The children of one node after another that pass a test, by index: one iterator reset from
+ * parent to parent. Given an iterator of parents, it moves on to the next parent's children by
+ * itself, as a child step that follows another in a chain of steps does.
+ */
+export class ChildIterator implements NodeIterator {
+  readonly #tree: Tree;
+  readonly #children: ForwardIterator;
+  readonly #parents: NodeIterator | undefined;
+  /** Whether the test names something the tree lacks, so that no child can pass. */
+  readonly #passesNone: boolean;
+
+  constructor(tree: Tree, test: NodeTest, parents?: NodeIterator) {
+    this.#tree = tree;
+    this.#children = new ForwardIterator(tree, 0, 0, true, test);
+    this.#parents = parents;
+    this.#passesNone = test.name === NO_NAME;
+  }
+
+  /** Moves the iterator to a parent's children; returns it. */
+  reset(parent: number): this {
+    this.#children.reset(parent + 1, this.#tree.end(parent));
+    return this;
+  }
+
+  next(): number {
+    if (this.#passesNone) return NO_NODE;
+    for (;;) {
+      const child = this.#children.next();
+      if (child !== NO_NODE) return child;
+      const parent = this.#parents === undefined ? NO_NODE : this.#parents.next();
+      if (parent === NO_NODE) return NO_NODE;
+      this.reset(parent);
+    }
+  }
 }

@@ -11,6 +11,7 @@ import {
   type Element,
   type Node,
   NodeType,
+  type Text,
 } from '@/index';
 
 /** A tree built from SAX events, through the filter `wrap` puts around the handler. */
@@ -201,6 +202,20 @@ describe('DOMBuildingHandler', () => {
     handler.endElement('', 'a', 'a');
     handler.endDocument();
     expect(handler.document.doctype).toBeNull();
+  });
+
+  it('marks whitespace in declared element content that a source reports as characters', () => {
+    const handler = new DocumentBuilder().createSAXHandler();
+    handler.startDocument();
+    handler.startDTD('a', undefined, undefined);
+    handler.elementDecl('a', '(b*)');
+    handler.endDTD();
+    handler.startElement('', 'a', 'a', NONE);
+    handler.characters('  ');
+    handler.endElement('', 'a', 'a');
+    handler.endDocument();
+    const space = (handler.document.documentElement as Element).firstChild as Text;
+    expect(space.isElementContentWhitespace).toBe(true);
   });
 
   it('passes over whitespace and skipped entities outside the root', () => {

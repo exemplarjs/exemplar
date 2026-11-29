@@ -401,6 +401,46 @@ describe('StreamWriter: character data', () => {
     expect(written(write, { characterMap, encoding: 'US-ASCII' })).toBe(expected.replace('é', '&#233;'));
   });
 
+  it('normalizes text, CDATA and attribute values around what the character map replaces', () => {
+    const write = inRoot((w) => {
+      w.writeAttribute('a', 'c\u00E7');
+      w.writeCharacters('c\u00E7');
+      w.writeCData('\u00E7');
+    });
+    expect(written(write, { characterMap: { c: '#' }, normalizationForm: 'NFD' })).toBe(
+      '<r a="#c\u0327">#c\u0327<![CDATA[c\u0327]]>'
+    );
+  });
+
+  it('normalizes text and attribute values whole when there is no character map', () => {
+    const write = inRoot((w) => {
+      w.writeAttribute('a', 'e\u0301<');
+      w.writeCharacters('e\u0301&');
+    });
+    expect(written(write, { normalizationForm: 'NFC' })).toBe('<r a="\u00E9&lt;">\u00E9&amp;');
+  });
+
+  it('writes raw text unescaped and unmapped, with only what the encoding lacks as references', () => {
+    const write = inRoot((w) => w.writeRaw('<b>&nbsp;$\u00E9</b>'));
+    expect(written(write, { characterMap: { $: 'dollar' }, encoding: 'US-ASCII' })).toBe('<r><b>&nbsp;$&#233;</b>');
+    expect(written(write)).toBe('<r><b>&nbsp;$\u00E9</b>');
+  });
+
+  it('indents the elements after raw text outside the root, but not those beside raw text inside it', () => {
+    const write = (w: StreamWriter) => {
+      w.writeRaw('<!DOCTYPE r>');
+      w.writeStartElement('r');
+      w.writeEmptyElement('a');
+      w.writeRaw('');
+      w.writeStartElement('b');
+      w.writeRaw('&x;');
+      w.writeEmptyElement('c');
+      w.writeEndElement();
+      w.writeEndElement();
+    };
+    expect(written(write, { indent: '  ' })).toBe('<!DOCTYPE r>\n<r>\n  <a/>\n  <b>&x;<c/></b>\n</r>');
+  });
+
   it('writes CDATA sections', () => {
     expect(written(inRoot((w) => w.writeCData('a < b & c')))).toBe('<r><![CDATA[a < b & c]]>');
     expect(written(inRoot((w) => w.writeCData('')))).toBe('<r><![CDATA[]]>');

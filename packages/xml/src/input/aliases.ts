@@ -63,6 +63,7 @@ const NAMES: Readonly<Record<string, readonly string[]>> = {
   'us-ascii': [
     'ansi_x3.4-1968',
     'ansi_x3.4-1986',
+    'ascii',
     'cp367',
     'csascii',
     'ibm367',

@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { EVENT_TYPES } from '@exemplarjs/test-support';
 import { EventType, isCharacterData } from '@/cursor/event-type';
 
 it('numbers the events as StAX XMLStreamConstants does', () => {
@@ -33,4 +34,8 @@ it('gives every event a distinct number', () => {
 it('counts text, CDATA and ignorable whitespace as character data', () => {
   const data = Object.values(EventType).filter((event) => isCharacterData(event));
   expect(data.toSorted((a, b) => a - b)).toEqual([EventType.CHARACTERS, EventType.SPACE, EventType.CDATA]);
+});
+
+it('gives the shared test helpers the numbers they keep a copy of', () => {
+  expect(EventType).toMatchObject(EVENT_TYPES);
 });

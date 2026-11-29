@@ -373,7 +373,7 @@ class ReaderDispatcher {
         break;
       }
       case SPACE: {
-        // Inside the root, SPACE is whitespace a validator found in element content.
+        // Inside the root, SPACE is whitespace in the element content the DTD declares.
         if (this.#depth > 0) handler.ignorableWhitespace?.(reader.text());
         break;
       }

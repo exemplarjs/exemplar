@@ -18,9 +18,22 @@ describe('Decimal', () => {
       '0',
       '0',
     ]);
-    expect(['', '.', '+', '1e5', '1.2.3', ' 1', 'abc'].map((text) => Decimal.parse(text))).toEqual(
-      Array.from({ length: 7 }, () => undefined)
-    );
+    const others = ['', '.', '+', '-.', '+-1', '1e5', '1.2.3', ' 1', '1 ', 'abc', '1/2', '1:2', '\u0663'];
+    expect(others.map((text) => Decimal.parse(text))).toEqual(others.map(() => undefined));
+  });
+
+  it('removes trailing zeros however many there are, and no further than the point', () => {
+    const made = [Decimal.of(123n * 10n ** 17n, 18), Decimal.of(5n * 10n ** 40n, 41), Decimal.of(10n ** 31n, 31)];
+    expect(made.map((decimal) => [decimal.toString(), decimal.scale])).toEqual([
+      ['12.3', 1],
+      ['0.5', 1],
+      ['1', 0],
+    ]);
+    expect([Decimal.of(0n, 25).scale, Decimal.of(1000n, 2).toString(), Decimal.of(7000n, 0).toString()]).toEqual([
+      0,
+      '10',
+      '7000',
+    ]);
   });
 
   it('keeps no trailing zeros, so that equal values have equal parts', () => {

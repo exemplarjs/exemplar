@@ -5,7 +5,7 @@ export { WriterError } from './error.ts';
 export { type CharacterWriter, mapCharacters } from './escape.ts';
 export { EventWriter } from './event-writer.ts';
 export { type Destination, XMLOutputFactory } from './factory.ts';
-export type { OutputOptions, ResolvedOutputOptions } from './options.ts';
+export type { NormalizationForm, OutputOptions, ResolvedOutputOptions } from './options.ts';
 export { WritingHandler } from './sax-handler.ts';
 export { type ByteSink, BytesSink, type Sink, StringSink, WritableStreamSink } from './sinks.ts';
 export type { WritableNode } from './node.ts';

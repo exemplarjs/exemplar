@@ -164,7 +164,7 @@ export class EntityExpander {
     }
     if (!this.#options.replaceEntityReferences) {
       this.text = value ?? '';
-      if (this.#parts.processing.validation === undefined) return ENTITY_REFERENCE;
+      if (this.#options.validator === undefined) return ENTITY_REFERENCE;
       if (this.#parts.processing.validatorOnlyDepth === 0) return this.#expandHidden(entity, offset);
     }
     if (this.#parts.entities.isOpen(name)) {

@@ -1,4 +1,5 @@
 import type { Location } from '@/errors/xml-error';
+import { ScanFlag } from '@/scan/scanner';
 import type { EntityStack } from './entity-stack.ts';
 import type { EventCore } from './event-core.ts';
 import { EventType } from './event-type.ts';
@@ -22,6 +23,7 @@ const {
   START_ENTITY,
   END_ENTITY,
 } = EventType;
+const { REFERENCE: REFERENCE_FLAG } = ScanFlag;
 
 /** An entity's start or end, reported as an event with `reportEntityBoundaries`. */
 interface Boundary {
@@ -38,7 +40,8 @@ interface Boundary {
  *   entity's content;
  * - coalescing (`coalescing`): a run of text, CDATA and entity text becomes one CHARACTERS event,
  *   which means reading one event past it and holding that back;
- * - validation: the validator sees every event, and may turn whitespace in element content into SPACE;
+ * - validation: the validator, or without one a marker of element content, sees every event, and may
+ *   turn whitespace in element content into SPACE;
  * - filters: events a filter rejects are skipped.
  *
  * When none is asked for, `passesStraightThrough` is true and the reader calls the core directly.
@@ -47,7 +50,7 @@ export class EventProcessing {
   readonly #reader: StreamReader;
   /** The core whose events are processed; see `connect`. */
   #core!: EventCore;
-  /** The validator for this document, when the factory has one; see `connect`. */
+  /** The validator for this document, or what marks whitespace in the element content its DTD declares; see `connect`. */
   validation: DocumentValidator | undefined;
   readonly #coalescing: boolean;
   #filters: StreamFilter[] | undefined;
@@ -73,6 +76,9 @@ export class EventProcessing {
   #pendingText: string | undefined;
   /** Where that text started. */
   #pendingLocation: Location | undefined;
+  /** With coalescing, whether the merged text held a character reference or a CDATA section, so is no whitespace in element content. */
+  mergedTextHasReferences = false;
+  #pendingTextHasReferences = false;
 
   constructor(reader: StreamReader, coalescing: boolean, reportEntityBoundaries: boolean) {
     this.#reader = reader;
@@ -216,27 +222,38 @@ export class EventProcessing {
     const core = this.#core;
     let event = this.#nextForCaller();
     let text = this.#pendingText;
+    let hasReferences = this.#pendingTextHasReferences;
     if (text === undefined) {
       if (event !== CHARACTERS && event !== CDATA) return event;
       core.event = event;
       text = reader.text();
+      hasReferences = this.#isReferenceOrCData(event);
       this.#pendingLocation = reader.location();
       event = this.#nextForCaller();
     }
     while (event === CHARACTERS || event === CDATA) {
       core.event = event;
       text += reader.text();
+      hasReferences ||= this.#isReferenceOrCData(event);
       event = this.#nextForCaller();
     }
     if (event === NEED_INPUT) {
       this.#pendingText = text;
+      this.#pendingTextHasReferences = hasReferences;
       return event;
     }
     this.#pendingText = undefined;
+    this.mergedTextHasReferences = hasReferences;
     this.#heldEvent = event;
     core.literalText = text;
     this.textLocation = this.#pendingLocation;
     return CHARACTERS;
+  }
+
+  /** Whether a piece of text being merged is a CDATA section or was written with character references. */
+  #isReferenceOrCData(event: EventType): boolean {
+    const core = this.#core;
+    return event === CDATA || (core.literalText === undefined && (core.tokenizer.valueFlags & REFERENCE_FLAG) !== 0);
   }
 
   /** Reports the event held back behind merged text. */

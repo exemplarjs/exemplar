@@ -55,10 +55,11 @@ describe('the XMLGregorianCalendar constructor', () => {
     expect(codeOf(() => XMLGregorianCalendar.parse('2024-01-01T00:00:00', XS.dateTimeStamp))).toBe('FORG0001');
   });
 
-  it('needs a safe integer year, a month from 1 to 12 and a day in its month', () => {
+  it('needs a whole year within 2^31 - 1 of zero, a month from 1 to 12 and a day in its month', () => {
     for (const fields of [
       { year: 1.5, month: 1, day: 1 },
-      { year: 2 ** 60, month: 1, day: 1 },
+      { year: 2 ** 31, month: 1, day: 1 },
+      { year: -(2 ** 31), month: 1, day: 1 },
       { year: 2024, month: 13, day: 1 },
       { year: 2024, month: 0.5, day: 1 },
       { year: 2024, month: 4, day: 31 },

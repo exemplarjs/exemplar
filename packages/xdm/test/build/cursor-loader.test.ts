@@ -26,9 +26,18 @@ describe('CursorLoader', () => {
     expect(labels(document.children())).toEqual(['comment(a)', 'processing-instruction b', 'element r', 'comment(d)']);
   });
 
-  it('keeps whitespace a validator reports as ignorable', () => {
+  it('drops whitespace in element content, as XDM makes no text node of it', () => {
     const document = parse('<a> <b/> </a>', { validator: spaceValidator });
-    expect(labels(at(document, 0).children())).toEqual(['text( )', 'element b', 'text( )']);
+    expect(labels(at(document, 0).children())).toEqual(['element b']);
+  });
+
+  it('drops whitespace where the DTD declares element content, without validating', () => {
+    const declared = parse('<!DOCTYPE a [<!ELEMENT a (b*)><!ELEMENT b EMPTY>]><a>\n <b/> <b/>\n</a>');
+    expect(labels(at(declared, 0).children())).toEqual(['element b', 'element b']);
+    const mixed = parse('<!DOCTYPE a [<!ELEMENT a (#PCDATA|b)*><!ELEMENT b EMPTY>]><a> <b/></a>');
+    expect(labels(at(mixed, 0).children())).toEqual(['text( )', 'element b']);
+    const referenced = parse('<!DOCTYPE a [<!ELEMENT a (b*)><!ELEMENT b EMPTY>]><a>&#32;<b/></a>');
+    expect(labels(at(referenced, 0).children())).toEqual(['text( )', 'element b']);
   });
 
   it('keeps namespace declarations, not as attributes', () => {

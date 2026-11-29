@@ -1,9 +1,12 @@
 import { factoryFor, failure, tree } from '@test/helpers/c14n';
 import { describe, expect, it } from 'vitest';
-import { UpperCaseText } from '@exemplarjs/test-support';
+import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import { ErrorCode, EventType, InvalidArgumentError, XMLError, XMLInputFactory } from '@exemplarjs/xml';
 import { StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import { canonicalize, canonicalizeAsync, type CanonicalMethod } from '@/index';
+
+/** A delegate that upper-cases text. */
+const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
 const INCLUSIVE: CanonicalMethod[] = ['c14n', 'c14n11'];
 /** A document whose innermost element inherits namespaces and `xml:` attributes from its ancestors. */

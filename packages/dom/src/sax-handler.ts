@@ -3,6 +3,7 @@ import type { Location } from '@exemplarjs/xml';
 import {
   declaredPrefixOf,
   ErrorFactory,
+  hasElementContent,
   isAllWhitespace,
   NameCheck,
   locationOf,
@@ -31,7 +32,6 @@ import {
   addDeclared,
   type ContentOptions,
   entityReference,
-  hasElementContent,
   isPlainText,
   joinText,
   sealDoctype,

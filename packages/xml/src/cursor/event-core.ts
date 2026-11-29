@@ -93,6 +93,8 @@ export interface CoreParts {
   readonly expander: EntityExpander;
   /** Whether a validator reads the document, which needs every start tag's attributes listed. */
   readonly validating: boolean;
+  /** Called once the DTD has been read, before its event is reported. */
+  readonly onDtdRead: () => void;
 }
 
 /**
@@ -126,6 +128,7 @@ export class EventCore {
   readonly #attributes: AttributeCollector;
   readonly #expander: EntityExpander;
   readonly #validating: boolean;
+  readonly #onDtdRead: () => void;
 
   /** The current event, which the reader's accessors describe. */
   event: EventType = START_DOCUMENT;
@@ -164,6 +167,7 @@ export class EventCore {
     this.#attributes = parts.attributes;
     this.#expander = parts.expander;
     this.#validating = parts.validating;
+    this.#onDtdRead = parts.onDtdRead;
     this.tokenizer = parts.entities.current;
     if (async) {
       this.event = NEED_INPUT;
@@ -421,6 +425,7 @@ export class EventCore {
     }
     if (!this[READ_DTD]()) return this[AWAIT_RESOLVER](DOCTYPE_TOKEN);
     this.#doctypeRead = true;
+    this.#onDtdRead();
     return DTD;
   }
 

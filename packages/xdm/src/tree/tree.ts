@@ -1,9 +1,14 @@
 import type { QName } from '@exemplarjs/xml';
+import { isAllWhitespace, isWhitespaceSpan } from '@exemplarjs/xml/internal';
 import { type NameTable, NO_NAME } from '@/names/name-table';
 import { NodeKind } from '@/node-kind';
+import type { NamespaceBinding } from './namespaces.ts';
 
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
-const { COMMENT, PROCESSING_INSTRUCTION } = NodeKind;
+const { COMMENT, ELEMENT, PROCESSING_INSTRUCTION } = NodeKind;
+
+/** The elements of a name the tree does not use. */
+const NO_ELEMENTS = new Int32Array(0);
 
 /** No node: the parent of a root, and what navigation returns when there is no node to go to. */
 export const NO_NODE = -1;
@@ -59,7 +64,7 @@ export type TreeParts = Pick<
 let nextTreeNumber = 0;
 
 /**
- * The nodes of one document, held in arrays indexed by node number, in document order.
+ * The nodes of one document, held in arrays by node index, in document order.
  *
  * ```text
  * <a x="1">hi<b/></a>     node  kind      parent  end  textOffset
@@ -105,7 +110,7 @@ export class Tree {
   readonly nameCodes: Int32Array;
   /** How much of `text` comes before each node, with one more entry for the end of the tree. */
   readonly textOffsets: Int32Array;
-  /** The number of the first attribute of each node, with one more entry for the end of the tree. */
+  /** The index of the first attribute of each node, with one more entry for the end of the tree. */
   readonly attributeOffsets: Int32Array;
   /** The text of every text node, in document order. */
   readonly text: string;
@@ -133,6 +138,10 @@ export class Tree {
   readonly unparsedEntities: ReadonlyMap<string, UnparsedEntity>;
   /** The element each ID belongs to, collected when first asked for. */
   #ids: Map<string, number> | undefined;
+  /** The elements of each expanded name, in document order, collected when first asked for. */
+  #elementsByName: Map<number, Int32Array> | undefined;
+  /** The namespaces in scope for the elements that declare some, each kept once asked for. */
+  #namespaceScopes: Map<number, readonly NamespaceBinding[]> | undefined;
 
   constructor(parts: TreeParts) {
     this.number = nextTreeNumber++;
@@ -187,10 +196,11 @@ export class Tree {
     return child < this.end(node) ? child : NO_NODE;
   }
 
-  /** A node's last child, or NO_NODE. */
+  /** A node's last child, or NO_NODE: the last node of its subtree, or that node's ancestor that is its child. */
   lastChild(node: number): number {
-    let last = NO_NODE;
-    for (let child = this.firstChild(node); child !== NO_NODE; child = this.nextSibling(child)) last = child;
+    let last = this.end(node) - 1;
+    if (last === node) return NO_NODE;
+    for (let above = this.parent(last); above !== node; above = this.parent(last)) last = above;
     return last;
   }
 
@@ -202,12 +212,12 @@ export class Tree {
     return next < this.end(parent) ? next : NO_NODE;
   }
 
-  /** A node's previous sibling, or NO_NODE; found by walking forward from the first sibling. */
+  /** A node's previous sibling, or NO_NODE: the node just before it, or that node's ancestor that shares its parent. */
   previousSibling(node: number): number {
     const parent = this.parent(node);
     if (parent === NO_NODE || parent + 1 === node) return NO_NODE;
-    let sibling = parent + 1;
-    for (let next = this.end(sibling); next !== node; next = this.end(sibling)) sibling = next;
+    let sibling = node - 1;
+    for (let above = this.parent(sibling); above !== parent; above = this.parent(sibling)) sibling = above;
     return sibling;
   }
 
@@ -241,17 +251,77 @@ export class Tree {
     return this.text.slice(this.textOffsets[node], this.textOffsets[this.end(node)]);
   }
 
-  /** The number of an element's first attribute; for other nodes it equals attributeLimit(node). */
+  /** Where the namespaces in scope for the elements that declare some are kept, by element. */
+  namespaceScopes(): Map<number, readonly NamespaceBinding[]> {
+    this.#namespaceScopes ??= new Map();
+    return this.#namespaceScopes;
+  }
+
+  /** The elements with an expanded-name id, in document order; the whole tree is sorted by name the first time. */
+  findElementsByName(expandedName: number): Int32Array {
+    this.#elementsByName ??= this.#collectElements();
+    return this.#elementsByName.get(expandedName) ?? NO_ELEMENTS;
+  }
+
+  /** The elements with any of some distinct expanded-name ids, in document order. */
+  findElementsByNames(expandedNames: readonly number[]): Int32Array {
+    const lists = expandedNames.map((name) => this.findElementsByName(name));
+    if (lists.length === 1) return lists[0] as Int32Array;
+    const merged = new Int32Array(lists.reduce((total, list) => total + list.length, 0));
+    let offset = 0;
+    for (const list of lists) {
+      merged.set(list, offset);
+      offset += list.length;
+    }
+    return merged.toSorted();
+  }
+
+  /** Every element's index, under its expanded-name id. */
+  #collectElements(): Map<number, Int32Array> {
+    const { kinds, nameCodes, size } = this;
+    const expanded = this.names.expandedNames;
+    const counts = new Map<number, number>();
+    for (let node = 0; node < size; node++) {
+      if (kinds[node] !== ELEMENT) continue;
+      const name = expanded[nameCodes[node] as number] as number;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const elements = new Map<number, Int32Array>();
+    const filled = new Map<number, number>();
+    for (const [name, count] of counts) elements.set(name, new Int32Array(count));
+    for (let node = 0; node < size; node++) {
+      if (kinds[node] !== ELEMENT) continue;
+      const name = expanded[nameCodes[node] as number] as number;
+      const at = filled.get(name) ?? 0;
+      (elements.get(name) as Int32Array)[at] = node;
+      filled.set(name, at + 1);
+    }
+    return elements;
+  }
+
+  /** Whether a node's string value is empty or all whitespace, read where it lies without making the string. */
+  isBlank(node: number): boolean {
+    const kind = this.kinds[node];
+    if (kind === COMMENT || kind === PROCESSING_INSTRUCTION) return isAllWhitespace(this.contents.get(node) as string);
+    return isWhitespaceSpan(
+      this.text,
+      this.textOffsets[node] as number,
+      this.textOffsets[this.end(node)] as number,
+      false
+    );
+  }
+
+  /** The index of an element's first attribute; for other nodes it equals attributeLimit(node). */
   firstAttribute(node: number): number {
     return this.attributeOffsets[node] as number;
   }
 
-  /** The number after an element's last attribute. */
+  /** The index after an element's last attribute. */
   attributeLimit(node: number): number {
     return this.attributeOffsets[node + 1] as number;
   }
 
-  /** The number of an element's attribute with an expanded-name id, or NO_NODE. */
+  /** The index of an element's attribute with an expanded-name id, or NO_NODE. */
   findAttribute(node: number, expandedName: number): number {
     const expanded = this.names.expandedNames;
     const limit = this.attributeLimit(node);
@@ -281,7 +351,7 @@ export class Tree {
     return ((this.attributeFlags[attribute] as number) & flag) !== 0;
   }
 
-  /** The number of the first namespace declaration on an element or after it. */
+  /** The index of the first namespace declaration on an element or after it. */
   firstDeclaration(node: number): number {
     // Binary search: declarations are sorted by element.
     const owners = this.namespaceOwners;
@@ -293,6 +363,12 @@ export class Tree {
       else high = middle;
     }
     return low;
+  }
+
+  /** The index after an element's last own namespace declaration: its declarations run from `firstDeclaration`. */
+  declarationLimit(node: number): number {
+    // Declarations are sorted by element, so the next element's first one ends this one's.
+    return this.firstDeclaration(node + 1);
   }
 
   /** The element with an ID, as `fn:id` finds it, or NO_NODE; the first such element when several share it. */

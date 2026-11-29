@@ -21,6 +21,7 @@ import {
   checkLiteral,
   type Escaper,
   escaper,
+  mapCharacters,
   quotedLiteral,
 } from './escape.ts';
 import { qualifiedName } from './names.ts';
@@ -120,6 +121,7 @@ export class StreamWriter {
       unencodable: this.#encoder.unencodable,
       checkCharacters: this.#checksWellFormedness,
       characterMap: this.#options.characterMap,
+      normalizationForm: this.#options.normalizationForm,
     });
   }
 
@@ -562,6 +564,26 @@ export class StreamWriter {
     this.#hasWritten = true;
   }
 
+  /**
+   * Writes text as it is, neither escaped nor mapped, as XSLT's `disable-output-escaping` asks; a character the
+   * encoding lacks is still written as a reference. What it writes need not be well-formed.
+   */
+  writeRaw(text: string): void {
+    this.#beforeContent();
+    if (text === '') return;
+    // Outside the root, as for a DOCTYPE, raw text leaves the elements after it indented.
+    const depth = this.#openNames.length;
+    if (depth > 0) this.#noteText(depth);
+    const written =
+      this.#encoder.unencodable?.test(text) === true ? mapCharacters(text, undefined, this.#escapeUnencodable) : text;
+    this.#output.write(written);
+    this.#hasWritten = true;
+  }
+
+  /** A character as raw text writes it: a reference when the encoding lacks it. */
+  readonly #escapeUnencodable = (char: string, code: number): string =>
+    this.#encoder.unencodable?.test(char) === true ? `&#${code};` : char;
+
   /** Writes a CDATA section. */
   writeCData(text: string): void {
     this.#beforeContent();
@@ -574,6 +596,8 @@ export class StreamWriter {
 
   /** Writes text as CDATA, splitting it around `]]>` unless that is an error, and around characters the encoding lacks. */
   #cdataSection(text: string, terminator: 'refuse ]]>' | 'split ]]>'): void {
+    const form = this.#options.normalizationForm;
+    if (form !== undefined) text = text.normalize(form);
     if (terminator === 'refuse ]]>' && text.includes(']]>'))
       this.#fail(ErrorCode.WRITE_CDATA, ']]> cannot be written in a CDATA section');
     checkLiteral(text, { ...this.#escaper.options, unencodable: undefined }, 'a CDATA section');

@@ -19,7 +19,7 @@ import { XdmNode } from './xdm-node.ts';
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
 const { ATTRIBUTE, ELEMENT, NAMESPACE } = NodeKind;
 
-/** XdmNodes for the node numbers an iterator gives. */
+/** XdmNodes for the node indexes an iterator gives. */
 class Nodes implements IterableIterator<XdmNode> {
   readonly #tree: Tree;
   readonly #nodes: NodeIterator;
@@ -71,20 +71,25 @@ export function nodeListOnAxis(node: XdmNode, axis: Axis, test: NodeTest): XdmNo
   return found;
 }
 
+/** The axes that hold the node they start from. */
+const SELF_INCLUSIVE_AXES: ReadonlySet<Axis> = new Set([Axis.SELF, Axis.DESCENDANT_OR_SELF, Axis.ANCESTOR_OR_SELF]);
+
 /** The axes from an attribute or namespace node. */
 function fromAttachedNode(node: XdmNode, axis: Axis, test: NodeTest): Iterable<XdmNode> {
   const tree = node.tree;
   const element = ownerOf(node);
+  // An attribute that belongs to no element has only itself on any axis.
+  if (element === NO_NODE) return SELF_INCLUSIVE_AXES.has(axis) && attributeOrNamespacePasses(node, test) ? [node] : [];
   switch (axis) {
     case Axis.SELF:
     case Axis.DESCENDANT_OR_SELF: {
-      return passes(node, test) ? [node] : [];
+      return attributeOrNamespacePasses(node, test) ? [node] : [];
     }
     case Axis.PARENT: {
       return new Nodes(tree, axisIterator(tree, element, Axis.SELF, test));
     }
     case Axis.ANCESTOR_OR_SELF: {
-      const self = passes(node, test) ? [node] : [];
+      const self = attributeOrNamespacePasses(node, test) ? [node] : [];
       return [...self, ...new Nodes(tree, axisIterator(tree, element, Axis.ANCESTOR_OR_SELF, test))];
     }
     case Axis.ANCESTOR: {
@@ -102,10 +107,12 @@ function fromAttachedNode(node: XdmNode, axis: Axis, test: NodeTest): Iterable<X
   }
 }
 
-/** Whether an attribute or namespace node passes a test, as the self axis asks. */
-function passes(node: XdmNode, test: NodeTest): boolean {
+/** Whether an attribute or namespace node passes a test; a namespace node's name is its prefix, in no namespace. */
+export function attributeOrNamespacePasses(node: XdmNode, test: NodeTest): boolean {
   if (node.kind === ATTRIBUTE) return attributePasses(node.tree, node.index, test);
   if (test.kind !== ANY_KIND && test.kind !== NAMESPACE) return false;
+  const { wildcard } = test;
+  if (wildcard !== undefined) return wildcard.matchesName(node);
   return test.name === ANY_NAME || namespaceNamed(node, test.name);
 }
 
@@ -129,5 +136,5 @@ function attributes(tree: Tree, element: number, test: NodeTest): XdmNode[] {
 function namespaces(tree: Tree, element: number, test: NodeTest): XdmNode[] {
   return inScopeNamespaces(tree, element)
     .map((binding) => new XdmNode(tree, NAMESPACE, element, binding))
-    .filter((node) => passes(node, test));
+    .filter((node) => attributeOrNamespacePasses(node, test));
 }

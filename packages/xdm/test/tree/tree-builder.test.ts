@@ -143,4 +143,23 @@ describe('TreeBuilder', () => {
     expect(() => builder.startElement(builder.names.code('s', ''))).toThrow(RangeError);
     expect(() => builder.text('x')).toThrow(RangeError);
   });
+
+  it('adds a text node with no text for one that stands on its own, once, and says how long its text is so far', () => {
+    const builder = new TreeBuilder();
+    expect(builder.textLength).toBe(0);
+    builder.emptyText();
+    builder.emptyText();
+    const empty = builder.finish();
+    expect([empty.size, empty.kinds[0], empty.stringValue(0)]).toEqual([1, NodeKind.TEXT, '']);
+    const text = new TreeBuilder();
+    text.startElement(text.names.code('a', ''));
+    text.text('abc');
+    text.emptyText();
+    expect(text.textLength).toBe(3);
+    text.text('de');
+    text.endElement();
+    expect(text.textLength).toBe(5);
+    const tree = text.finish();
+    expect([tree.size, tree.stringValue(1)]).toEqual([2, 'abcde']);
+  });
 });

@@ -36,8 +36,10 @@ export class NameTable {
   readonly #byQName = new Map<string, number>();
   /** Codes by namespace and qualified name, for qualified names seen in more than one namespace. */
   readonly #byClarkQName = new Map<string, number>();
-  /** Expanded-name ids by namespace and local name, in Clark notation: `{uri}local`. */
-  readonly #expandedIds = new Map<string, number>();
+  /** Expanded-name ids by namespace URI, then by local name. */
+  readonly #expandedIds = new Map<string, Map<string, number>>();
+  /** How many expanded-name ids have been given. */
+  #expandedCount = 0;
   /** The code of each expanded-name id, or SEVERAL_CODES when codes with different prefixes share it. */
   readonly #codeOfExpanded: number[] = [];
   /** The table's copy of each namespace URI. */
@@ -96,11 +98,16 @@ export class NameTable {
 
   /** The expanded-name id of a namespace and local name, added when `add` and new, or NO_NAME. */
   #expandedIdOf(namespaceURI: string, localName: string, add: boolean): number {
-    const key = `{${namespaceURI}}${localName}`;
-    const id = this.#expandedIds.get(key);
+    // By namespace, then local name, so that a lookup makes no key string.
+    let idsByLocalName = this.#expandedIds.get(namespaceURI);
+    const id = idsByLocalName?.get(localName);
     if (id !== undefined || !add) return id ?? NO_NAME;
-    const next = this.#expandedIds.size;
-    this.#expandedIds.set(key, next);
+    if (idsByLocalName === undefined) {
+      idsByLocalName = new Map();
+      this.#expandedIds.set(namespaceURI, idsByLocalName);
+    }
+    const next = this.#expandedCount++;
+    idsByLocalName.set(localName, next);
     return next;
   }
 
@@ -117,6 +124,17 @@ export class NameTable {
   /** The expanded-name id of a namespace and local name, or NO_NAME when the table does not hold it. */
   lookup(namespaceURI: string, localName: string): number {
     return this.#expandedIdOf(namespaceURI, localName, false);
+  }
+
+  /** Whether the table holds a name in a namespace (`''` for none), as `p:*` asks. */
+  containsNamespace(namespaceURI: string): boolean {
+    return this.#expandedIds.has(namespaceURI);
+  }
+
+  /** Whether the table holds a name with a local name, in any namespace or none, as `*:local` asks. */
+  containsLocalName(localName: string): boolean {
+    for (const idsByLocalName of this.#expandedIds.values()) if (idsByLocalName.has(localName)) return true;
+    return false;
   }
 
   /** The one code with an expanded-name id, or SEVERAL_CODES when names with different prefixes share it. */

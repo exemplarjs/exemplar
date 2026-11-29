@@ -53,7 +53,7 @@ const YEARS_PER_CENTURY = 100n;
 const DAYS_PER_ERA = 146_097n;
 const YEARS_PER_ERA = 400n;
 /** The days in a common year, in four of them, and in a century that does not end a 400-year cycle. */
-const DAYS_PER_COMMON_YEAR = 365n;
+export const DAYS_PER_COMMON_YEAR = 365n;
 const DAYS_PER_FOUR_COMMON_YEARS = DAYS_PER_COMMON_YEAR * LEAP_YEAR_INTERVAL;
 const DAYS_PER_CENTURY = 36_524n;
 
@@ -92,10 +92,13 @@ export function floorModulo(dividend: bigint, divisor: bigint): bigint {
   return remainder !== 0n && signsDiffer ? remainder + divisor : remainder;
 }
 
-/** A year that must be a safe integer, the range exemplar's years have; FODT0001 otherwise. */
-export function safeYear(year: bigint): number {
+/** The largest year a date can have, 2^31 - 1; the smallest is its negation. */
+export const MAX_YEAR = 2_147_483_647;
+
+/** A year within `MAX_YEAR` of year zero, the range exemplar's dates have; FODT0001 otherwise. */
+export function checkYear(year: bigint): number {
   const value = Number(year);
-  if (!Number.isSafeInteger(value))
+  if (Math.abs(value) > MAX_YEAR)
     return xdmError(XPathErrorCode.DATE_TIME_OVERFLOW, `The year ${year} is out of range`);
   return value;
 }
@@ -152,7 +155,7 @@ export interface CivilDate {
   readonly day: number;
 }
 
-/** The date of a day number, the inverse of `dayNumber`; FODT0001 when its year is not a safe integer. */
+/** The date of a day number, the inverse of `dayNumber`; FODT0001 when its year is out of range. */
 export function civilDate(days: bigint): CivilDate {
   const shifted = days + EPOCH_SHIFT;
   const era = floorDivide(shifted, DAYS_PER_ERA);
@@ -170,5 +173,5 @@ export function civilDate(days: bigint): CivilDate {
   const monthOfYear = marchMonth + MARCH;
   const month = marchMonth < MONTHS_FROM_MARCH ? monthOfYear : monthOfYear - MONTHS_PER_YEAR;
   const year = yearOfEra + era * YEARS_PER_ERA + (month <= FEBRUARY ? 1n : 0n);
-  return { year: safeYear(year), month, day };
+  return { year: checkYear(year), month, day };
 }

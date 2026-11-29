@@ -17,16 +17,34 @@ export {
   timezoneSeconds,
 } from './date-time/gregorian.ts';
 export { adjustToTimezone } from './date-time/timezone-adjustment.ts';
-export { NumericKind, numericKind, toDecimal } from './numeric/numeric-values.ts';
+export { parseDouble } from './numeric/double.ts';
+export { NumericKind, numericKind, toDecimal, toDouble, toFloat } from './numeric/numeric-values.ts';
 export { sameKeyOf } from './compare/same-key.ts';
 export { orderSatisfies } from './compare/value-comparison.ts';
 export { countAllowed, soleElement } from './types/type-matching.ts';
 export { uncheckedAtomicValue } from './values/atomic-value.ts';
 export { tryCastAs } from './casting/cast-table.ts';
 export { ROOT_NODE } from './tree/tree.ts';
+export { AttributePool } from './tree/attribute-pool.ts';
 export { nodeListOnAxis } from './node/node-axes.ts';
-export { attributePasses, passes as treeNodePasses } from './axes/axis.ts';
 export { namespacePosition } from './node/order.ts';
+export {
+  ChildIterator,
+  anyAttributeMatches,
+  attributeNameCode,
+  attributePasses,
+  countAttributesMatching,
+  passes as treeNodePasses,
+} from './axes/axis.ts';
+export {
+  ChildCounts,
+  hasNodeIndex,
+  inIndexOrder,
+  indexesOf,
+  onlyNodeIndex,
+  outermostIndexes,
+  sharedTree,
+} from './tree/node-indexes.ts';
 export { scientific } from './numeric/double.ts';
 export { isStringLike, isTextType } from './text/string-values.ts';
 export { absoluteDecimal, powerOfTen } from './numeric/decimal.ts';
