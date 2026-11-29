@@ -31,6 +31,7 @@ describe('named functions as items', () => {
       'xs:integer 2',
     ]);
     expect(errorCode('function-lookup(xs:QName("fn:abs"), 1)("a")')).toBe('XPTY0004');
+    expect(evaluate('function-lookup(xs:QName("fn:concat"), 2000000)')).toEqual([]);
   });
 
   it('give a function referred to by name one implementation, however often the reference is evaluated', () => {

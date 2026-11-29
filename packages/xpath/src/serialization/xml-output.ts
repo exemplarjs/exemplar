@@ -1,10 +1,18 @@
-import { type Encoder, encoderFor, type StreamWriter, StringSink, XMLOutputFactory } from '@exemplarjs/writer';
-import { inScopeNamespaces, NodeKind, type XdmNode } from '@exemplarjs/xdm';
-import type { QName } from '@exemplarjs/xml';
-import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
+import {
+  type Encoder,
+  encoderFor,
+  type StreamWriter,
+  StringSink,
+  WriterError,
+  XMLOutputFactory,
+} from '@exemplarjs/writer';
+import { type NamespaceBinding, NodeKind, type XdmNode } from '@exemplarjs/xdm';
+import { ErrorCode, type QName } from '@exemplarjs/xml';
+import { ErrorFactory } from '@exemplarjs/xml/internal';
+import { dynamicError, XPathErrorCode, XPathException } from '@/api/xpath-exception';
 import { INDENT } from '@/functions/json/json-strings';
 import type { OutputPart } from './sequence-normalization.ts';
-import type { SerializationParameters } from './serialization-parameters.ts';
+import { escapingMarkerOf, type SerializationParameters } from './serialization-parameters.ts';
 
 /** The XML versions the XML method writes. */
 const XML_VERSIONS = new Set(['1.0', '1.1']);
@@ -12,14 +20,8 @@ const XML_VERSIONS = new Set(['1.0', '1.1']);
 /** No namespaces, as the top of the output has. */
 const NO_NAMESPACES: ReadonlyMap<string, string> = new Map();
 
-/** Text in the normalization form the parameters ask for. */
-export function normalizedText(text: string, parameters: SerializationParameters): string {
-  const form = parameters.normalizationForm;
-  return form === undefined ? text : text.normalize(form);
-}
-
 /** A stream writer into a string sink, with the XML method's settings from the parameters; SESU0007 for an encoding it lacks. */
-function writerFor(parameters: SerializationParameters, sink: StringSink): StreamWriter {
+export function writerFor(parameters: SerializationParameters, sink: StringSink): StreamWriter {
   const factory = new XMLOutputFactory({
     ...(parameters.indent && { indent: INDENT }),
     omitXMLDeclaration: parameters.omitXMLDeclaration,
@@ -29,6 +31,7 @@ function writerFor(parameters: SerializationParameters, sink: StringSink): Strea
     cdataSectionElements: parameters.cdataSectionElements,
     suppressIndentation: parameters.suppressIndentation,
     characterMap: Object.fromEntries(parameters.characterMap),
+    ...(parameters.normalizationForm !== undefined && { normalizationForm: parameters.normalizationForm }),
     // A serialization may hold several elements and text at the top, which a document may not.
     checkWellFormedness: false,
   });
@@ -49,9 +52,20 @@ export function encoderOf(parameters: SerializationParameters): Encoder {
   }
 }
 
-/** An element's namespaces in scope, by prefix. */
-export function namespacesOf(element: XdmNode): Map<string, string> {
-  return new Map(inScopeNamespaces(element.tree, element.index).map(({ prefix, uri }) => [prefix, uri]));
+/** An element's namespaces in scope: the tree's list of them, which elements that declare none share with their parent, and the same by prefix. */
+interface NamespaceScope {
+  readonly bindings: readonly NamespaceBinding[];
+  readonly byPrefix: ReadonlyMap<string, string>;
+}
+
+/** The scope of the top of a tree: nothing is declared above it. */
+const NO_SCOPE: NamespaceScope = { bindings: [], byPrefix: NO_NAMESPACES };
+
+/** An element's namespaces in scope; its parent's scope itself when it declares nothing more. */
+function scopeOf(element: XdmNode, inherited: NamespaceScope): NamespaceScope {
+  const bindings = element.inScopeNamespaces();
+  if (bindings === inherited.bindings) return inherited;
+  return { bindings, byPrefix: new Map(bindings.map(({ prefix, uri }) => [prefix, uri])) };
 }
 
 /** The declarations an element needs beyond those above it, `''` the default: its own that differ, and undeclarations of what it lacks. */
@@ -71,7 +85,7 @@ export function* declarationsNeeded(
 }
 
 /** An element a walk has opened: what writing its content and end tag needs, and the children to visit. */
-export interface OpenedElement<Open> {
+interface OpenedElement<Open> {
   readonly opened: Open;
   readonly children: readonly XdmNode[];
 }
@@ -109,37 +123,48 @@ export function walkTree<Open>(root: XdmNode, visitor: TreeVisitor<Open>): void 
   }
 }
 
-/** Writes an element's start tag: its name, namespace declarations and attributes. */
+/** Writes an element's start tag: its name, the namespace declarations a scope of its own needs, and its attributes. */
 function writeStartTag(
   writer: StreamWriter,
   element: XdmNode,
-  own: ReadonlyMap<string, string>,
-  inherited: ReadonlyMap<string, string>,
+  own: NamespaceScope,
+  inherited: NamespaceScope,
   parameters: SerializationParameters
 ): void {
   writer.writeStartElement(element.nodeName as QName);
-  for (const [prefix, uri] of declarationsNeeded(own, inherited, parameters.undeclarePrefixes))
-    writer.writeNamespace(prefix, uri);
+  if (own !== inherited)
+    for (const [prefix, uri] of declarationsNeeded(own.byPrefix, inherited.byPrefix, parameters.undeclarePrefixes))
+      writer.writeNamespace(prefix, uri);
   for (const attribute of element.attributes())
-    writer.writeAttribute(attribute.nodeName as QName, normalizedText(attribute.stringValue, parameters));
+    writer.writeAttribute(attribute.nodeName as QName, attribute.stringValue);
 }
 
 /** Writes a node that holds no other nodes: text, a comment or a processing instruction. */
-function writeLeaf(writer: StreamWriter, node: XdmNode, parameters: SerializationParameters): void {
-  if (node.kind === NodeKind.TEXT) writer.writeCharacters(normalizedText(node.stringValue, parameters));
+function writeLeaf(writer: StreamWriter, node: XdmNode): void {
+  if (node.kind === NodeKind.TEXT) writer.writeCharacters(node.stringValue);
   else if (node.kind === NodeKind.COMMENT) writer.writeComment(node.stringValue);
   else writer.writeProcessingInstruction(node.localName, node.stringValue);
 }
 
-/** Writes a node and everything below it through a stream writer. */
-function writeTree(writer: StreamWriter, root: XdmNode, parameters: SerializationParameters): void {
-  walkTree<ReadonlyMap<string, string>>(root, {
-    open(element, inherited) {
-      const own = namespacesOf(element);
-      writeStartTag(writer, element, own, inherited ?? NO_NAMESPACES, parameters);
+/** Whether a marker has turned output escaping off, for the whole of one serialization. */
+interface Escaping {
+  unescaped: boolean;
+}
+
+/** Writes a node and everything below it through a stream writer, text unescaped between markers that disable escaping. */
+function writeTree(writer: StreamWriter, root: XdmNode, parameters: SerializationParameters, escaping: Escaping): void {
+  walkTree<NamespaceScope>(root, {
+    open(element, inherited = NO_SCOPE) {
+      const own = scopeOf(element, inherited);
+      writeStartTag(writer, element, own, inherited, parameters);
       return { opened: own, children: element.children() };
     },
-    leaf: (node) => writeLeaf(writer, node, parameters),
+    leaf: (node) => {
+      const marker = escapingMarkerOf(node, parameters);
+      if (marker !== undefined) escaping.unescaped = marker === 'disable';
+      else if (escaping.unescaped && node.kind === NodeKind.TEXT) writer.writeRaw(node.stringValue);
+      else writeLeaf(writer, node);
+    },
     close: () => writer.writeEndElement(),
   });
 }
@@ -157,11 +182,22 @@ export function xmlOutput(parts: readonly OutputPart[], parameters: Serializatio
     dynamicError(XPathErrorCode.UNDECLARE_PREFIXES_IN_XML_10, 'XML 1.0 cannot undeclare a prefix');
   const sink = new StringSink();
   const writer = writerFor(parameters, sink);
-  writer.writeStartDocument(parameters.version, parameters.encoding, parameters.standalone);
-  for (const part of parts) {
-    if (typeof part === 'string') writer.writeCharacters(normalizedText(part, parameters));
-    else writeTree(writer, part, parameters);
+  const escaping: Escaping = { unescaped: false };
+  try {
+    writer.writeStartDocument(parameters.version, parameters.encoding, parameters.standalone);
+    for (const part of parts) {
+      if (typeof part === 'string') writer.writeCharacters(part);
+      else writeTree(writer, part, parameters, escaping);
+    }
+    writer.writeEndDocument();
+  } catch (error) {
+    throw toSerializationError(error);
   }
-  writer.writeEndDocument();
   return sink.toString();
+}
+
+/** The error a write raised as serialization reports it: SERE0008 for a character the encoding lacks where no reference can stand. */
+export function toSerializationError(error: unknown): unknown {
+  if (!(error instanceof WriterError) || error.code !== ErrorCode.WRITE_ENCODING) return error;
+  return ErrorFactory.create(XPathException, XPathErrorCode.UNENCODABLE_CHARACTER, error.message);
 }

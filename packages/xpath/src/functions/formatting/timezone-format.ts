@@ -21,6 +21,9 @@ const DEFAULT_SHAPE = '01:01';
 /** The digits the minutes take in a shape of three or four digits; a shorter shape is hours only. */
 const MINUTE_DIGITS = 2;
 
+/** The widest a width modifier may be for a timezone without digits of its own to be written in hours alone, as `[z,2-2]` is. */
+const MAX_HOURS_WIDTH = 2;
+
 /** The military letters for offsets of one to twelve hours east, and west, of UTC. */
 const MILITARY_EAST = 'ABCDEFGHIKLM';
 const MILITARY_WEST = 'NOPQRSTUVWXY';
@@ -50,17 +53,24 @@ function shapedOffset(hours: number, minutes: number, shape: string): string {
   return `${String(hours).padStart(chars.length - MINUTE_DIGITS, '0')}${minuteText}`;
 }
 
+/** The shape of a timezone without digits of its own: hours alone within a width of at most two, else hours and minutes. */
+function defaultShape(maximumWidth: number | undefined): string {
+  return maximumWidth !== undefined && maximumWidth <= MAX_HOURS_WIDTH ? '0'.repeat(maximumWidth) : DEFAULT_SHAPE;
+}
+
 /**
- * A timezone, in minutes east of UTC, as a `Z` or `z` marker writes it.
+ * A timezone, in minutes east of UTC, as a `Z` or `z` marker writes it, within the maximum of its width modifier.
  *
  * @example
  * formatTimezone(330, '0', { gmt: false, traditional: false }); // '+5:30'
  * formatTimezone(-300, undefined, { gmt: true, traditional: false }); // 'GMT-05:00'
+ * formatTimezone(300, undefined, { gmt: true, traditional: false }, 2); // 'GMT+05'
  */
 export function formatTimezone(
   offset: number | undefined,
   presentation: string | undefined,
-  options: { readonly gmt: boolean; readonly traditional: boolean }
+  options: { readonly gmt: boolean; readonly traditional: boolean },
+  maximumWidth?: number
 ): string {
   if (presentation === 'Z') {
     const letter = militaryLetter(offset);
@@ -69,7 +79,7 @@ export function formatTimezone(
   if (offset === undefined) return '';
   if (options.traditional && offset === 0) return 'Z';
   const startsWithDigit = presentation !== undefined && isDecimalDigit(characters(presentation)[0] as string);
-  const shape = startsWithDigit ? presentation : DEFAULT_SHAPE;
+  const shape = startsWithDigit ? presentation : defaultShape(maximumWidth);
   const magnitude = Math.abs(offset);
   const digits = shapedOffset(Math.floor(magnitude / MINUTES_PER_HOUR), magnitude % MINUTES_PER_HOUR, shape);
   const zero = familyZero(characters(shape)[0] as string);

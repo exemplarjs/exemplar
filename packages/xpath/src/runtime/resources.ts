@@ -1,7 +1,7 @@
 import type { Resolution, ResolvedSource } from '@exemplarjs/xml';
 import { abandon, ErrorFactory, readStream } from '@exemplarjs/xml/internal';
 import type { CollectionMember, ResourceSettings } from '@/api/evaluation-options';
-import { attempt, type Pausable } from './pausing.ts';
+import { attempt, type Awaitable } from './awaitable.ts';
 
 /** Raised when a resolver answers with a promise in an evaluation that does not wait for one. */
 export class PromiseNotAwaitedError extends TypeError {
@@ -35,17 +35,34 @@ type Answer = { readonly value: unknown } | { readonly error: unknown } | Promis
  */
 export class ResourcePool {
   readonly settings: ResourceSettings;
-  readonly #waits: boolean;
-  readonly #answers = new Map<string, Answer>();
+  /** Whether the evaluation waits for promises, as the asynchronous methods do. */
+  readonly waits: boolean;
+  /** What was found, by key; made when the first resource is asked for, as most evaluations read none. */
+  #answers: Map<string, Answer> | undefined;
+  /** What packages built on this one keep for the evaluation, each under its own key; made when first kept. */
+  #extensionState: Map<symbol, unknown> | undefined;
 
   constructor(settings: ResourceSettings | undefined, waits: boolean) {
     this.settings = settings ?? {};
-    this.#waits = waits;
+    this.waits = waits;
+  }
+
+  /** What a package keeps for the evaluation under its own key, made the first time it is asked for. */
+  computeIfAbsent<Value>(key: symbol, make: () => Value): Value {
+    const state = (this.#extensionState ??= new Map());
+    if (!state.has(key)) state.set(key, make());
+    return state.get(key) as Value;
+  }
+
+  /** Whether a key has been asked for, whatever came of it. */
+  wasAsked(key: string): boolean {
+    return this.#answers?.has(key) === true;
   }
 
   /** What a question gives for a key, asked once: its value, its error raised again, or a promise of either. */
-  answer<Value>(key: string, question: () => Pausable<Value>): Pausable<Value> {
-    const known = this.#answers.get(key);
+  answer<Value>(key: string, question: () => Awaitable<Value>): Awaitable<Value> {
+    const answers = (this.#answers ??= new Map());
+    const known = answers.get(key);
     if (known instanceof Promise) return known as Promise<Value>;
     if (known !== undefined) {
       if ('error' in known) throw known.error;
@@ -54,25 +71,25 @@ export class ResourcePool {
     const answer = attempt(
       () => this.waitFor(question()),
       (value) => {
-        this.#answers.set(key, { value });
+        answers.set(key, { value });
         return value;
       },
       (error: unknown) => {
-        this.#answers.set(key, { error });
+        answers.set(key, { error });
         throw error;
       }
     );
     // A promise is kept until it settles, so that every later question for the key waits for it.
     if (answer instanceof Promise) {
       abandon(answer);
-      this.#answers.set(key, answer);
+      answers.set(key, answer);
     }
     return answer;
   }
 
   /** A value, or its promise when the pool waits; a TypeError for a promise when it does not. */
-  waitFor<Value>(value: Pausable<Value>): Pausable<Value> {
-    if (!(value instanceof Promise) || this.#waits) return value;
+  waitFor<Value>(value: Awaitable<Value>): Awaitable<Value> {
+    if (!(value instanceof Promise) || this.waits) return value;
     abandon(value);
     throw promiseNotAwaited(
       'A resolver answered with a promise, which only evaluateAsync and the other asynchronous methods wait for'
@@ -80,18 +97,21 @@ export class ResourcePool {
   }
 
   /** What the URI resolver supplies for an absolute URI, a stream read to its bytes, or undefined. */
-  source(uri: string): Pausable<ResolvedSource | undefined> {
+  source(uri: string): Awaitable<ResolvedSource | undefined> {
     return this.answer(`source ${uri}`, () => withStreamRead(this.settings.uriResolver?.resolve(uri, undefined)));
   }
 
   /** The members of the collection a URI names, or of the default collection; undefined when none is known. */
-  collection(uri: string | undefined): Pausable<readonly CollectionMember[] | undefined> {
+  collection(uri: string | undefined): Awaitable<readonly CollectionMember[] | undefined> {
     return this.answer(`collection ${uri ?? ''}`, () => this.settings.collectionResolver?.resolveCollection(uri));
   }
 
   /** Asks for resources ahead of the evaluation, so that their answers arrive together; errors wait for it to raise them. */
   prefetch(uris: readonly string[]): void {
+    const known = this.settings.documents;
     for (const uri of uris) {
+      // A document known in advance is given without asking the resolver.
+      if (known?.has(uri) === true) continue;
       try {
         const answer = this.source(uri);
         if (answer instanceof Promise) abandon(answer);

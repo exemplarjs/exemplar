@@ -4,7 +4,7 @@ import { Radix } from '@exemplarjs/xml/internal';
 import { doubleResult, optionalAtomic } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { defineFunction, sequenceTypeOf } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { FunctionItem } from '@/runtime/function-items';
 import type { FunctionSignature } from '@/static/matchers';
 
@@ -72,7 +72,7 @@ function generatorAt(state: number): XdmMap {
  * `fn:random-number-generator`: a seeded, repeatable generator. A seed gives the same numbers
  * every time; without one, the seed is the evaluation's current date and time.
  */
-function randomNumberGenerator(seed: XdmValue | undefined, context: DynamicContext): XdmValue {
+function randomNumberGenerator(seed: XdmValue | undefined, context: CallContext): XdmValue {
   const value = optionalAtomic(seed);
   const text = value === undefined ? String(context.environment.currentDateTime.getTime()) : sameKeyOf(value);
   return [generatorAt(hash(text))];

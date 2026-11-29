@@ -1,13 +1,13 @@
 import { type Decimal, type XdmAtomicValue, XS } from '@exemplarjs/xdm';
 import type {
-  Argument,
-  AxisStep,
-  Expression,
-  LookupKey,
-  MapEntry,
+  ArgumentSyntax,
+  AxisStepSyntax,
+  ExpressionSyntax,
+  LookupKeySyntax,
+  MapEntrySyntax,
   NodeTestSyntax,
   SequenceTypeSyntax,
-  SingleType,
+  SingleTypeSyntax,
   UnresolvedName,
 } from '@/internal';
 import { printItemType, printName, printSequenceType } from '@/static/type-text';
@@ -44,23 +44,23 @@ function printLiteral(value: XdmAtomicValue): string {
 }
 
 /** An expression as an operand: in parentheses unless it prints as one unit. */
-function operand(expression: Expression): string {
+function operand(expression: ExpressionSyntax): string {
   return ATOMS.has(expression.kind) ? printXPath(expression) : `(${printXPath(expression)})`;
 }
 
 /** The base of a predicate, call or lookup: in parentheses when it is a step, whose predicates would otherwise take it. */
-function postfixBase(expression: Expression): string {
+function postfixBase(expression: ExpressionSyntax): string {
   return expression.kind === 'axis-step' ? `(${printXPath(expression)})` : operand(expression);
 }
 
 /** Arguments in parentheses, with `?` for placeholders. */
-function printArguments(argumentList: readonly Argument[]): string {
+function printArguments(argumentList: readonly ArgumentSyntax[]): string {
   const printed = argumentList.map((argument) => (argument.kind === 'argument-placeholder' ? '?' : operand(argument)));
   return `(${printed.join(', ')})`;
 }
 
 /** A lookup key: `*`, or an expression in parentheses. */
-function printKey(key: LookupKey): string {
+function printKey(key: LookupKeySyntax): string {
   return key === '*' ? '*' : `(${printXPath(key)})`;
 }
 
@@ -86,24 +86,24 @@ function printNodeTest(nodeTest: NodeTestSyntax): string {
 }
 
 /** An axis step, its axis written out. */
-function printStep(step: AxisStep): string {
+function printStep(step: AxisStepSyntax): string {
   const predicates = step.predicates.map((predicate) => `[${printXPath(predicate)}]`).join('');
   return `${step.axis}::${printNodeTest(step.nodeTest)}${predicates}`;
 }
 
 /** A single type. */
-function printSingleType(type: SingleType): string {
+function printSingleType(type: SingleTypeSyntax): string {
   return `${printName(type.name)}${type.allowsEmpty ? '?' : ''}`;
 }
 
 /** One step of a path: an axis step as it is, a leading root as nothing before the first `/`, anything else as an operand. */
-function printPathStep(step: Expression, index: number): string {
+function printPathStep(step: ExpressionSyntax, index: number): string {
   if (index === 0 && step.kind === 'root') return '';
   return step.kind === 'axis-step' ? printStep(step) : operand(step);
 }
 
 /** A path's steps joined by `/`. */
-function printPath(steps: readonly Expression[]): string {
+function printPath(steps: readonly ExpressionSyntax[]): string {
   return steps.map((step, index) => printPathStep(step, index)).join('/');
 }
 
@@ -113,7 +113,7 @@ function printDeclaredType(type: SequenceTypeSyntax | undefined): string {
 }
 
 /** A map constructor's entry, `key : value`. */
-function printEntry(entry: MapEntry): string {
+function printEntry(entry: MapEntrySyntax): string {
   return `${operand(entry.key)} : ${operand(entry.value)}`;
 }
 
@@ -126,7 +126,7 @@ const OPERATION_SYMBOLS: Readonly<Record<string, string>> = {
 
 /** Bindings of a `for`, `some` or `every` (`in`), or of a `let` (`:=`). */
 function printBindings(
-  bindings: readonly { name: UnresolvedName; expression: Expression }[],
+  bindings: readonly { name: UnresolvedName; expression: ExpressionSyntax }[],
   separator: string
 ): string {
   return bindings
@@ -138,7 +138,7 @@ function printBindings(
  * Writes a syntax tree as XPath with everything explicit: every axis written out, every compound
  * operand in parentheses. Parsing the text gives the same tree, spans aside.
  */
-export function printXPath(expression: Expression): string {
+export function printXPath(expression: ExpressionSyntax): string {
   switch (expression.kind) {
     case 'literal': {
       return printLiteral(expression.value);

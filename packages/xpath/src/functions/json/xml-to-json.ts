@@ -11,10 +11,10 @@ import {
 import { tryCastAs } from '@exemplarjs/xdm/internal';
 import { isAllWhitespace } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { stringValueOf } from '@/functions/core/strings';
 import { onlyItem, stringResult } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { booleanOption, defineWithOptions } from '@/functions/options';
+import { stringValueOf } from '@/runtime/plain-values';
 import { FN_NAMESPACE } from '@/static/static-context';
 import {
   ESCAPE_BODY,
@@ -66,8 +66,11 @@ type Place = 'in a map' | 'in an array' | 'outermost';
 /** Raises FOJS0006 for an attribute in no namespace the representation does not have there: `key` and `escaped-key` but in an array, `escaped` on strings. */
 function checkAttributes(element: XdmNode, place: Place): void {
   for (const attribute of element.attributes()) {
-    if (attribute.namespaceURI !== '') continue;
     const name = attribute.localName;
+    // The representation's own namespace has no attributes; those of other namespaces are passed over.
+    if (attribute.namespaceURI === element.namespaceURI)
+      invalid(`The attribute ${name} is not allowed on ${element.localName}`);
+    if (attribute.namespaceURI !== '') continue;
     const isKey = name === 'key' || name === 'escaped-key';
     const allowed = (isKey && place !== 'in an array') || (name === 'escaped' && element.localName === 'string');
     if (!allowed) invalid(`The attribute ${name} is not allowed on ${element.localName}`);

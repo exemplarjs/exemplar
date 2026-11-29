@@ -2,13 +2,13 @@ import { Occurrence } from '@exemplarjs/xdm';
 import { collapseWhitespace, isNcName } from '@exemplarjs/xml/internal';
 import { XPathErrorCode, xpathError } from '@/api/xpath-exception';
 import type {
-  AtomicOrUnionType,
-  ElementTest,
+  AtomicOrUnionTypeSyntax,
+  ElementTestSyntax,
   ItemTypeSyntax,
-  KindTest,
-  SchemaElementTest,
+  KindTestSyntax,
+  SchemaElementTestSyntax,
   SequenceTypeSyntax,
-  SingleType,
+  SingleTypeSyntax,
   UnresolvedName,
 } from './syntax-tree.ts';
 import type { TokenStream } from './token-stream.ts';
@@ -69,7 +69,7 @@ export function atKindTest(tokens: TokenStream): boolean {
 }
 
 /** Parses an atomic or union type's name. */
-function parseAtomicOrUnionType(tokens: TokenStream): AtomicOrUnionType {
+function parseAtomicOrUnionType(tokens: TokenStream): AtomicOrUnionTypeSyntax {
   const start = tokens.start;
   const name = tokens.expectName('a type');
   return { kind: 'atomic-or-union-type', name, start, end: tokens.end };
@@ -122,9 +122,9 @@ function parseArrayTest(tokens: TokenStream): ItemTypeSyntax {
 }
 
 /** The parser of each kind test, by its name, such as `element` in `element(title)`. */
-const KIND_TEST_PARSERS: ReadonlyMap<string, (tokens: TokenStream) => KindTest> = new Map<
+const KIND_TEST_PARSERS: ReadonlyMap<string, (tokens: TokenStream) => KindTestSyntax> = new Map<
   string,
-  (tokens: TokenStream) => KindTest
+  (tokens: TokenStream) => KindTestSyntax
 >([
   ['node', (tokens) => parseEmptyTest(tokens, 'any-kind-test')],
   ['text', (tokens) => parseEmptyTest(tokens, 'text-test')],
@@ -139,16 +139,17 @@ const KIND_TEST_PARSERS: ReadonlyMap<string, (tokens: TokenStream) => KindTest> 
 ]);
 
 /** Parses a kind test, such as `element(title)` or `processing-instruction()`, at its name. */
-export function parseKindTest(tokens: TokenStream): KindTest {
-  return (KIND_TEST_PARSERS.get(tokens.peek().localName) as (tokens: TokenStream) => KindTest)(tokens);
+export function parseKindTest(tokens: TokenStream): KindTestSyntax {
+  return (KIND_TEST_PARSERS.get(tokens.peek().localName) as (tokens: TokenStream) => KindTestSyntax)(tokens);
 }
 
 /** Parses `document-node()`, `document-node(element(...))` or `document-node(schema-element(...))`. */
-function parseDocumentTest(tokens: TokenStream): KindTest {
+function parseDocumentTest(tokens: TokenStream): KindTestSyntax {
   const start = tokens.takeOpening();
-  let elementTest: ElementTest | SchemaElementTest | undefined;
+  let elementTest: ElementTestSyntax | SchemaElementTestSyntax | undefined;
   if (tokens.atKeywordThen('element', '(')) elementTest = parseElementTest(tokens);
-  else if (tokens.atKeywordThen('schema-element', '(')) elementTest = parseSchemaTest(tokens) as SchemaElementTest;
+  else if (tokens.atKeywordThen('schema-element', '('))
+    elementTest = parseSchemaTest(tokens) as SchemaElementTestSyntax;
   tokens.expectSymbol(')');
   return { kind: 'document-test', elementTest, start, end: tokens.end };
 }
@@ -184,19 +185,19 @@ function parseNodeTestParts(tokens: TokenStream, allowsNillable: boolean): NodeT
 }
 
 /** Parses `element()`, `element(name)`, `element(name, type)` or `element(name, type?)`. */
-function parseElementTest(tokens: TokenStream): ElementTest {
+function parseElementTest(tokens: TokenStream): ElementTestSyntax {
   const { start, name, typeName, nillable } = parseNodeTestParts(tokens, true);
   return { kind: 'element-test', name, typeName, nillable, start, end: tokens.end };
 }
 
 /** Parses `attribute()`, `attribute(name)` or `attribute(name, type)`. */
-function parseAttributeTest(tokens: TokenStream): KindTest {
+function parseAttributeTest(tokens: TokenStream): KindTestSyntax {
   const { start, name, typeName } = parseNodeTestParts(tokens, false);
   return { kind: 'attribute-test', name, typeName, start, end: tokens.end };
 }
 
 /** Parses `schema-element(name)` or `schema-attribute(name)`. */
-function parseSchemaTest(tokens: TokenStream): KindTest {
+function parseSchemaTest(tokens: TokenStream): KindTestSyntax {
   const kind = tokens.peek().localName === 'schema-element' ? 'schema-element-test' : 'schema-attribute-test';
   const start = tokens.takeOpening();
   const name = tokens.expectName();
@@ -208,7 +209,7 @@ function parseSchemaTest(tokens: TokenStream): KindTest {
  * Parses `processing-instruction()`, or with a target as a name or a string. A string target is
  * whitespace-normalized and must then be a name without a colon, or the test raises XPTY0004.
  */
-function parseProcessingInstructionTest(tokens: TokenStream): KindTest {
+function parseProcessingInstructionTest(tokens: TokenStream): KindTestSyntax {
   const start = tokens.takeOpening();
   let target: string | undefined;
   const token = tokens.peek();
@@ -228,7 +229,7 @@ function parseProcessingInstructionTest(tokens: TokenStream): KindTest {
 }
 
 /** Parses the type of a cast: an atomic type's name and an optional `?`. */
-export function parseSingleType(tokens: TokenStream): SingleType {
+export function parseSingleType(tokens: TokenStream): SingleTypeSyntax {
   const start = tokens.start;
   const name = tokens.expectName('a type');
   const allowsEmpty = tokens.takeSymbol('?');

@@ -1,5 +1,5 @@
 import { parseExpression } from './parse-expressions.ts';
-import type { Expression } from './syntax-tree.ts';
+import type { ExpressionSyntax } from './syntax-tree.ts';
 import { TokenStream } from './token-stream.ts';
 
 /**
@@ -9,7 +9,7 @@ import { TokenStream } from './token-stream.ts';
  * @example
  * parseXPath('//book[price > 10]'); // a path: the root, descendant-or-self::node(), then child::book with a predicate
  */
-export function parseXPath(text: string): Expression {
+export function parseXPath(text: string): ExpressionSyntax {
   const tokens = new TokenStream(text);
   const expression = parseExpression(tokens);
   if (!tokens.atEnd) tokens.fail('Expected an operator or the end of the expression');

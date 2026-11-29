@@ -1,16 +1,16 @@
 import { fc } from '@fast-check/vitest';
 import { Decimal, Occurrence, XdmAtomicValue } from '@exemplarjs/xdm';
 import type {
-  Argument,
+  ArgumentSyntax,
   AxisName,
-  Expression,
+  ExpressionSyntax,
   ItemTypeSyntax,
-  KindTest,
+  KindTestSyntax,
   NodeTestSyntax,
   SequenceTypeSyntax,
-  SingleType,
+  SingleTypeSyntax,
   UnresolvedName,
-  VariableBinding,
+  VariableBindingSyntax,
 } from '@/internal';
 
 /** No span: the round trip compares trees without them. */
@@ -102,10 +102,10 @@ const schemaElementTest = name.map((schemaName) => ({
 const documentElementTest = fc.oneof(elementTest, schemaElementTest);
 
 /** A kind test of each kind. */
-const kindTest: fc.Arbitrary<KindTest> = fc.oneof(
+const kindTest: fc.Arbitrary<KindTestSyntax> = fc.oneof(
   fc
     .constantFrom('any-kind-test', 'comment-test', 'text-test', 'namespace-node-test')
-    .map((kind) => ({ ...NO_SPAN, kind }) as KindTest),
+    .map((kind) => ({ ...NO_SPAN, kind }) as KindTestSyntax),
   elementTest,
   fc
     .tuple(fc.option(name, { nil: undefined }), fc.option(name, { nil: undefined }))
@@ -188,7 +188,7 @@ const { sequenceType } = fc.letrec<{ sequenceType: SequenceTypeSyntax; itemType:
   };
 });
 
-const singleType: fc.Arbitrary<SingleType> = fc
+const singleType: fc.Arbitrary<SingleTypeSyntax> = fc
   .tuple(name, fc.boolean())
   .map(([typeName, allowsEmpty]) => ({ ...NO_SPAN, kind: 'single-type', name: typeName, allowsEmpty }));
 
@@ -206,13 +206,16 @@ const binaryOperator = fc.constantFrom(
 );
 
 /** Random syntax trees of every kind of expression the parser makes. */
-export const expression: fc.Arbitrary<Expression> = fc.letrec<{ expression: Expression; argument: Argument }>((tie) => {
+export const expression: fc.Arbitrary<ExpressionSyntax> = fc.letrec<{
+  expression: ExpressionSyntax;
+  argument: ArgumentSyntax;
+}>((tie) => {
   const sub = tie('expression');
   const argumentList = fc.array(tie('argument'), { maxLength: 3 });
   const bindings = fc.array(
     fc
       .tuple(name, sub)
-      .map(([bindingName, bound]): VariableBinding => ({ ...NO_SPAN, name: bindingName, expression: bound })),
+      .map(([bindingName, bound]): VariableBindingSyntax => ({ ...NO_SPAN, name: bindingName, expression: bound })),
     { minLength: 1, maxLength: 2 }
   );
   const key = fc.oneof(fc.constant('*' as const), sub);
@@ -283,7 +286,7 @@ export const expression: fc.Arbitrary<Expression> = fc.letrec<{ expression: Expr
         .tuple(binaryOperator, sub, sub)
         .map(
           ([[kind, operator], left, right]) =>
-            ({ ...NO_SPAN, kind, ...(operator !== undefined && { operator }), left, right }) as Expression
+            ({ ...NO_SPAN, kind, ...(operator !== undefined && { operator }), left, right }) as ExpressionSyntax
         ),
       fc
         .tuple(fc.constantFrom('+' as const, '-' as const), sub)
@@ -333,6 +336,6 @@ export const expression: fc.Arbitrary<Expression> = fc.letrec<{ expression: Expr
           thenExpression,
           elseExpression,
         }))
-    ) as fc.Arbitrary<Expression>,
+    ) as fc.Arbitrary<ExpressionSyntax>,
   };
 }).expression;

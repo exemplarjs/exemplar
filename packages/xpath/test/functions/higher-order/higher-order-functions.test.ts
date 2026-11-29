@@ -44,6 +44,7 @@ describe('for-each and filter', () => {
   it('keep the items the predicate is true for', () => {
     expect(strings('filter(1 to 6, function($x) { $x mod 2 = 0 })')).toEqual(['2', '4', '6']);
     expect(evaluate('filter((), boolean#1)')).toEqual([]);
+    expect(strings('filter((0, 1, 2), boolean#1), filter((0, 1), not#1)')).toEqual(['1', '2', '0']);
   });
 
   it('reject a predicate that does not give a boolean', () => {

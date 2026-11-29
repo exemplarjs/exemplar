@@ -70,6 +70,7 @@ describe('fn:resolve-uri', () => {
 
   it('raises FORG0002 for what is not a URI and FONS0005 for no base', () => {
     expect(errorCode('resolve-uri(":", "http://e.com/")')).toBe('FORG0002');
+    expect(errorCode('resolve-uri("a#b#c", "http://e.com/")')).toBe('FORG0002');
     expect(errorCode('resolve-uri("a", "http://e.com/a#f")')).toBe('FORG0002');
     expect(errorCode('resolve-uri("a", "relative")')).toBe('FORG0002');
     expect(errorCode('resolve-uri("a")')).toBe('FONS0005');

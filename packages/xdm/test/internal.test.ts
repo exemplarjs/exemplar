@@ -33,7 +33,6 @@ describe('@exemplarjs/xdm/internal', () => {
       'isStringLike',
       'isTextType',
       'isTimezone',
-      'namespacePosition',
       'nodeListOnAxis',
       'numberAsBoolean',
       'numericKind',

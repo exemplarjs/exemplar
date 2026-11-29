@@ -11,10 +11,11 @@ import type { QName } from '@exemplarjs/xml';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { integerResult, isTrue, numberArgument, onlyItem } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { defineFunction } from '@/functions/signatures';
+import { defineFocusFunction, defineFunction } from '@/functions/signatures';
+import { after, mapIndexes, flatMapIndexes, filterItems, type Awaitable } from '@/runtime/awaitable';
+import { READS_FOCUS } from '@/runtime/dynamic-context';
 import { callFunction } from '@/runtime/function-items';
 import { namedFunction } from '@/runtime/named-functions';
-import { after, inTurn, joinedInTurn, keptInTurn, type Pausable } from '@/runtime/pausing';
 import { defineSorts } from './sort-keys.ts';
 
 /** Each item of a sequence as a value of its own, as the functions on sequences pass items to function items. */
@@ -23,12 +24,12 @@ function singletons(items: XdmValue): XdmValue[] {
 }
 
 /** The function applied to each value in turn, a result for each. */
-export function applyToEach(values: readonly XdmValue[], action: XdmFunction): Pausable<XdmValue[]> {
-  return inTurn(values.length, (index) => callFunction(action, [values[index] as XdmValue]));
+export function applyToEach(values: readonly XdmValue[], action: XdmFunction): Awaitable<XdmValue[]> {
+  return mapIndexes(values.length, (index) => callFunction(action, [values[index] as XdmValue]));
 }
 
 /** The values for which a predicate is true. */
-export function keepWhere(values: readonly XdmValue[], predicate: XdmFunction): Pausable<XdmValue[]> {
+export function keepWhere(values: readonly XdmValue[], predicate: XdmFunction): Awaitable<XdmValue[]> {
   return after(applyToEach(values, predicate), (results) =>
     values.filter((_, index) => isTrue(results[index] as XdmValue))
   );
@@ -40,9 +41,9 @@ export function fold(
   zero: XdmValue,
   action: XdmFunction,
   from: 'left' | 'right'
-): Pausable<XdmValue> {
+): Awaitable<XdmValue> {
   const ordered = from === 'left' ? values : values.toReversed();
-  const foldFrom = (start: number, result: XdmValue): Pausable<XdmValue> => {
+  const foldFrom = (start: number, result: XdmValue): Awaitable<XdmValue> => {
     for (let index = start; index < ordered.length; index++) {
       const value = ordered[index] as XdmValue;
       const next = callFunction(action, from === 'left' ? [result, value] : [value, result]);
@@ -59,13 +60,13 @@ export function applyToPairs(
   first: readonly XdmValue[],
   second: readonly XdmValue[],
   action: XdmFunction
-): Pausable<XdmValue[]> {
+): Awaitable<XdmValue[]> {
   const count = Math.min(first.length, second.length);
-  return inTurn(count, (index) => callFunction(action, [first[index] as XdmValue, second[index] as XdmValue]));
+  return mapIndexes(count, (index) => callFunction(action, [first[index] as XdmValue, second[index] as XdmValue]));
 }
 
 /** `fn:apply`: the function called with the members of an array as its arguments; FOAP0001 when they are not as many as its arity. */
-function apply(action: XdmFunction, argumentArray: XdmArray): Pausable<XdmValue> {
+function apply(action: XdmFunction, argumentArray: XdmArray): Awaitable<XdmValue> {
   const members = argumentArray.members;
   if (members.length !== action.arity)
     return dynamicError(
@@ -77,12 +78,15 @@ function apply(action: XdmFunction, argumentArray: XdmArray): Pausable<XdmValue>
 
 /** The higher-order functions (F&O §16): on function items, and those that take functions as arguments. */
 export const HIGHER_ORDER_FUNCTIONS: readonly FunctionDefinition[] = [
-  defineFunction(
+  // The function it finds runs in this focus, whatever that one reads of it.
+  defineFocusFunction(
+    READS_FOCUS,
     'fn:function-lookup($name as xs:QName, $arity as xs:integer) as function(*)?',
     ([name, arity], context) => {
-      const qname = onlyItem<XdmAtomicValue>(name).value as QName;
-      const staticContext = context.environment.staticContext;
-      const make = namedFunction(qname.namespaceURI, qname.localName, numberArgument(arity), staticContext);
+      const { namespaceURI, localName } = onlyItem<XdmAtomicValue>(name).value as QName;
+      const { staticContext } = context.environment;
+      const library = staticContext.functionLookupLibrary;
+      const make = namedFunction(namespaceURI, localName, numberArgument(arity), staticContext, library);
       return make === undefined ? EMPTY_SEQUENCE : [make(context)];
     }
   ),
@@ -97,14 +101,14 @@ export const HIGHER_ORDER_FUNCTIONS: readonly FunctionDefinition[] = [
     'fn:for-each($seq as item()*, $action as function(item()) as item()*) as item()*',
     ([items = [], action]) => {
       const each = onlyItem<XdmFunction>(action);
-      return joinedInTurn(items.length, (index) => callFunction(each, [[items[index] as XdmItem]]));
+      return flatMapIndexes(items.length, (index) => callFunction(each, [[items[index] as XdmItem]]));
     }
   ),
   defineFunction(
     'fn:filter($seq as item()*, $f as function(item()) as xs:boolean) as item()*',
     ([items = [], predicate]) => {
       const test = onlyItem<XdmFunction>(predicate);
-      return keptInTurn(items, (index) => after(callFunction(test, [[items[index] as XdmItem]]), isTrue));
+      return filterItems(items, (index) => after(callFunction(test, [[items[index] as XdmItem]]), isTrue));
     }
   ),
   defineFunction(
@@ -120,7 +124,7 @@ export const HIGHER_ORDER_FUNCTIONS: readonly FunctionDefinition[] = [
     ([first = [], second = [], action]) => {
       const each = onlyItem<XdmFunction>(action);
       const count = Math.min(first.length, second.length);
-      return joinedInTurn(count, (index) =>
+      return flatMapIndexes(count, (index) =>
         callFunction(each, [[first[index] as XdmItem], [second[index] as XdmItem]])
       );
     }

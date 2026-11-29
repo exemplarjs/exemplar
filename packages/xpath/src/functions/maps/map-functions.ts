@@ -15,8 +15,8 @@ import { booleanResult, integerResult, onlyItem } from '@/functions/core/values'
 import type { FunctionDefinition } from '@/functions/function-library';
 import { choiceOption, defineWithOptions } from '@/functions/options';
 import { defineFunction } from '@/functions/signatures';
+import { flatMapIndexes } from '@/runtime/awaitable';
 import { callFunction } from '@/runtime/function-items';
-import { joinedInTurn } from '@/runtime/pausing';
 
 /** Keeps the entry a map has already. */
 const FIRST_WINS = (existing: MapEntry): MapEntry => existing;
@@ -84,7 +84,7 @@ export const MAP_FUNCTIONS: readonly FunctionDefinition[] = [
     ([map, action]) => {
       const entries = [...onlyItem<XdmMap>(map).entries()];
       const each = onlyItem<XdmFunction>(action);
-      return joinedInTurn(entries.length, (index) => {
+      return flatMapIndexes(entries.length, (index) => {
         const [key, value] = entries[index] as [XdmAtomicValue, XdmValue];
         return callFunction(each, [[key], value]);
       });

@@ -35,9 +35,7 @@ export { collectionMap } from '@/resolvers/collection-map';
 export { PromiseNotAwaitedError } from '@/runtime/resources';
 
 /** How a lean compiler compiles: as a full one does, with the function groups it has besides the core functions. */
-export interface LeanXPathCompilerOptions extends XPathCompilerOptions {
-  readonly functions?: readonly FunctionGroup[];
-}
+export type LeanXPathCompilerOptions = XPathCompilerOptions;
 
 /** The group of each function a group holds, by `Q{uri}local`. */
 const GROUP_OF = new Map(

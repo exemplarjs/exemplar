@@ -36,7 +36,7 @@ describe('analyze-string', () => {
     expect(described('ABC', 'b', 'i')).toEqual(["non-match 'A' match 'B' non-match 'C'"]);
     expect(
       strings('let $r := analyze-string("a", "a") return (namespace-uri($r), name($r), string(empty($r/..)))')
-    ).toEqual(['http://www.w3.org/2005/xpath-functions', 'fn:analyze-string-result', 'true']);
+    ).toEqual(['http://www.w3.org/2005/xpath-functions', 'analyze-string-result', 'true']);
   });
 
   it('raises FORX0003 for a pattern matching the empty string', () => {

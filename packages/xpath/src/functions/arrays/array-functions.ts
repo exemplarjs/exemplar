@@ -5,8 +5,8 @@ import type { FunctionDefinition } from '@/functions/function-library';
 import { applyToEach, applyToPairs, fold, keepWhere } from '@/functions/higher-order/higher-order-functions';
 import { defineSorts } from '@/functions/higher-order/sort-keys';
 import { defineFunction, defineWithLast } from '@/functions/signatures';
+import { after } from '@/runtime/awaitable';
 import { callFunction, outsideArray } from '@/runtime/function-items';
-import { after } from '@/runtime/pausing';
 
 /** A position checked to be from 1 to `last`, the array's size or one past it; FOAY0001 otherwise. */
 function checkedPosition(array: XdmArray, value: XdmValue | undefined, last: number): number {

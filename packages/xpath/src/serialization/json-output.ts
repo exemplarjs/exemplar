@@ -1,3 +1,4 @@
+import { mapCharacters } from '@exemplarjs/writer';
 import {
   derivesFrom,
   isArray,
@@ -12,10 +13,9 @@ import {
   XS,
 } from '@exemplarjs/xdm';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { stringValueOf } from '@/functions/core/strings';
 import { escapeCharacter, joinedJSON, type Layout, quotedJSON } from '@/functions/json/json-strings';
+import { stringValueOf } from '@/runtime/plain-values';
 import type { SerializationParameters } from './serialization-parameters.ts';
-import { normalizedText } from './xml-output.ts';
 
 /** How a node is written inside JSON: serialized by the method `json-node-output-method` names. */
 export type NodeWriter = (node: XdmNode) => string;
@@ -32,9 +32,16 @@ function deeper(context: JsonContext): JsonContext {
   return { ...context, layout: { indent: context.layout.indent, depth: context.layout.depth + 1 } };
 }
 
+/** Text as a JSON string, each character the character map has written as the map's string, the text between normalized. */
+function quoteMappedJSON(text: string, parameters: SerializationParameters): string {
+  const { characterMap, normalizationForm: form } = parameters;
+  if (characterMap.size === 0) return quotedJSON(form === undefined ? text : text.normalize(form));
+  return `"${mapCharacters(text, characterMap, (char) => quotedJSON(char).slice(1, -1), form)}"`;
+}
+
 /** Text as a JSON string, normalized as the parameters ask and with characters the encoding lacks escaped. */
 function stringOf(text: string, parameters: SerializationParameters): string {
-  const quoted = quotedJSON(normalizedText(text, parameters));
+  const quoted = quoteMappedJSON(text, parameters);
   if (/^utf-?(8|16)$/i.test(parameters.encoding)) return quoted;
   // Outside UTF-8 and UTF-16, anything beyond ASCII is written as escapes, a surrogate pair as two.
   return quoted.replaceAll(/[\u0080-\uFFFF]/g, escapeCharacter);

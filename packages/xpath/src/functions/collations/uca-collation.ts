@@ -13,23 +13,25 @@ const STRENGTHS = ['primary', 'secondary', 'tertiary', 'quaternary', 'identical'
 const STRENGTH_NAMES: ReadonlyMap<string, string> = new Map(STRENGTHS.map((name, index) => [String(index + 1), name]));
 
 /** The values of each parameter that `Intl.Collator` honours exactly; others are approximated, or refused without fallback. */
-const HONOURED: Readonly<Record<string, readonly string[]>> = {
-  fallback: ['yes', 'no'],
-  strength: STRENGTHS,
-  maxVariable: ['punct'],
-  alternate: ['non-ignorable', 'shifted'],
-  backwards: ['no'],
-  normalization: ['yes', 'no'],
-  caseLevel: ['yes', 'no'],
-  caseFirst: ['upper', 'lower'],
-  numeric: ['yes', 'no'],
-};
+const HONOURED: ReadonlyMap<string, readonly string[]> = new Map(
+  Object.entries({
+    fallback: ['yes', 'no'],
+    strength: STRENGTHS,
+    maxVariable: ['punct'],
+    alternate: ['non-ignorable', 'shifted'],
+    backwards: ['no'],
+    normalization: ['yes', 'no'],
+    caseLevel: ['yes', 'no'],
+    caseFirst: ['upper', 'lower'],
+    numeric: ['yes', 'no'],
+  })
+);
 
 /** The `Intl.Collator` sensitivity of the strengths below the tertiary: base letters, then accents too. */
-const SENSITIVITY: Readonly<Record<string, Intl.CollatorOptions['sensitivity']>> = {
-  primary: 'base',
-  secondary: 'accent',
-};
+const SENSITIVITY: ReadonlyMap<string, Intl.CollatorOptions['sensitivity']> = new Map([
+  ['primary', 'base'],
+  ['secondary', 'accent'],
+]);
 
 /** A collation URI that cannot be honoured: FOCH0002. */
 function unsupported(uri: string, reason: string): never {
@@ -55,10 +57,10 @@ function parametersOf(uri: string): Map<string, string> {
 function requireHonoured(uri: string, parameters: ReadonlyMap<string, string>): void {
   for (const [keyword, value] of parameters) {
     if (keyword === 'lang') continue;
-    if (HONOURED[keyword]?.includes(value) !== true) unsupported(uri, `${keyword}=${value}`);
+    if (HONOURED.get(keyword)?.includes(value) !== true) unsupported(uri, `${keyword}=${value}`);
   }
   // Intl can keep case apart from accents only at the primary strength.
-  if (parameters.get('caseLevel') === 'yes' && SENSITIVITY[parameters.get('strength') ?? ''] === 'accent')
+  if (parameters.get('caseLevel') === 'yes' && SENSITIVITY.get(parameters.get('strength') ?? '') === 'accent')
     unsupported(uri, 'caseLevel=yes at the secondary strength');
 }
 
@@ -98,7 +100,7 @@ function uriCompare(uri: string): Collation['compare'] {
   if (!fallback) requireHonoured(uri, parameters);
   const strength = parameters.get('strength') ?? 'tertiary';
   const caseLevel = parameters.get('caseLevel') === 'yes';
-  const strengthSensitivity = SENSITIVITY[strength] ?? 'variant';
+  const strengthSensitivity = SENSITIVITY.get(strength) ?? 'variant';
   // A case level adds case to the primary level; above it only `variant` keeps case.
   const caseSensitivity = strengthSensitivity === 'base' ? 'case' : 'variant';
   const sensitivity = caseLevel ? caseSensitivity : strengthSensitivity;

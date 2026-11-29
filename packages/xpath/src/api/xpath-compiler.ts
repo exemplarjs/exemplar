@@ -1,7 +1,7 @@
 import { COLLATION_FUNCTIONS } from '@/functions/collations/collation-functions';
-import { coreLibrary } from '@/functions/core/index';
-import type { FunctionLibrary } from '@/functions/function-library';
-import { ALL_GROUPS } from '@/groups/index';
+import { coreLibrary } from '@/functions/core';
+import { FunctionLibrary } from '@/functions/function-library';
+import { ALL_GROUPS } from '@/groups';
 import { XPathCompilerBase, type XPathCompilerOptions } from './xpath-compiler-base.ts';
 
 export type { CompileOptions, XPathCompilerOptions } from './xpath-compiler-base.ts';
@@ -10,7 +10,7 @@ export type { CompileOptions, XPathCompilerOptions } from './xpath-compiler-base
 let sharedLibrary: FunctionLibrary | undefined;
 
 /** The shared function library. */
-function functionLibrary(): FunctionLibrary {
+export function functionLibrary(): FunctionLibrary {
   sharedLibrary ??= coreLibrary().add(...COLLATION_FUNCTIONS, ...ALL_GROUPS.flatMap((group) => group.functions));
   return sharedLibrary;
 }
@@ -29,6 +29,8 @@ function functionLibrary(): FunctionLibrary {
  */
 export class XPathCompiler<Custom = never> extends XPathCompilerBase<Custom> {
   constructor(options: XPathCompilerOptions = {}) {
-    super(options, functionLibrary());
+    const shared = functionLibrary();
+    const added = options.functions?.flatMap((group) => group.functions) ?? [];
+    super(options, added.length === 0 ? shared : new FunctionLibrary(shared.explainMissing, shared).add(...added));
   }
 }

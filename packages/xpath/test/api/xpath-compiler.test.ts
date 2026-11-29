@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { XdmAtomicValue } from '@exemplarjs/xdm';
-import { XPathCompiler, XPathException } from '@/index';
+import { XdmAtomicValue, XdmMap } from '@exemplarjs/xdm';
+import { defineFunction } from '@/functions/signatures';
+import {
+  type DecimalFormatProperties,
+  type FunctionGroup,
+  InvalidArgumentError,
+  XPathCompiler,
+  XPathException,
+} from '@/index';
 
 /** The code of the error compiling an expression raises. */
 function compileError(compile: () => unknown): string | undefined {
@@ -13,6 +20,46 @@ function compileError(compile: () => unknown): string | undefined {
 }
 
 describe('XPathCompiler', () => {
+  it('has the function groups it is given, each function replacing its own of that name and arity', () => {
+    const answer: FunctionGroup = {
+      name: 'answer',
+      functions: [defineFunction('fn:transform($options as map(*)) as map(*)', () => [XdmMap.of([])])],
+    };
+    const compiler = new XPathCompiler({ functions: [answer] });
+    expect(compiler.compile('map:size(transform(map {}))').evaluate()).toEqual([XdmAtomicValue.integer(0n)]);
+  });
+
+  it('has the default and named decimal formats it is given, which format-number reads', () => {
+    const compiler = new XPathCompiler({
+      decimalFormat: { decimalSeparator: ',', groupingSeparator: '.' },
+      decimalFormats: { ch: { decimalSeparator: '·' }, 'Q{urn:app}arabic': { zeroDigit: '٠' } },
+    });
+    const evaluateFormats = (expression: string) => compiler.compile(expression).evaluateString(null);
+    expect(evaluateFormats("format-number(1234.5, '#.##0,0')")).toBe('1.234,5');
+    expect(evaluateFormats("format-number(1234.5, '#,##0·0', 'ch')")).toBe('1,234·5');
+    expect(evaluateFormats("format-number(42, '٠٠', 'Q{urn:app}arabic')")).toBe('٤٢');
+    // One call reads its picture by whichever format it is given each time.
+    const each = "('ch', '', 'ch', '') ! format-number(1234.5, '0,000', if (. = '') then () else .)";
+    expect(evaluateFormats(`string-join(${each}, ' ')`)).toBe('1,234 1234,500 1,234 1234,500');
+    // A property given as undefined is left at its default, as one not given is.
+    const minus = { minusSign: undefined } as unknown as DecimalFormatProperties;
+    const plain = new XPathCompiler({ decimalFormat: minus }).compile("format-number(-1, '0')").evaluateString(null);
+    expect(plain).toBe('-1');
+  });
+
+  it('refuses a decimal format whose properties no format can have', () => {
+    const compileWithFormats = (decimalFormats: Record<string, object>) => () => new XPathCompiler({ decimalFormats });
+    expect(compileWithFormats({ ch: { decimalSeparator: ',,' } })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ ch: { decimalSeparator: ',', groupingSeparator: ',' } })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ ch: { zeroDigit: '1' } })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ 'p:ch': {} })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ 'Q{urn': {} })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ ch: {}, 'Q{}ch': {} })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ ch: { 'decimal-separator': ',' } })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ ch: { digit: '5' } })).toThrow(InvalidArgumentError);
+    expect(compileWithFormats({ ch: { exponentSeparator: '.' } })).toThrow(InvalidArgumentError);
+  });
+
   it('knows the standard prefixes and the ones it is given', () => {
     const compiler = new XPathCompiler({ namespaces: { p: 'urn:p' } });
     expect(compiler.compile('namespace-uri-from-QName(xs:QName("p:a")), math:pi() > 3').evaluateStrings()).toEqual([

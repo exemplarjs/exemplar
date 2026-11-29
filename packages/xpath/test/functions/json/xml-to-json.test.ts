@@ -42,6 +42,7 @@ describe('xml-to-json', () => {
   it('raises FOJS0006 for a key on an element not within a map, but allows one on the outermost', () => {
     expect(failure('<array><number key="a">1</number></array>')).toBe('FOJS0006');
     expect(failure('<array><string escaped-key="true">a</string></array>')).toBe('FOJS0006');
+    expect(failure('<map xmlns:j="http://www.w3.org/2005/xpath-functions" j:key="a"/>')).toBe('FOJS0006');
     expect(converted('<string key="k">a</string>')).toBe('"a"');
   });
 

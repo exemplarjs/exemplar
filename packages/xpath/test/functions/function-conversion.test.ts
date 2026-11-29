@@ -15,6 +15,11 @@ describe('convertArgument', () => {
     expect(errorCode('function($a as xs:error?) { 1 }([1])')).toBe('XPTY0004');
   });
 
+  it('raises XPTY0117 for an untyped value given for a QName', () => {
+    expect(errorCode('function($a as xs:QName) { $a }(xs:untypedAtomic("a"))')).toBe('XPTY0117');
+    expect(errorCode('function($a as xs:NOTATION) { $a }(xs:untypedAtomic("a"))')).toBe('XPTY0117');
+  });
+
   it('takes the empty sequence for empty-sequence()', () => {
     expect(evaluate('function($a as empty-sequence()) { 1 }(())')).toEqual(['xs:integer 1']);
     expect(errorCode('function($a as empty-sequence()) { 1 }(2)')).toBe('XPTY0004');

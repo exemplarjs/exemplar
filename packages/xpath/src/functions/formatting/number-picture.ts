@@ -6,8 +6,7 @@ import { type DigitPattern, digitPattern, OPTIONAL_DIGIT } from './digit-pattern
 
 /**
  * The properties of a decimal format (F&O §4.7.2): the characters a `format-number` picture is
- * read with, and the strings it writes for infinity, NaN and the minus sign. Only the default
- * format exists until the static context can declare named ones.
+ * read with, and the strings it writes for infinity, NaN and the minus sign.
  */
 export interface DecimalFormat {
   readonly decimalSeparator: string;
@@ -38,6 +37,40 @@ export const DEFAULT_DECIMAL_FORMAT: DecimalFormat = {
   infinity: 'Infinity',
   notANumber: 'NaN',
 };
+
+/** The properties of a decimal format that are strings of any length; each of the others is one character. */
+const WHOLE_STRING_PROPERTIES: ReadonlySet<string> = new Set(['infinity', 'notANumber']);
+
+/** One character, a surrogate pair counted as one. */
+const ONE_CHARACTER = /^.$/sv;
+
+/** Whether a value is one a decimal format's property can have: any string for infinity and NaN, else one character. */
+export function isDecimalFormatValue(property: string, value: string): boolean {
+  return WHOLE_STRING_PROPERTIES.has(property) || ONE_CHARACTER.test(value);
+}
+
+/** The properties of a decimal format that are single characters of a picture, which must differ from each other and from the digits. */
+const PICTURE_CHARACTERS = [
+  'decimalSeparator',
+  'exponentSeparator',
+  'groupingSeparator',
+  'percent',
+  'perMille',
+  'digit',
+  'patternSeparator',
+] as const;
+
+/** A decimal digit of any script. */
+const DIGIT = /^\p{Nd}$/v;
+
+/** What is wrong with a decimal format: a zero digit that is no digit of value zero, or picture characters, the ten digits among them, that are not all different. */
+export function findDecimalFormatFault(format: DecimalFormat): 'zero digit' | 'same characters' | undefined {
+  const zero = format.zeroDigit;
+  if (!DIGIT.test(String.fromCodePoint(zero)) || DIGIT.test(String.fromCodePoint(zero - 1))) return 'zero digit';
+  const digits = Array.from({ length: DIGITS_PER_FAMILY }, (_, value) => String.fromCodePoint(zero + value));
+  const used = [...PICTURE_CHARACTERS.map((property) => format[property]), ...digits];
+  return new Set(used).size < used.length ? 'same characters' : undefined;
+}
 
 /** The factors a percent and a per-mille sign scale a number by. */
 const PERCENT_FACTOR = 100;
@@ -70,7 +103,7 @@ export interface SubPicture {
 }
 
 /** A picture's sub-pictures: for positive numbers, and the one for negatives when it has one. */
-interface NumberPicture {
+export interface NumberPicture {
   readonly positive: SubPicture;
   readonly negative: SubPicture | undefined;
 }

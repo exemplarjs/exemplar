@@ -12,13 +12,13 @@ import {
 import { timezoneFromOption } from '@exemplarjs/xdm/internal';
 import { InvalidArgumentError } from '@exemplarjs/xml';
 import { ErrorFactory } from '@exemplarjs/xml/internal';
+import type { Expression } from '@/expressions/expression';
 import { codepointCollation } from '@/functions/collations/collation';
 import { numberOf } from '@/functions/core/numbers';
-import { stringValueOf } from '@/functions/core/strings';
 import { atomizeOptional } from '@/runtime/atomization';
 import { effectiveBooleanValue } from '@/runtime/boolean-value';
-import { DynamicContext, type Environment, type Evaluator } from '@/runtime/dynamic-context';
-import type { Pausable } from '@/runtime/pausing';
+import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
+import { stringValueOf } from '@/runtime/plain-values';
 import { ResourcePool } from '@/runtime/resources';
 import type { StaticContext } from '@/static/static-context';
 import { type Converters, itemToJS, wholePartSafe } from './converters.ts';
@@ -29,7 +29,7 @@ import { dynamicError, XPathErrorCode, XPathException } from './xpath-exception.
 
 /** What an executable is made of, by the compiler. */
 export interface ExecutableParts {
-  readonly evaluator: Evaluator;
+  readonly expression: Expression;
   readonly slotCount: number;
   readonly variables: readonly BoundVariable[];
   readonly staticContext: StaticContext;
@@ -106,15 +106,16 @@ function nodesOf(value: XdmValue): XdmNode[] {
 }
 
 /**
- * One evaluation's environment. The clock is read when the call starts, but the current date and
- * time and the machine's timezone are made from it only when an expression first asks, as most
- * never do; a timezone given as an option is checked at once.
+ * One evaluation's environment. The clock is read, and the current date and time and the machine's
+ * timezone made from it, only when an expression first asks, as most never do; they then stay the
+ * same for the evaluation. A timezone given as an option is checked at once.
  */
 class EvaluationEnvironment implements Environment {
   readonly staticContext: StaticContext;
   readonly resources: ResourcePool;
   readonly compareStrings: ((a: string, b: string) => number) | undefined;
-  readonly #startedAt = Date.now();
+  /** The clock as first read, which the date and time and the machine's timezone are both made from. */
+  #firstRead: Date | undefined;
   #currentDateTime: Date | undefined;
   #implicitTimezone: number | undefined;
 
@@ -129,14 +130,20 @@ class EvaluationEnvironment implements Environment {
   }
 
   get currentDateTime(): Date {
-    this.#currentDateTime ??= new Date(this.#startedAt);
+    this.#currentDateTime ??= this.#clock();
     return this.#currentDateTime;
   }
 
   get implicitTimezone(): number {
-    // getTimezoneOffset counts minutes west of UTC, at the moment the call started; UTC itself is 0, not -0.
-    this.#implicitTimezone ??= -new Date(this.#startedAt).getTimezoneOffset() || 0;
+    // getTimezoneOffset counts minutes west of UTC, at the moment the clock was read; UTC itself is 0, not -0.
+    this.#implicitTimezone ??= -this.#clock().getTimezoneOffset() || 0;
     return this.#implicitTimezone;
+  }
+
+  /** The clock, read once, when first asked. */
+  #clock(): Date {
+    this.#firstRead ??= new Date();
+    return this.#firstRead;
   }
 }
 
@@ -168,8 +175,13 @@ export class XPathExecutable<Values = Record<string, never>> {
 
   /** Evaluates the expression to its value, exact: an `XdmValue` of nodes and atomic values. */
   evaluate(contextItem?: XdmItem | null, ...[options]: EvaluationArguments<Values>): XdmValue {
-    // A pool that does not wait raises a TypeError rather than give a promise, so the value is there at once.
-    return this.#evaluate(contextItem, options, ANSWERS_AT_ONCE) as XdmValue;
+    // A pool that does not wait raises a TypeError rather than give a promise, so the plain form serves.
+    const context = this.#contextFor(contextItem, options, ANSWERS_AT_ONCE);
+    try {
+      return this.#parts.expression.evaluate(context);
+    } catch (error) {
+      throw asXPathException(error);
+    }
   }
 
   /**
@@ -178,33 +190,36 @@ export class XPathExecutable<Values = Record<string, never>> {
    * reaches one still to arrive, it pauses until it does.
    */
   async evaluateAsync(contextItem?: XdmItem | null, ...[options]: EvaluationArguments<Values>): Promise<XdmValue> {
+    const { expression } = this.#parts;
     try {
-      return await this.#evaluate(contextItem, options, WAITS_FOR_RESOURCES);
+      const context = this.#contextFor(contextItem, options, WAITS_FOR_RESOURCES);
+      return await (expression.isAsync ? expression.evaluateAsync(context) : expression.evaluate(context));
     } catch (error) {
       throw asXPathException(error);
     }
   }
 
-  /** One evaluation: the variables checked and bound, the dynamic context made, and the expression run. */
-  #evaluate(
+  /** The dynamic context of one evaluation: the variables checked and bound, and the resources the expression names asked for when it waits. */
+  #contextFor(
     contextItem: XdmItem | null | undefined,
     options: (EvaluationOptions & { readonly variables?: unknown }) | undefined,
     waits: boolean
-  ): Pausable<XdmValue> {
+  ): DynamicContext {
     const parts = this.#parts;
     const given = (options?.variables ?? NO_VARIABLES) as Readonly<Record<string, unknown>>;
     this.#checkNames(given);
     const resources = new ResourcePool(options?.resources, waits);
-    const slots: XdmValue[] = Array.from({ length: parts.slotCount });
+    // eslint-disable-next-line unicorn/no-new-array -- a list of a known length, made for every evaluation; Array.from is far slower
+    const slots = new Array<XdmValue>(parts.slotCount);
     const environment = new EvaluationEnvironment(parts.staticContext, resources, options?.temporal);
     try {
       for (const variable of parts.variables)
         slots[variable.slot] = bindValue(given[variable.name], variable, parts.converters);
-      if (waits) resources.prefetch(parts.resourceURIs);
-      return parts.evaluator(new DynamicContext(contextItem ?? undefined, 1, 1, slots, environment));
     } catch (error) {
       throw asXPathException(error);
     }
+    if (waits) resources.prefetch(parts.resourceURIs);
+    return new DynamicContext(contextItem ?? undefined, 1, 1, slots, environment);
   }
 
   /** Raises a TypeError for a variable that is not declared. */
@@ -234,7 +249,15 @@ export class XPathExecutable<Values = Record<string, never>> {
 
   /** The result's one item as a string, `''` for an empty result; XPTY0004 for more than one item. */
   evaluateString(contextItem?: XdmItem | null, ...evaluationArguments: EvaluationArguments<Values>): string {
-    return stringOf(this.evaluate(contextItem, ...evaluationArguments));
+    const { expression } = this.#parts;
+    // An expression of at most one item cannot give the XPTY0004 of several, so its string is asked for directly.
+    if (expression.type.cardinality === 'many') return stringOf(this.evaluate(contextItem, ...evaluationArguments));
+    const context = this.#contextFor(contextItem, evaluationArguments[0], ANSWERS_AT_ONCE);
+    try {
+      return expression.evaluateAsString(context) ?? '';
+    } catch (error) {
+      throw asXPathException(error);
+    }
   }
 
   /** `evaluateString`, waiting for resources as `evaluateAsync` does. */
@@ -246,8 +269,13 @@ export class XPathExecutable<Values = Record<string, never>> {
   }
 
   /** Each of the result's items as a string. */
-  evaluateStrings(contextItem?: XdmItem | null, ...evaluationArguments: EvaluationArguments<Values>): string[] {
-    return stringsOf(this.evaluate(contextItem, ...evaluationArguments));
+  evaluateStrings(contextItem?: XdmItem | null, ...[options]: EvaluationArguments<Values>): string[] {
+    const context = this.#contextFor(contextItem, options, ANSWERS_AT_ONCE);
+    try {
+      return this.#parts.expression.evaluateAsStrings(context);
+    } catch (error) {
+      throw asXPathException(error);
+    }
   }
 
   /** `evaluateStrings`, waiting for resources as `evaluateAsync` does. */
@@ -285,8 +313,13 @@ export class XPathExecutable<Values = Record<string, never>> {
   }
 
   /** The result's effective boolean value, as `fn:boolean` gives it. */
-  evaluateBoolean(contextItem?: XdmItem | null, ...evaluationArguments: EvaluationArguments<Values>): boolean {
-    return effectiveBooleanValue(this.evaluate(contextItem, ...evaluationArguments));
+  evaluateBoolean(contextItem?: XdmItem | null, ...[options]: EvaluationArguments<Values>): boolean {
+    const context = this.#contextFor(contextItem, options, ANSWERS_AT_ONCE);
+    try {
+      return this.#parts.expression.effectiveBooleanValue(context);
+    } catch (error) {
+      throw asXPathException(error);
+    }
   }
 
   /** `evaluateBoolean`, waiting for resources as `evaluateAsync` does. */

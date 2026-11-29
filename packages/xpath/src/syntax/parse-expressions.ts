@@ -1,12 +1,12 @@
 import { parsePathExpression } from './parse-paths.ts';
 import { parseArgumentList, parseArrowTarget } from './parse-primaries.ts';
 import { parseSequenceType, parseSingleType } from './parse-types.ts';
-import type { Expression, VariableBinding } from './syntax-tree.ts';
+import type { ExpressionSyntax, VariableBindingSyntax } from './syntax-tree.ts';
 import { isNcNameToken, type TokenStream } from './token-stream.ts';
 import { TokenKind } from './tokens.ts';
 
 /** Parses `Expr`: one or more expressions separated by commas, a sequence when there are several. */
-export function parseExpression(tokens: TokenStream): Expression {
+export function parseExpression(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   const first = parseExpressionSingle(tokens);
   if (!tokens.atSymbol(',')) return first;
@@ -16,7 +16,7 @@ export function parseExpression(tokens: TokenStream): Expression {
 }
 
 /** Parses `ExprSingle`: a `for`, `let`, `some`, `every` or `if` expression, or an `or` expression. */
-export function parseExpressionSingle(tokens: TokenStream): Expression {
+export function parseExpressionSingle(tokens: TokenStream): ExpressionSyntax {
   if (tokens.atSymbol('$', 1)) {
     if (tokens.atKeyword('for')) return parseBindingExpression(tokens, 'for');
     if (tokens.atKeyword('let')) return parseBindingExpression(tokens, 'let');
@@ -27,8 +27,8 @@ export function parseExpressionSingle(tokens: TokenStream): Expression {
 }
 
 /** Parses the bindings of a `for`, `some` or `every` (`$a in x, ...`) or of a `let` (`$a := x, ...`). */
-function parseBindings(tokens: TokenStream, separator: 'in' | ':='): VariableBinding[] {
-  const bindings: VariableBinding[] = [];
+function parseBindings(tokens: TokenStream, separator: 'in' | ':='): VariableBindingSyntax[] {
+  const bindings: VariableBindingSyntax[] = [];
   do {
     const start = tokens.start;
     tokens.expectSymbol('$');
@@ -42,7 +42,7 @@ function parseBindings(tokens: TokenStream, separator: 'in' | ':='): VariableBin
 }
 
 /** Parses `for $a in x, ... return body` or `let $a := x, ... return body`. */
-function parseBindingExpression(tokens: TokenStream, kind: 'for' | 'let'): Expression {
+function parseBindingExpression(tokens: TokenStream, kind: 'for' | 'let'): ExpressionSyntax {
   const start = tokens.start;
   tokens.next();
   const bindings = parseBindings(tokens, kind === 'for' ? 'in' : ':=');
@@ -52,7 +52,7 @@ function parseBindingExpression(tokens: TokenStream, kind: 'for' | 'let'): Expre
 }
 
 /** Parses `some $a in x, ... satisfies condition`, or `every`. */
-function parseQuantified(tokens: TokenStream): Expression {
+function parseQuantified(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   const quantifier = tokens.next().localName === 'some' ? 'some' : 'every';
   const bindings = parseBindings(tokens, 'in');
@@ -62,7 +62,7 @@ function parseQuantified(tokens: TokenStream): Expression {
 }
 
 /** Parses `if (condition) then a else b`. */
-function parseIf(tokens: TokenStream): Expression {
+function parseIf(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   tokens.next();
   tokens.expectSymbol('(');
@@ -142,7 +142,7 @@ function binaryOperatorAt(tokens: TokenStream): BinaryOperator | undefined {
  * only operators that bind at least as tightly as `minimum`: `a or b and c = d + e * f` is
  * `a or (b and (c = (d + (e * f))))`.
  */
-function parseBinary(tokens: TokenStream, minimum: number): Expression {
+function parseBinary(tokens: TokenStream, minimum: number): ExpressionSyntax {
   const start = tokens.start;
   let left = parseTypeOperations(tokens);
   // A comparison or range stops any operator of its own precedence from following it, as `a + b + c` may.
@@ -160,14 +160,14 @@ function parseBinary(tokens: TokenStream, minimum: number): Expression {
 /** The expression a binary operator makes of its operands, spanning the offsets from `start` to `end`. */
 function binaryExpression(
   operator: BinaryOperator,
-  left: Expression,
-  right: Expression,
+  left: ExpressionSyntax,
+  right: ExpressionSyntax,
   start: number,
   end: number
-): Expression {
+): ExpressionSyntax {
   const { kind } = operator;
   if (kind === 'string-concatenation' || kind === 'range') return { kind, left, right, start, end };
-  return { kind, operator: operator.operator, left, right, start, end } as Expression;
+  return { kind, operator: operator.operator, left, right, start, end } as ExpressionSyntax;
 }
 
 /** The type operations, in the order they may follow an arrow expression: their two keywords, their kind, and how their type is read. */
@@ -182,7 +182,7 @@ const TYPE_OPERATIONS = [
 type TypeOperation = (typeof TYPE_OPERATIONS)[number];
 
 /** Parses an arrow expression, then any `cast as`, `castable as`, `treat as` and `instance of`, each at most once, in that order. */
-function parseTypeOperations(tokens: TokenStream): Expression {
+function parseTypeOperations(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   let operand = parseArrow(tokens);
   if (tokens.peek().kind !== TokenKind.NAME) return operand;
@@ -194,17 +194,17 @@ function parseTypeOperations(tokens: TokenStream): Expression {
 function withTypeOperation(
   tokens: TokenStream,
   start: number,
-  operand: Expression,
+  operand: ExpressionSyntax,
   { keyword, followedBy, kind, parseType }: TypeOperation
-): Expression {
+): ExpressionSyntax {
   if (!(tokens.atKeyword(keyword) && tokens.atKeyword(followedBy, 1))) return operand;
   tokens.next();
   tokens.next();
-  return { kind, operand, type: parseType(tokens), start, end: tokens.end } as Expression;
+  return { kind, operand, type: parseType(tokens), start, end: tokens.end } as ExpressionSyntax;
 }
 
 /** Parses `a => f(b) => ...`, where each function is a name, a variable or an expression in parentheses. */
-function parseArrow(tokens: TokenStream): Expression {
+function parseArrow(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   let operand = parseUnary(tokens);
   while (tokens.takeSymbol('=>')) {
@@ -222,7 +222,7 @@ function parseArrow(tokens: TokenStream): Expression {
 }
 
 /** Parses `-a`, `+a`, or any run of signs, then a simple map expression. */
-function parseUnary(tokens: TokenStream): Expression {
+function parseUnary(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   if (!(tokens.atSymbol('-') || tokens.atSymbol('+'))) return parseSimpleMap(tokens);
   const operator = tokens.next().text as '+' | '-';
@@ -231,7 +231,7 @@ function parseUnary(tokens: TokenStream): Expression {
 }
 
 /** Parses `a ! b ! ...`. */
-function parseSimpleMap(tokens: TokenStream): Expression {
+function parseSimpleMap(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   let left = parsePathExpression(tokens);
   while (tokens.takeSymbol('!')) {

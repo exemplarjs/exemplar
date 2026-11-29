@@ -6,6 +6,20 @@ const WAITS = true;
 const ANSWERS_AT_ONCE = false;
 
 describe('ResourcePool', () => {
+  it('says whether it waits for promises', () => {
+    expect([new ResourcePool(undefined, WAITS).waits, new ResourcePool(undefined, ANSWERS_AT_ONCE).waits]).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('keeps what a package makes for the evaluation, under its key', () => {
+    const pool = new ResourcePool(undefined, WAITS);
+    const key = Symbol('kept');
+    const made = pool.computeIfAbsent(key, () => new Map());
+    expect(pool.computeIfAbsent(key, () => new Map())).toBe(made);
+  });
+
   it('asks a question once per key, remembering its value or its error', () => {
     const pool = new ResourcePool(undefined, ANSWERS_AT_ONCE);
     let asked = 0;
@@ -19,6 +33,7 @@ describe('ResourcePool', () => {
     expect(() => pool.answer('b', fail)).toThrow(failure);
     expect(() => pool.answer('b', fail)).toThrow(failure);
     expect(asked).toBe(2);
+    expect([pool.wasAsked('a'), pool.wasAsked('b'), pool.wasAsked('c')]).toEqual([true, true, false]);
   });
 
   it('raises a TypeError for a promise when it does not wait, which an evaluation passes on', () => {

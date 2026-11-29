@@ -4,10 +4,10 @@ import { startsWithDeclaration, WHITESPACE_CLASS } from '@exemplarjs/xml/interna
 import { dynamicError, XPathErrorCode, XPathException } from '@/api/xpath-exception';
 import { absoluteURI, parseUri } from '@/functions/core/uri-resolution';
 import { booleanResult, optionalString } from '@/functions/core/values';
-import { type FunctionDefinition, pausing, reading } from '@/functions/function-library';
+import { type FunctionDefinition, awaiting, reading } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
-import { after, attempt, type Pausable } from '@/runtime/pausing';
+import { after, attempt, type Awaitable } from '@/runtime/awaitable';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { isEvaluationSignal } from '@/runtime/resources';
 import type { CompilerStateKey } from '@/static/compiler-state';
 
@@ -15,7 +15,7 @@ import type { CompilerStateKey } from '@/static/compiler-state';
 const DOCUMENT_BUILDER: CompilerStateKey<XdmDocumentBuilder> = { make: () => new XdmDocumentBuilder() };
 
 /** The builder an evaluation reads documents with: the one its resources name, or its compiler's own. */
-function builderOf({ environment }: DynamicContext): XdmDocumentBuilder {
+function builderOf({ environment }: CallContext): XdmDocumentBuilder {
   return environment.resources.settings.builder ?? environment.staticContext.compilerState.get(DOCUMENT_BUILDER);
 }
 
@@ -40,7 +40,7 @@ export function readingAs<Value>(code: string, describe: string, read: () => Val
 }
 
 /** A document parsed at once, or a promise of it parsed asynchronously when its DTDs or entities come from resolvers that answer with one. */
-function parsedAtOnceOrLater(builder: XdmDocumentBuilder, input: Source): Pausable<XdmNode> {
+function parsedAtOnceOrLater(builder: XdmDocumentBuilder, input: Source): Awaitable<XdmNode> {
   try {
     return builder.parse(input);
   } catch (error) {
@@ -50,7 +50,7 @@ function parsedAtOnceOrLater(builder: XdmDocumentBuilder, input: Source): Pausab
 }
 
 /** What the URI resolver supplies for an absolute URI; the code given when it cannot be read or no resolver supplies it. */
-export function sourceAt(uri: string, code: string, context: DynamicContext): Pausable<ResolvedSource> {
+export function sourceAt(uri: string, code: string, context: CallContext): Awaitable<ResolvedSource> {
   const resources = context.environment.resources;
   return after(
     readingAs(code, `${uri} cannot be read`, () => resources.source(uri)),
@@ -59,7 +59,7 @@ export function sourceAt(uri: string, code: string, context: DynamicContext): Pa
 }
 
 /** A URI made absolute against the static base URI; the invalid code for one that is not a URI, FODC0002 for a relative one with no base. */
-export function resourceURI(href: string, context: DynamicContext, invalidCode: string): string {
+export function resourceURI(href: string, context: CallContext, invalidCode: string): string {
   const uri = absoluteURI(href, context.environment.staticContext.baseURI);
   if (uri !== undefined) return uri;
   if (parseUri(href) === undefined) return dynamicError(invalidCode, `"${href}" is not a valid URI`);
@@ -70,7 +70,7 @@ export function resourceURI(href: string, context: DynamicContext, invalidCode: 
 }
 
 /** Reads the document an absolute URI names: a preloaded one, or one the URI resolver supplies, parsed at once or, when it must wait, later. */
-function readDocument(uri: string, context: DynamicContext): Pausable<XdmNode> {
+function readDocument(uri: string, context: CallContext): Awaitable<XdmNode> {
   const preloaded = context.environment.resources.settings.documents?.get(uri);
   if (preloaded !== undefined) return preloaded;
   return after(sourceAt(uri, XPathErrorCode.RESOURCE_NOT_READ, context), (source) => {
@@ -86,13 +86,13 @@ function readDocument(uri: string, context: DynamicContext): Pausable<XdmNode> {
 }
 
 /** The document a URI names, read once in an evaluation, so that every call with it gives the same document. */
-export function documentAt(href: string, context: DynamicContext): Pausable<XdmNode> {
+export function documentAt(href: string, context: CallContext): Awaitable<XdmNode> {
   const uri = resourceURI(href, context, XPathErrorCode.INVALID_DOCUMENT_URI);
   return context.environment.resources.answer(`document ${uri}`, () => readDocument(uri, context));
 }
 
 /** Whether a read succeeds rather than raising an XPath error, as a value; any other error is raised. */
-export function isAvailable(read: () => Pausable<unknown>): Pausable<XdmValue> {
+export function isAvailable(read: () => Awaitable<unknown>): Awaitable<XdmValue> {
   return attempt(
     read,
     () => booleanResult(true),
@@ -127,9 +127,9 @@ function withoutTextDeclaration(text: string): string {
 /** A string parsed as XML by a builder's step, the document's base URI the static base URI; FODC0006 when it is not well-formed. */
 function parsedString(
   value: XdmValue | undefined,
-  context: DynamicContext,
-  parse: (text: string, builder: XdmDocumentBuilder, baseURI: string | undefined) => Pausable<XdmNode>
-): Pausable<XdmValue> {
+  context: CallContext,
+  parse: (text: string, builder: XdmDocumentBuilder, baseURI: string | undefined) => Awaitable<XdmNode>
+): Awaitable<XdmValue> {
   const text = optionalString(value);
   if (text === undefined) return EMPTY_SEQUENCE;
   const baseURI = context.environment.staticContext.baseURI;
@@ -153,7 +153,7 @@ export const DOCUMENT_FUNCTIONS: readonly FunctionDefinition[] = [
       return href === undefined ? booleanResult(false) : isAvailable(() => documentAt(href, context));
     })
   ),
-  pausing(
+  awaiting(
     defineFunction('fn:parse-xml($arg as xs:string?) as document-node(element(*))?', ([text], context) =>
       parsedString(text, context, (xml, builder, baseURI) =>
         parsedAtOnceOrLater(builder, baseURI === undefined ? xml : { text: xml, baseURI })

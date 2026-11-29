@@ -3,19 +3,19 @@ import type { CollectionMember } from '@/api/evaluation-options';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { absoluteURI } from '@/functions/core/uri-resolution';
 import { anyURIResult, optionalString } from '@/functions/core/values';
-import { type FunctionDefinition, pausing } from '@/functions/function-library';
+import { type FunctionDefinition, awaiting } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
-import { after, type Pausable } from '@/runtime/pausing';
+import { after, type Awaitable } from '@/runtime/awaitable';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { documentAt, readingAs, resourceURI } from './documents.ts';
 
 /** A collection's URI made absolute against the static base URI, undefined for the default; FODC0004 when it is not valid. */
-function collectionURI(href: string | undefined, context: DynamicContext): string | undefined {
+function collectionURI(href: string | undefined, context: CallContext): string | undefined {
   return href === undefined ? undefined : resourceURI(href, context, XPathErrorCode.INVALID_COLLECTION_URI);
 }
 
 /** The members of a collection, its URIs made absolute against its own, or the static base URI's for the default; FODC0002 when no resolver knows it. */
-function membersOf(href: string | undefined, context: DynamicContext): Pausable<CollectionMember[]> {
+function membersOf(href: string | undefined, context: CallContext): Awaitable<CollectionMember[]> {
   const uri = collectionURI(href, context);
   const named = uri ?? 'the default collection';
   const resources = context.environment.resources;
@@ -50,10 +50,10 @@ export const COLLECTION_FUNCTIONS: readonly FunctionDefinition[] = [
   defineFunction('fn:uri-collection($arg as xs:string?) as xs:anyURI*', ([href], context) =>
     collectionURIs(optionalString(href), context)
   ),
-].map((definition) => pausing(definition));
+].map((definition) => awaiting(definition));
 
 /** A collection's items: each URI member read as `fn:doc` reads it, each item member as it is. */
-function collectionItems(href: string | undefined, context: DynamicContext): Pausable<XdmItem[]> {
+function collectionItems(href: string | undefined, context: CallContext): Awaitable<XdmItem[]> {
   return after(membersOf(href, context), (members) => {
     const items = members.map((member) => (typeof member === 'string' ? documentAt(member, context) : member));
     // The documents are asked for together, so that they arrive together.
@@ -63,7 +63,7 @@ function collectionItems(href: string | undefined, context: DynamicContext): Pau
 }
 
 /** A collection's URIs, as `fn:uri-collection` gives them. */
-function collectionURIs(href: string | undefined, context: DynamicContext): Pausable<XdmValue> {
+function collectionURIs(href: string | undefined, context: CallContext): Awaitable<XdmValue> {
   return after(membersOf(href, context), (members) =>
     members.flatMap((member) => {
       const uri = memberURI(member);

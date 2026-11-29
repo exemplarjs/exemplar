@@ -3,10 +3,10 @@ import type { QName } from '@exemplarjs/xml';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { convertArgument } from '@/functions/function-conversion';
 import { type FunctionSignature, type SequenceTypeMatcher, signatureOf, type SignedFunction } from '@/static/matchers';
-import type { Pausable } from './pausing.ts';
+import type { Awaitable } from './awaitable.ts';
 
 /** What a function item does with its arguments, already converted to its parameter types: its result, or a promise of it while a resource is pending. */
-export type FunctionBody = (args: readonly XdmValue[]) => Pausable<XdmValue>;
+export type FunctionBody = (args: readonly XdmValue[]) => Awaitable<XdmValue>;
 
 /**
  * A function item that XPath made: from an inline function, a function reference, a partial
@@ -61,7 +61,7 @@ export function outsideArray(position: bigint | number, size: number): never {
 }
 
 /** Runs a function item on arguments already converted: a map gives a key's value, an array a position's member; FOAY0001 outside it. */
-export function invoke(item: XdmFunction, args: readonly XdmValue[]): Pausable<XdmValue> {
+export function invoke(item: XdmFunction, args: readonly XdmValue[]): Awaitable<XdmValue> {
   if (!isMap(item) && !isArray(item)) return (item as FunctionItem).body(args);
   const key = (args[0] as XdmValue)[0] as XdmAtomicValue;
   if (isMap(item)) return item.get(key) ?? EMPTY_SEQUENCE;
@@ -71,7 +71,7 @@ export function invoke(item: XdmFunction, args: readonly XdmValue[]): Pausable<X
 }
 
 /** Calls a function item with arguments, each converted to its parameter type by the function conversion rules; XPTY0004 for the wrong number. */
-export function callFunction(item: XdmFunction, args: readonly XdmValue[]): Pausable<XdmValue> {
+export function callFunction(item: XdmFunction, args: readonly XdmValue[]): Awaitable<XdmValue> {
   checkArity(item, args.length);
   return invoke(
     item,

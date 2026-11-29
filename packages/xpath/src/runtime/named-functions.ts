@@ -51,14 +51,21 @@ function constructorItem(localName: string, context: StaticContext): FunctionIte
 
 /**
  * What makes a function of the library as an item, such as `fn:abs#1`, run in the dynamic context
- * it is referred to in. Every item made shares one implementation, so the state the function
- * keeps where it is called from lasts as long as the reference does.
+ * it is referred to in, with the focus that context had when the item was made. Every item made
+ * shares one implementation, so the state the function keeps where it is called from lasts as long
+ * as the reference does.
  */
 function definitionItemMaker(definition: FunctionDefinition, arity: number): FunctionMaker {
   const name = functionName(definition.namespaceURI, definition.localName);
   const signature = definitionSignature(definition, arity);
-  const implementation = definition.implementationForCall();
-  return (context) => new FunctionItem(name, signature, (args) => implementation(args, context));
+  const implementation = (definition.implementationForItem ?? definition.implementationForCall)();
+  // A function that reads the focus keeps a copy of it, as a loop may move the context it was made in.
+  if (definition.reads === undefined)
+    return (context) => new FunctionItem(name, signature, (args) => implementation(args, context));
+  return (context) => {
+    const focus = context.copy();
+    return new FunctionItem(name, signature, (args) => implementation(args, focus));
+  };
 }
 
 /** The most arguments a function item can take, 2^20, as its signature lists a type for each. */
@@ -69,20 +76,21 @@ export type FunctionMaker = (context: DynamicContext) => FunctionItem;
 
 /**
  * What makes the function item a name and arity give: a constructor function, the same in every
- * context, or a function of the static context's library, run in the context it is made in;
- * undefined when there is none, or when the arity is beyond `MAX_ARITY`.
+ * context, or a function of the library given, by default the static context's, run in the context
+ * it is made in; undefined when there is none, or when the arity is beyond `MAX_ARITY`.
  */
 export function namedFunction(
   namespaceURI: string,
   localName: string,
   arity: number,
-  context: StaticContext
+  context: StaticContext,
+  library = context.functions
 ): FunctionMaker | undefined {
   if (arity > MAX_ARITY) return undefined;
   if (namespaceURI === XS_NAMESPACE) {
     const item = arity === 1 ? constructorItem(localName, context) : undefined;
     return item === undefined ? undefined : () => item;
   }
-  const definition = context.functions.find(namespaceURI, localName, arity);
+  const definition = library.find(namespaceURI, localName, arity);
   return definition === undefined ? undefined : definitionItemMaker(definition, arity);
 }

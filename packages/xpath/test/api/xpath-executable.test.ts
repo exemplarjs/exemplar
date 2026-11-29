@@ -104,6 +104,7 @@ describe('XPathExecutable', () => {
   it('gives strings, numbers and booleans, one or many', () => {
     expect(compiler.compile('//book[1]/@id').evaluateString(LIBRARY)).toBe('b1');
     expect(compiler.compile('()').evaluateString()).toBe('');
+    expect(compiler.compile('@none').evaluateString(LIBRARY)).toBe('');
     expect(errorOf(() => compiler.compile('(1, 2)').evaluateString())).toMatchObject({ code: 'XPTY0004' });
     expect(compiler.compile('//@id').evaluateStrings(LIBRARY)).toEqual(['b1', 'b2']);
     expect(compiler.compile('(//price)[2]').evaluateNumber(LIBRARY)).toBe(8.5);

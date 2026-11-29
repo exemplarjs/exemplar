@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { XPathCompiler, type XPathException } from '@/index';
+import { toSerializationError, serializationParameters, serialized } from '@/internal';
 import { errorCode, parse } from '../helpers/evaluate.ts';
 
 const compiler = new XPathCompiler();
@@ -50,6 +51,30 @@ describe('serialize', () => {
       '<a><s>x&lt;y</s><t>&dollar;e\u0301</t></a>'
     );
     expect(text('serialize(/, map { "normalization-form": "NFC" })', doc)).toBe('<a><s>x&lt;y</s><t>$\u00E9</t></a>');
+    const xhtml = 'map { "method": "xhtml", "cdata-section-elements": xs:QName("t"), "normalization-form": "NFC" }';
+    expect(text(`serialize(/, ${xhtml})`, doc)).toContain('<t><![CDATA[$\u00E9]]></t>');
+  });
+
+  it('maps characters before normalizing, in each method, leaving out of normalization what the map writes', () => {
+    const doc = parse('<p a="c\u00E7">c\u00E7</p>');
+    const maps = 'map { "c": "#\u00E7#" }';
+    for (const method of ['xml', 'html', 'xhtml', 'text']) {
+      const options = `map { "method": "${method}", "use-character-maps": ${maps}, "normalization-form": "NFD" }`;
+      expect(text(`serialize(/, ${options})`, doc)).toContain('#\u00E7#c\u0327');
+    }
+    expect(
+      text(`serialize("c\u00E7", map { "method": "json", "use-character-maps": ${maps}, "normalization-form": "NFD" })`)
+    ).toBe('"#\u00E7#c\u0327"');
+  });
+
+  it('raises SERE0008 for a character the encoding lacks where no reference can stand', () => {
+    const doc = parse('<p><!--\u00AA--></p>');
+    expect(errorCode('serialize(/, map { "encoding": "us-ascii" })', doc)).toBe('SERE0008');
+  });
+
+  it('writes the XML declaration for nodes in adaptive output when asked, as the XML method does', () => {
+    const options = 'map { "method": "adaptive", "omit-xml-declaration": false() }';
+    expect(text(`serialize(/p, ${options})`, parse('<p/>'))).toMatch(/^<\?xml[^<]+><p\/>$/v);
   });
 
   it('maps characters that regular expressions give meaning, in each method', () => {
@@ -116,6 +141,7 @@ describe('serialize', () => {
   it('writes the text method: string values and text joined', () => {
     expect(text('serialize((1, /doc/a, "x"), map { "method": "text" })')).toBe('1tx');
     expect(text('serialize((1, 2), map { "method": "text", "item-separator": "-" })')).toBe('1-2');
+    expect(text('serialize(/doc/node(), map { "method": "text" })', parse('<doc>t<!--c--><?p d?></doc>'))).toBe('t');
     expect(text('serialize("a$b", map { "method": "text", "use-character-maps": map { "$": "S" } })')).toBe('aSb');
   });
 
@@ -193,5 +219,68 @@ describe('serialize', () => {
 
   it('raises SEPM0016 for an output method it does not support', () => {
     expect(errorCode('serialize(1, map { "method": "other" })')).toBe('SEPM0016');
+  });
+});
+
+describe('the markers that disable output escaping, which only XSLT asks to be obeyed', () => {
+  const marked = parse(
+    '<p><?javax.xml.transform.disable-output-escaping?>&lt;b/&gt;\u00AA<?javax.xml.transform.enable-output-escaping?>&lt;</p>'
+  );
+
+  it('write the text between them unescaped, but for what the encoding lacks, in the XML and XHTML methods', () => {
+    for (const method of ['xml', 'xhtml'] as const) {
+      const parameters = {
+        ...serializationParameters(undefined),
+        method,
+        encoding: 'us-ascii',
+        honoursEscapingMarkers: true,
+      };
+      expect(serialized([marked], parameters)).toContain('<p><b/>&#170;&lt;</p>');
+    }
+  });
+
+  it('hold across the parts of a sequence, where they stand beside the text at the top', () => {
+    const parts =
+      parse(
+        '<r><?javax.xml.transform.disable-output-escaping?>&lt;!DOCTYPE x&gt;<?javax.xml.transform.enable-output-escaping?><x/></r>'
+      )
+        .children()[0]
+        ?.children() ?? [];
+    for (const [method, expected] of [
+      ['xml', '<!DOCTYPE x>\n<x/>'],
+      ['html', '<!DOCTYPE x>\n<x></x>'],
+    ] as const) {
+      const parameters = { ...serializationParameters(undefined), method, indent: true, honoursEscapingMarkers: true };
+      expect(serialized(parts, parameters)).toBe(expected);
+    }
+  });
+
+  it('leave the text between them as it is, not normalized, in the XML and HTML methods', () => {
+    const parts =
+      parse(
+        '<r><?javax.xml.transform.disable-output-escaping?>e\u0301<?javax.xml.transform.enable-output-escaping?>e\u0301</r>'
+      )
+        .children()[0]
+        ?.children() ?? [];
+    for (const method of ['xml', 'html'] as const) {
+      const parameters = {
+        ...serializationParameters(undefined),
+        method,
+        normalizationForm: 'NFC' as const,
+        honoursEscapingMarkers: true,
+      };
+      expect(serialized(parts, parameters)).toBe('e\u0301\u00E9');
+    }
+  });
+
+  it('are processing instructions like any other for fn:serialize', () => {
+    expect(serialized([marked], serializationParameters(undefined))).toContain(
+      '<?javax.xml.transform.disable-output-escaping?>&lt;b/&gt;'
+    );
+  });
+
+  it("leave an error that is not the writer's encoding error as it is", () => {
+    const error = new Error('other');
+    expect(toSerializationError(error)).toBe(error);
   });
 });

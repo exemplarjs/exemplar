@@ -7,6 +7,7 @@ describe('string functions', () => {
   it('give string values, of an argument or the context item', () => {
     expect(strings('string(1.5), string(()), string(//book[1]/@id)', LIBRARY)).toEqual(['1.5', '', 'b1']);
     expect(strings('//book[1]/@id/string()', LIBRARY)).toEqual(['b1']);
+    expect(strings('//book[1]/@id ! string#0()', LIBRARY)).toEqual(['b1']);
     expect(strings('string-length("a\u{10000}b"), string-length(())')).toEqual(['3', '0']);
     expect(strings('//book[1]/@id/string-length()', LIBRARY)).toEqual(['2']);
     expect(errorCode('string(abs#1)')).toBe('FOTY0014');

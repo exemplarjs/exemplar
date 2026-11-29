@@ -1,11 +1,4 @@
-import {
-  EMPTY_SEQUENCE,
-  isAtomicValue,
-  isNode,
-  type XdmAtomicValue,
-  type XdmItem,
-  type XdmValue,
-} from '@exemplarjs/xdm';
+import type { XdmAtomicValue, XdmValue } from '@exemplarjs/xdm';
 import {
   Char,
   collapseWhitespace,
@@ -18,45 +11,13 @@ import {
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import type { Collation } from '@/functions/collations/collation';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { defineFunction, defineWithLast } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
 import {
-  booleanResult,
-  characterCount,
-  characters,
-  defineWithCollation,
-  integerResult,
-  optionalString,
-  roundedSlice,
-  stringArgument,
-  stringResult,
-} from './values.ts';
-
-/** The string value of an item: a node's string value, an atomic value cast to a string; FOTY0014 for a function item. */
-export function stringValueOf(item: XdmItem): string {
-  if (isAtomicValue(item)) return item.stringValue;
-  if (isNode(item)) return item.stringValue;
-  return dynamicError(XPathErrorCode.FUNCTION_HAS_NO_STRING, 'A function item has no string value');
-}
-
-/** `fn:string`: the string value of an item, `''` for none. */
-function stringOf(value: XdmValue): XdmValue {
-  const item = value[0];
-  return stringResult(item === undefined ? '' : stringValueOf(item));
-}
-
-/** The string of the context item, for the forms of the string functions without an argument. */
-function contextString(context: DynamicContext): string {
-  return stringValueOf(context.contextItem());
-}
-
-/** A function of a string, with a form without arguments that takes the context item's string value. */
-function stringFunction(name: string, returnType: string, operation: (text: string) => XdmValue): FunctionDefinition[] {
-  return [
-    defineFunction(`fn:${name}() as ${returnType}`, (_, context) => operation(contextString(context))),
-    defineFunction(`fn:${name}($arg as xs:string?) as ${returnType}`, ([text]) => operation(stringArgument(text))),
-  ];
-}
+  defineFunction,
+  definePlainFunction,
+  definePlainWithContextForm,
+  definePlainWithLast,
+} from '@/functions/signatures';
+import { characterCount, characters, collationOf, integerResult, roundedSlice, stringResult } from './values.ts';
 
 /** Text in upper or lower case, character by character, without the context-sensitive rules such as the final sigma. */
 function mapCase(text: string, upper: boolean): string {
@@ -66,8 +27,8 @@ function mapCase(text: string, upper: boolean): string {
 }
 
 /** `fn:substring`: the characters from a rounded start for a rounded length, counted in code points. */
-function substring(text: string, startValue: XdmValue | undefined, lengthValue: XdmValue | undefined): string {
-  return roundedSlice(characters(text), startValue, lengthValue).join('');
+function substring(text: string, start: number, length: number | undefined): string {
+  return roundedSlice(characters(text), start, length).join('');
 }
 
 /** `fn:translate`: each character in the map replaced by the one at its place in the translation, or removed when there is none. */
@@ -96,8 +57,8 @@ function codepointsToString(value: XdmValue): string {
 }
 
 /** `fn:normalize-unicode`: NFC by default, or the form named; FOCH0003 for a form not supported. */
-function normalizeUnicode(text: string, formValue: XdmValue | undefined): string {
-  const form = formValue === undefined ? 'NFC' : trimWhitespace(stringArgument(formValue)).toUpperCase();
+function normalizeUnicode(text: string, formName: string | undefined): string {
+  const form = formName === undefined ? 'NFC' : trimWhitespace(formName).toUpperCase();
   if (form === '') return text;
   if (form !== 'NFC' && form !== 'NFD' && form !== 'NFKC' && form !== 'NFKD')
     return dynamicError(
@@ -121,116 +82,120 @@ function htmlEncodes(character: string): boolean {
   return codePoint < Char.SPACE || codePoint > Char.TILDE;
 }
 
+/** Text that `escape-html-uri` leaves as it is. */
+const PRINTABLE_ASCII_ONLY = /^[\u0020-\u007E]*$/;
+
 /** A URI with the characters outside printable ASCII percent-encoded, as `escape-html-uri` and the HTML serializer do. */
 export function escapeHtmlUri(uri: string): string {
-  return percentEncode(uri, htmlEncodes);
+  return PRINTABLE_ASCII_ONLY.test(uri) ? uri : percentEncode(uri, htmlEncodes);
 }
+
+/** The parameter a function that compares strings takes last, when its collation is named. */
+const COLLATION_PARAMETER = '$collation as xs:string';
 
 /** A function of two optional strings that finds the second in the first, by the collation, with and without a collation argument. */
 function withCollation(
   name: string,
   returnType: string,
-  operation: (text: string, search: string, collation: Collation) => XdmValue
+  operation: (text: string, search: string, collation: Collation) => unknown
 ): FunctionDefinition[] {
-  return defineWithCollation(
+  return definePlainWithLast(
     `${name}($arg1 as xs:string?, $arg2 as xs:string?) as ${returnType}`,
-    ([text, search], _, collation) => operation(stringArgument(text), stringArgument(search), collation)
+    COLLATION_PARAMETER,
+    (context, text = '', search = '', uri?: string) => operation(text, search, collationOf(uri, context))
   );
 }
 
 /** The functions on strings (F&O §5). */
 export const STRING_FUNCTIONS: readonly FunctionDefinition[] = [
-  defineFunction('fn:string() as xs:string', (_, context) => stringResult(contextString(context))),
-  defineFunction('fn:string($arg as item()?) as xs:string', ([value = []]) => stringOf(value)),
-  ...stringFunction('string-length', 'xs:integer', (text) => integerResult(characterCount(text))),
-  ...stringFunction('normalize-space', 'xs:string', (text) => stringResult(collapseWhitespace(text))),
-  defineFunction('fn:concat($arg1 as xs:anyAtomicType?, $arg2 as xs:anyAtomicType?, ...) as xs:string', (args) =>
-    stringResult(args.map((arg) => (arg[0] === undefined ? '' : stringValueOf(arg[0]))).join(''))
+  ...definePlainWithContextForm('fn:string($arg as item()?) as xs:string', (_, text = '') => text, ['string']),
+  ...definePlainWithContextForm('fn:string-length($arg as xs:string?) as xs:integer', (_, text = '') =>
+    characterCount(text)
   ),
-  ...defineWithLast(
+  ...definePlainWithContextForm('fn:normalize-space($arg as xs:string?) as xs:string', (_, text = '') =>
+    collapseWhitespace(text)
+  ),
+  definePlainFunction(
+    'fn:concat($arg1 as xs:anyAtomicType?, $arg2 as xs:anyAtomicType?, ...) as xs:string',
+    (_, ...parts: (string | undefined)[]) => parts.join(''),
+    ['string', 'string']
+  ),
+  ...definePlainWithLast(
     'fn:string-join($arg1 as xs:anyAtomicType*) as xs:string',
     '$arg2 as xs:string',
-    ([items = []], separator) => stringResult(items.map((item) => stringValueOf(item)).join(stringArgument(separator)))
+    (_, texts: readonly string[], separator = '') => texts.join(separator),
+    ['strings']
   ),
-  ...defineWithLast(
+  ...definePlainWithLast(
     'fn:substring($sourceString as xs:string?, $start as xs:double) as xs:string',
     '$length as xs:double',
-    ([text, start], length) => stringResult(substring(stringArgument(text), start, length))
+    (_, text = '', start: number, length?: number) => substring(text, start, length)
   ),
-  ...withCollation('fn:contains', 'xs:boolean', (text, search, collation) =>
-    booleanResult(collation.find(text, search, 'anywhere') !== undefined)
+  ...withCollation(
+    'fn:contains',
+    'xs:boolean',
+    (text, search, collation) => collation.find(text, search, 'anywhere') !== undefined
   ),
-  ...withCollation('fn:starts-with', 'xs:boolean', (text, search, collation) =>
-    booleanResult(collation.find(text, search, 'start') !== undefined)
+  ...withCollation(
+    'fn:starts-with',
+    'xs:boolean',
+    (text, search, collation) => collation.find(text, search, 'start') !== undefined
   ),
-  ...withCollation('fn:ends-with', 'xs:boolean', (text, search, collation) =>
-    booleanResult(collation.find(text, search, 'end') !== undefined)
+  ...withCollation(
+    'fn:ends-with',
+    'xs:boolean',
+    (text, search, collation) => collation.find(text, search, 'end') !== undefined
   ),
   ...withCollation('fn:substring-before', 'xs:string', (text, search, collation) => {
     const match = collation.find(text, search, 'anywhere');
-    return stringResult(match === undefined ? '' : text.slice(0, match.index));
+    return match === undefined ? '' : text.slice(0, match.index);
   }),
   ...withCollation('fn:substring-after', 'xs:string', (text, search, collation) => {
     const match = collation.find(text, search, 'anywhere');
-    return stringResult(match === undefined ? '' : text.slice(match.index + match.length));
+    return match === undefined ? '' : text.slice(match.index + match.length);
   }),
-  defineFunction('fn:upper-case($arg as xs:string?) as xs:string', ([text]) =>
-    stringResult(mapCase(stringArgument(text), true))
-  ),
-  defineFunction('fn:lower-case($arg as xs:string?) as xs:string', ([text]) =>
-    stringResult(mapCase(stringArgument(text), false))
-  ),
-  defineFunction(
+  definePlainFunction('fn:upper-case($arg as xs:string?) as xs:string', (_, text = '') => mapCase(text, true)),
+  definePlainFunction('fn:lower-case($arg as xs:string?) as xs:string', (_, text = '') => mapCase(text, false)),
+  definePlainFunction(
     'fn:translate($arg as xs:string?, $mapString as xs:string, $transString as xs:string) as xs:string',
-    ([text, map, to]) => stringResult(translate(stringArgument(text), stringArgument(map), stringArgument(to)))
+    (_, text = '', map: string, to: string) => translate(text, map, to)
   ),
   defineFunction('fn:codepoints-to-string($arg as xs:integer*) as xs:string', ([codes = []]) =>
     stringResult(codepointsToString(codes))
   ),
-  defineFunction('fn:string-to-codepoints($arg as xs:string?) as xs:integer*', ([text]) =>
-    characters(stringArgument(text)).flatMap((character) => integerResult(character.codePointAt(0) as number))
+  definePlainFunction('fn:string-to-codepoints($arg as xs:string?) as xs:integer*', (_, text = '') =>
+    characters(text).flatMap((character) => integerResult(character.codePointAt(0) as number))
   ),
-  ...defineWithCollation(
+  ...definePlainWithLast(
     'fn:compare($comparand1 as xs:string?, $comparand2 as xs:string?) as xs:integer?',
-    ([comparand1, comparand2], _, collation) => {
-      const first = optionalString(comparand1);
-      const second = optionalString(comparand2);
-      if (first === undefined || second === undefined) return EMPTY_SEQUENCE;
-      return integerResult(Math.sign(collation.compare(first, second)));
-    }
+    COLLATION_PARAMETER,
+    (context, first?: string, second?: string, uri?: string) =>
+      first === undefined || second === undefined
+        ? undefined
+        : Math.sign(collationOf(uri, context).compare(first, second))
   ),
-  defineFunction(
+  definePlainFunction(
     'fn:codepoint-equal($comparand1 as xs:string?, $comparand2 as xs:string?) as xs:boolean?',
-    ([comparand1, comparand2]) => {
-      const first = optionalString(comparand1);
-      const second = optionalString(comparand2);
-      if (first === undefined || second === undefined) return EMPTY_SEQUENCE;
-      return booleanResult(first === second);
-    }
+    (_, first?: string, second?: string) => (first === undefined || second === undefined ? undefined : first === second)
   ),
-  ...defineWithCollation(
+  ...definePlainWithLast(
     'fn:contains-token($input as xs:string*, $token as xs:string) as xs:boolean',
-    ([input = [], token], _, collation) => {
-      const wanted = trimWhitespace(stringArgument(token));
-      if (wanted === '') return booleanResult(false);
-      const matches = (word: string): boolean => collation.compare(word, wanted) === 0;
-      return booleanResult(
-        input.some((item) => splitWhitespace(String((item as XdmAtomicValue).value)).some((word) => matches(word)))
-      );
+    COLLATION_PARAMETER,
+    (context, input: readonly string[], token: string, uri?: string) => {
+      const wanted = trimWhitespace(token);
+      if (wanted === '') return false;
+      const { compare } = collationOf(uri, context);
+      return input.some((text) => splitWhitespace(text).some((word) => compare(word, wanted) === 0));
     }
   ),
-  ...defineWithLast(
+  ...definePlainWithLast(
     'fn:normalize-unicode($arg as xs:string?) as xs:string',
     '$normalizationForm as xs:string',
-    ([text], form) => stringResult(normalizeUnicode(stringArgument(text), form))
+    (_, text = '', form?: string) => normalizeUnicode(text, form)
   ),
-  defineFunction('fn:encode-for-uri($uri-part as xs:string?) as xs:string', ([text]) =>
-    stringResult(percentEncode(stringArgument(text), (character) => !URI_UNRESERVED.test(character)))
+  definePlainFunction('fn:encode-for-uri($uri-part as xs:string?) as xs:string', (_, text = '') =>
+    percentEncode(text, (character) => !URI_UNRESERVED.test(character))
   ),
-  defineFunction('fn:iri-to-uri($iri as xs:string?) as xs:string', ([text]) =>
-    stringResult(escapeURI(stringArgument(text)))
-  ),
-  defineFunction('fn:escape-html-uri($uri as xs:string?) as xs:string', ([text]) =>
-    stringResult(escapeHtmlUri(stringArgument(text)))
-  ),
+  definePlainFunction('fn:iri-to-uri($iri as xs:string?) as xs:string', (_, text = '') => escapeURI(text)),
+  definePlainFunction('fn:escape-html-uri($uri as xs:string?) as xs:string', (_, text = '') => escapeHtmlUri(text)),
 ];

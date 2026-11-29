@@ -1,12 +1,4 @@
-import {
-  EMPTY_SEQUENCE,
-  inScopeNamespaces,
-  namespaceForPrefix,
-  XdmAtomicValue,
-  type XdmNode,
-  type XdmValue,
-  XS,
-} from '@exemplarjs/xdm';
+import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmNode, type XdmValue, XS } from '@exemplarjs/xdm';
 import { QName } from '@exemplarjs/xml';
 import { lexicalQNameParts, trimWhitespace } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
@@ -26,15 +18,10 @@ function splitLexical(text: string): [string, string] {
   );
 }
 
-/** The URI a prefix is bound to at an element, `''` for no default namespace, or undefined for an unbound prefix. */
-function uriForPrefix(element: XdmNode, prefix: string): string | undefined {
-  return namespaceForPrefix(element.tree, element.index, prefix);
-}
-
 /** `fn:resolve-QName`: a lexical QName resolved by an element's in-scope namespaces; FONS0004 for an unbound prefix. */
 function resolveQName(text: string, element: XdmNode): XdmValue {
   const [prefix, localName] = splitLexical(trimWhitespace(text));
-  const namespaceURI = uriForPrefix(element, prefix);
+  const namespaceURI = element.namespaceForPrefix(prefix);
   if (namespaceURI === undefined)
     return dynamicError(XPathErrorCode.NO_NAMESPACE_FOR_PREFIX, `The prefix "${prefix}" is not in scope`);
   return qNameResult(new QName(namespaceURI, localName, prefix));
@@ -69,13 +56,13 @@ export const QNAME_FUNCTIONS: readonly FunctionDefinition[] = [
   defineFunction(
     'fn:namespace-uri-for-prefix($prefix as xs:string?, $element as element()) as xs:anyURI?',
     ([prefix, element]) => {
-      const uri = uriForPrefix(onlyItem<XdmNode>(element), stringArgument(prefix));
+      const uri = onlyItem<XdmNode>(element).namespaceForPrefix(stringArgument(prefix));
       if (uri === undefined || uri === '') return EMPTY_SEQUENCE;
       return anyURIResult(uri);
     }
   ),
   defineFunction('fn:in-scope-prefixes($element as element()) as xs:string*', ([element]) => {
     const node = onlyItem<XdmNode>(element);
-    return inScopeNamespaces(node.tree, node.index).flatMap((binding) => stringResult(binding.prefix));
+    return node.inScopeNamespaces().flatMap((binding) => stringResult(binding.prefix));
   }),
 ];

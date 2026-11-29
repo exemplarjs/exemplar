@@ -10,22 +10,19 @@ import {
 import { isStringLike } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { type Collation, codepointCollation } from '@/functions/collations/collation';
-import { type FunctionDefinition, ITEMS_THAT_TELL_SEVERAL } from '@/functions/function-library';
-import { defineFunction, defineLazyFunction, defineWithLast } from '@/functions/signatures';
+import {
+  type FunctionDefinition,
+  ITEMS_THAT_TELL_SEVERAL,
+  type PlainForm,
+  withPlainForm,
+} from '@/functions/function-library';
+import { defineFunction, defineLazyFunction, definePlainFunction, definePlainWithLast } from '@/functions/signatures';
 import { atomicEqual, strictlyEqual } from '@/runtime/atomic-equality';
 import { atomize } from '@/runtime/atomization';
 import { deepEqual } from '@/runtime/deep-equal';
-import type { DynamicContext } from '@/runtime/dynamic-context';
-import { stringValueOf } from './strings.ts';
-import {
-  booleanResult,
-  comparisonWith,
-  defineWithCollation,
-  integerResult,
-  numberArgument,
-  onlyItem,
-  roundedSlice,
-} from './values.ts';
+import type { CallContext } from '@/runtime/dynamic-context';
+import { stringValueOf } from '@/runtime/plain-values';
+import { booleanResult, comparisonWith, defineWithCollation, integerResult, onlyItem, roundedSlice } from './values.ts';
 
 /** What a string's same-value key starts with; every other key starts with a type name such as `xs:date`. */
 const STRING_KEY = 's';
@@ -46,8 +43,16 @@ function sameValueKey(value: XdmAtomicValue, byCodepoints: boolean): string {
   return byCodepoints ? `${STRING_KEY}${String(value.value)}` : STRING_KEY;
 }
 
+/** `fn:distinct-values` on plain values, which holds for strings compared by code points: the first of each, in order. */
+const DISTINCT_STRINGS: PlainForm = {
+  parameters: ['strings'],
+  result: 'strings',
+  forCall: () => (_, texts: readonly string[]) => [...new Set(texts)],
+  holdsFor: ([type], byCodePoints) => byCodePoints && type?.atomicType === XS.string,
+};
+
 /** `fn:distinct-values`: the first of each set of equal values, in order. */
-function distinctValues(items: XdmValue, collation: Collation, context: DynamicContext): XdmValue {
+function distinctValues(items: XdmValue, collation: Collation, context: CallContext): XdmValue {
   const options = comparisonWith(context, collation);
   const seenByKey = new Map<string, XdmAtomicValue[]>();
   const distinct: XdmAtomicValue[] = [];
@@ -81,33 +86,34 @@ function indexOf(items: XdmValue, search: XdmAtomicValue, options: ComparisonOpt
 
 /** The functions on sequences (F&O §14.1 and §14.2), and `fn:count`. */
 export const SEQUENCE_FUNCTIONS: readonly FunctionDefinition[] = [
-  defineLazyFunction(1, 'fn:empty($arg as item()*) as xs:boolean', ([arg = []]) => booleanResult(arg.length === 0)),
-  defineLazyFunction(1, 'fn:exists($arg as item()*) as xs:boolean', ([arg = []]) => booleanResult(arg.length > 0)),
+  defineLazyFunction('any', 'fn:empty($arg as item()*) as xs:boolean', ([arg = []]) => booleanResult(arg.length === 0)),
+  defineLazyFunction('any', 'fn:exists($arg as item()*) as xs:boolean', ([arg = []]) => booleanResult(arg.length > 0)),
   defineLazyFunction('count', 'fn:count($arg as item()*) as xs:integer', ([arg = []]) => integerResult(arg.length)),
   defineLazyFunction(1, 'fn:head($arg as item()*) as item()?', ([arg = []]) => arg.slice(0, 1)),
   defineFunction('fn:tail($arg as item()*) as item()*', ([arg = []]) => arg.slice(1)),
   defineFunction('fn:reverse($arg as item()*) as item()*', ([arg = []]) => arg.toReversed()),
   defineFunction('fn:unordered($sourceSeq as item()*) as item()*', ([items = []]) => items),
-  defineFunction(
+  definePlainFunction(
     'fn:insert-before($target as item()*, $position as xs:integer, $inserts as item()*) as item()*',
-    ([target = [], at, inserts = []]) => {
-      const index = Math.min(Math.max(numberArgument(at), 1), target.length + 1) - 1;
+    (_, target: XdmValue, at: number, inserts: XdmValue) => {
+      const index = Math.min(Math.max(at, 1), target.length + 1) - 1;
       return [...target.slice(0, index), ...inserts, ...target.slice(index)];
     }
   ),
-  defineFunction('fn:remove($target as item()*, $position as xs:integer) as item()*', ([target = [], at]) => {
-    const index = numberArgument(at) - 1;
-    if (index < 0 || index >= target.length) return target;
-    return target.toSpliced(index, 1);
-  }),
-  ...defineWithLast(
+  definePlainFunction(
+    'fn:remove($target as item()*, $position as xs:integer) as item()*',
+    (_, target: XdmValue, at: number) => (at < 1 || at > target.length ? target : target.toSpliced(at - 1, 1))
+  ),
+  ...definePlainWithLast(
     'fn:subsequence($sourceSeq as item()*, $startingLoc as xs:double) as item()*',
     '$length as xs:double',
-    ([items = [], start], length) => roundedSlice(items, start, length)
+    (_, items: XdmValue, start: number, length?: number) => roundedSlice(items, start, length)
   ),
   ...defineWithCollation(
     'fn:distinct-values($arg as xs:anyAtomicType*) as xs:anyAtomicType*',
     ([items = []], context, collation) => distinctValues(items, collation, context)
+  ).map((definition) =>
+    definition.parameterTypes.length === 1 ? withPlainForm(definition, DISTINCT_STRINGS) : definition
   ),
   ...defineWithCollation(
     'fn:index-of($seq as xs:anyAtomicType*, $search as xs:anyAtomicType) as xs:integer*',

@@ -17,24 +17,8 @@ import { FORMAT_MODIFIER } from './integer-format.ts';
 export type PicturePart = string | VariableMarker;
 
 /** The component specifiers, each naming a part of a date or time. */
-export type Component =
-  | 'Y'
-  | 'M'
-  | 'D'
-  | 'd'
-  | 'F'
-  | 'W'
-  | 'w'
-  | 'H'
-  | 'h'
-  | 'P'
-  | 'm'
-  | 's'
-  | 'f'
-  | 'Z'
-  | 'z'
-  | 'C'
-  | 'E';
+const COMPONENTS = ['Y', 'M', 'D', 'd', 'F', 'W', 'w', 'H', 'h', 'P', 'm', 's', 'f', 'Z', 'z', 'C', 'E'] as const;
+export type Component = (typeof COMPONENTS)[number];
 
 /** A width modifier's bounds; `*` or an absent maximum leaves a bound undefined. */
 export interface WidthModifier {
@@ -52,8 +36,6 @@ export interface VariableMarker {
   readonly traditional: boolean;
   readonly width: WidthModifier | undefined;
 }
-
-const COMPONENTS: ReadonlySet<string> = new Set('YMDdFWwHhPmsfZzCE');
 
 /** The length of a doubled `[[` or `]]`, which stands for one bracket. */
 const DOUBLED_BRACKET_LENGTH = 2;
@@ -95,7 +77,7 @@ function parseWidth(text: string): WidthModifier {
 function parseMarker(text: string): VariableMarker {
   const content = text.replaceAll(WHITESPACE, '');
   const component = content[0];
-  if (component === undefined || !COMPONENTS.has(component))
+  if (component === undefined || !(COMPONENTS as readonly string[]).includes(component))
     return invalidDatePicture(`'[${text}]' has no known component`);
   const comma = content.lastIndexOf(',');
   const modifiers = comma === -1 ? content.slice(1) : content.slice(1, comma);
