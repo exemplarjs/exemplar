@@ -1,0 +1,67 @@
+import { describe, it } from 'vitest';
+import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+
+const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+
+describe('a and b', () => {
+  it('is true when both operands are, the right asked only when the left is true', () => {
+    expectOutcomes(
+      [
+        ['1 and 1', 'xs:boolean true'],
+        ['1 and 0', 'xs:boolean false'],
+        ['0 and 1', 'xs:boolean false'],
+        ['() and error()', 'xs:boolean false'],
+        ['//book and //price', 'xs:boolean true'],
+        ['//book and //none', 'xs:boolean false'],
+        ['//book[@year and price]', 'element book #2'],
+        ['//book[@id and @none]', ''],
+        ['//book[@none and error()]', ''],
+        ['(1 and 1, 0 and 0)', 'xs:boolean true, xs:boolean false'],
+        ['1 and error()', 'error FOER0000'],
+        ['(1, 2) and 1', 'error FORG0006'],
+      ],
+      SETTING
+    );
+  });
+
+  it('waits for each operand it asks', async () => {
+    await expectOutcomesWaiting([
+      ['doc("u:" || "a.xml")//n = 1 and doc("u:" || "b.xml")/b = 3', 'true', 'true'],
+      ['doc("u:" || "a.xml")//n = 9 and error()', 'false', 'false'],
+      ['1 and doc("u:" || "a.xml")//n = 1', 'true', 'true'],
+      ['doc("u:" || "a.xml")//n = 1 and doc("u:" || "b.xml")/b = 9', 'false', 'false'],
+      ['0 and doc("u:" || "a.xml")//n = 1', 'false', 'false'],
+    ]);
+  });
+});
+
+describe('a or b', () => {
+  it('is true when either operand is, the right asked only when the left is false', () => {
+    expectOutcomes(
+      [
+        ['1 or 1', 'xs:boolean true'],
+        ['0 or 1', 'xs:boolean true'],
+        ['0 or 0', 'xs:boolean false'],
+        ['1 or error()', 'xs:boolean true'],
+        ['//none or //price', 'xs:boolean true'],
+        ['//none or //nothing', 'xs:boolean false'],
+        ['//book[@year or @none]', 'element book #2'],
+        ['//book[@none or @nothing]', ''],
+        ['//book[@id or error()]', 'element book #2, element book #7'],
+        ['0 or error()', 'error FOER0000'],
+        ['(1, 2) or 1', 'error FORG0006'],
+      ],
+      SETTING
+    );
+  });
+
+  it('waits for each operand it asks', async () => {
+    await expectOutcomesWaiting([
+      ['doc("u:" || "a.xml")//n = 1 or error()', 'true', 'true'],
+      ['doc("u:" || "a.xml")//n = 9 or doc("u:" || "b.xml")/b = 3', 'true', 'true'],
+      ['0 or doc("u:" || "a.xml")//n = 1', 'true', 'true'],
+      ['doc("u:" || "a.xml")//n = 9 or doc("u:" || "b.xml")/b = 9', 'false', 'false'],
+      ['1 or doc("u:" || "a.xml")//n = 1', 'true', 'true'],
+    ]);
+  });
+});

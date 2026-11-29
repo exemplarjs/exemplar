@@ -2,7 +2,7 @@ import { Axis } from '@exemplarjs/xdm';
 import { parseExpression } from './parse-expressions.ts';
 import { parsePostfixExpression } from './parse-primaries.ts';
 import { atKindTest, parseKindTest } from './parse-types.ts';
-import type { AxisName, AxisStep, Expression, NodeTestSyntax } from './syntax-tree.ts';
+import type { AxisName, AxisStepSyntax, ExpressionSyntax, NodeTestSyntax } from './syntax-tree.ts';
 import { isNcNameToken, nameOf, type TokenStream } from './token-stream.ts';
 import { type Token, TokenKind } from './tokens.ts';
 
@@ -30,7 +30,7 @@ function startsRelativePath(tokens: TokenStream): boolean {
 }
 
 /** The step `descendant-or-self::node()` that `//` stands for, spanning the `//`. */
-function descendantOrSelfStep(token: Token): AxisStep {
+function descendantOrSelfStep(token: Token): AxisStepSyntax {
   const { start, end } = token;
   return {
     kind: 'axis-step',
@@ -46,23 +46,23 @@ function descendantOrSelfStep(token: Token): AxisStep {
  * Parses a path: `/`, `/a`, `//a` or a relative path such as `a/b`. A lone `/` is the root only
  * when no relative path can follow it, so `/ * 5` is the path `/*` followed by a stray `5`.
  */
-export function parsePathExpression(tokens: TokenStream): Expression {
+export function parsePathExpression(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
-  const steps: Expression[] = [];
+  const steps: ExpressionSyntax[] = [];
   if (tokens.atSymbol('/')) {
     const slash = tokens.next();
     steps.push({ kind: 'root', start: slash.start, end: slash.end });
-    if (!startsRelativePath(tokens)) return steps[0] as Expression;
+    if (!startsRelativePath(tokens)) return steps[0] as ExpressionSyntax;
   } else if (tokens.atSymbol('//')) {
     const slashes = tokens.next();
     steps.push({ kind: 'root', start: slashes.start, end: slashes.end }, descendantOrSelfStep(slashes));
   }
   parseRelativeSteps(tokens, steps);
-  return steps.length === 1 ? (steps[0] as Expression) : { kind: 'path', steps, start, end: tokens.end };
+  return steps.length === 1 ? (steps[0] as ExpressionSyntax) : { kind: 'path', steps, start, end: tokens.end };
 }
 
 /** Parses steps separated by `/` or `//` onto a list of steps. */
-function parseRelativeSteps(tokens: TokenStream, steps: Expression[]): void {
+function parseRelativeSteps(tokens: TokenStream, steps: ExpressionSyntax[]): void {
   steps.push(parseStepExpression(tokens));
   for (;;) {
     if (tokens.atSymbol('//')) steps.push(descendantOrSelfStep(tokens.next()));
@@ -72,7 +72,7 @@ function parseRelativeSteps(tokens: TokenStream, steps: Expression[]): void {
 }
 
 /** Parses a step: an axis step, abbreviated or not, or a postfix expression such as `$a[1]` or `f()`. */
-function parseStepExpression(tokens: TokenStream): Expression {
+function parseStepExpression(tokens: TokenStream): ExpressionSyntax {
   const token = tokens.peek();
   const start = token.start;
   switch (token.kind) {
@@ -99,7 +99,7 @@ function parseStepExpression(tokens: TokenStream): Expression {
 }
 
 /** Parses a step that starts with a name: an axis, a kind test, a name test, or a call or constructor. */
-function parseNamedStep(tokens: TokenStream): Expression {
+function parseNamedStep(tokens: TokenStream): ExpressionSyntax {
   const token = tokens.peek();
   const start = token.start;
   if (tokens.atSymbol('::', 1)) {
@@ -154,8 +154,13 @@ function parseNodeTest(tokens: TokenStream): NodeTestSyntax {
 }
 
 /** Parses the predicates of an axis step whose axis and node test have been read. */
-function parseAxisStepRest(tokens: TokenStream, start: number, axis: AxisName, nodeTest: NodeTestSyntax): AxisStep {
-  const predicates: Expression[] = [];
+function parseAxisStepRest(
+  tokens: TokenStream,
+  start: number,
+  axis: AxisName,
+  nodeTest: NodeTestSyntax
+): AxisStepSyntax {
+  const predicates: ExpressionSyntax[] = [];
   while (tokens.takeSymbol('[')) {
     predicates.push(parseExpression(tokens));
     tokens.expectSymbol(']');

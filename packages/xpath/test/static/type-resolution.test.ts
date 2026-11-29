@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIBRARY, strings } from '../helpers/evaluate.ts';
+import { LIBRARY, parse, strings } from '../helpers/evaluate.ts';
 
 describe('compileItemType', () => {
   it('matches nodes only against node tests', () => {
@@ -9,6 +9,19 @@ describe('compileItemType', () => {
     expect(
       strings('//book[1] instance of document-node(element(book)), (/) instance of document-node()', LIBRARY)
     ).toEqual(['false', 'true']);
+    expect(
+      strings(
+        '1 instance of item(), //book[1] instance of element(book, xs:string), (//namespace::*)[1] instance of namespace-node()',
+        LIBRARY
+      )
+    ).toEqual(['true', 'false', 'true']);
+    const instruction = '(//processing-instruction())[1]';
+    expect(
+      strings(
+        `${instruction} instance of processing-instruction(), ${instruction} instance of processing-instruction(p), ${instruction} instance of processing-instruction(q)`,
+        parse('<?p x?><r/>')
+      )
+    ).toEqual(['true', 'true', 'false']);
   });
 
   it('matches function items against function tests by arity and signature', () => {

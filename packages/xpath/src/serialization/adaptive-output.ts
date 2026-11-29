@@ -1,3 +1,4 @@
+import { mapCharacters } from '@exemplarjs/writer';
 import {
   derivesFrom,
   isArray,
@@ -15,7 +16,7 @@ import {
 import { isStringLike, scientific } from '@exemplarjs/xdm/internal';
 import { QName } from '@exemplarjs/xml';
 import { declarationName } from '@exemplarjs/xml/internal';
-import { stringValueOf } from '@/functions/core/strings';
+import { stringValueOf } from '@/runtime/plain-values';
 import { expandedKey } from '@/static/static-context';
 import type { NodeWriter } from './json-output.ts';
 import type { SerializationParameters } from './serialization-parameters.ts';
@@ -92,5 +93,10 @@ function adaptiveItem(item: XdmItem, writeNode: NodeWriter): string {
 /** A value written by the adaptive method, its items separated by the item separator or a line feed. */
 export function adaptiveOutput(value: XdmValue, parameters: SerializationParameters, writeNode: NodeWriter): string {
   const separator = parameters.itemSeparator ?? DEFAULT_SEPARATOR;
-  return value.map((item) => adaptiveItem(item, writeNode)).join(separator);
+  // A node is mapped as its method writes it; anything else is mapped here.
+  const written = (item: XdmItem): string => {
+    const text = adaptiveItem(item, writeNode);
+    return isNode(item) ? text : mapCharacters(text, parameters.characterMap);
+  };
+  return value.map((item) => written(item)).join(separator);
 }

@@ -96,6 +96,7 @@ describe('sequence functions', () => {
     expect(errorCode('zero-or-one((1, 2))')).toBe('FORG0003');
     expect(errorCode('one-or-more(())')).toBe('FORG0004');
     expect(errorCode('exactly-one(())')).toBe('FORG0005');
+    expect(errorCode('exactly-one((1, 2))')).toBe('FORG0005');
   });
 
   it('compare values by the collation given', () => {

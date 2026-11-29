@@ -1,13 +1,20 @@
-import { Decimal, numericArithmetic, XdmAtomicValue, type XdmValue } from '@exemplarjs/xdm';
+import { Decimal, numericArithmetic, XdmAtomicValue } from '@exemplarjs/xdm';
 import { absoluteDecimal, toDecimal } from '@exemplarjs/xdm/internal';
-import { trimWhitespace } from '@exemplarjs/xml/internal';
+import { LruCache, trimWhitespace } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { optionalAtomic, optionalString, stringArgument, stringResult } from '@/functions/core/values';
-import type { FunctionDefinition } from '@/functions/function-library';
-import { defineWithLast } from '@/functions/signatures';
+import { CALL_CACHE_CAPACITY, type FunctionDefinition } from '@/functions/function-library';
+import { defineStatefulWithLast, type LastImplementation } from '@/functions/signatures';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { inFamily } from './digit-families.ts';
 import { decimalDigits, formatDigits } from './digit-pattern.ts';
-import { type DecimalFormat, DEFAULT_DECIMAL_FORMAT, parseNumberPicture, type SubPicture } from './number-picture.ts';
+import {
+  type DecimalFormat,
+  DEFAULT_DECIMAL_FORMAT,
+  type NumberPicture,
+  parseNumberPicture,
+  type SubPicture,
+} from './number-picture.ts';
 
 /** Whether a number takes the negative sub-picture: below zero, or a negative zero double or float. */
 function isNegative(number: XdmAtomicValue): boolean {
@@ -73,12 +80,12 @@ function writeFinite(value: Decimal, subPicture: SubPicture, format: DecimalForm
 }
 
 /**
- * A number as a picture writes it in a decimal format (F&O §4.7.5): NaN as the format's NaN
+ * A number as a parsed picture writes it in a decimal format (F&O §4.7.5): NaN as the format's NaN
  * string; a negative number by the negative sub-picture, or by the positive one after a minus
  * sign; rounded half to even to the fraction digits the picture allows.
  */
-function formatNumber(number: XdmAtomicValue, picture: string, format: DecimalFormat): string {
-  const { positive, negative } = parseNumberPicture(picture, format);
+function formatNumber(number: XdmAtomicValue, picture: NumberPicture, format: DecimalFormat): string {
+  const { positive, negative } = picture;
   if (Number.isNaN(number.value)) return format.notANumber;
   const negativeNumber = isNegative(number);
   const usesNegativePicture = negativeNumber && negative !== undefined;
@@ -93,29 +100,45 @@ function formatNumber(number: XdmAtomicValue, picture: string, format: DecimalFo
 }
 
 /**
- * The decimal format a name names: the default one for an absent name. FODF1280 for any name,
- * valid or not, since no named decimal formats can be declared yet.
+ * The decimal format a name names among those the static context declares, the unnamed one for an
+ * absent name; FODF1280 for a name none has. A prefix is resolved by the static context.
  */
-function decimalFormatNamed(name: string | undefined): DecimalFormat {
-  if (name === undefined) return DEFAULT_DECIMAL_FORMAT;
-  return dynamicError(
-    XPathErrorCode.UNKNOWN_DECIMAL_FORMAT,
-    `There is no decimal format named '${trimWhitespace(name)}'`
-  );
+function decimalFormatNamed(name: string | undefined, context: CallContext): DecimalFormat {
+  const { staticContext } = context.environment;
+  const formats = staticContext.decimalFormats;
+  if (name === undefined) return formats?.get('') ?? DEFAULT_DECIMAL_FORMAT;
+  const written = trimWhitespace(name);
+  const colon = written.indexOf(':');
+  const isExpanded = written.startsWith('Q{');
+  const namespaceURI = colon === -1 || isExpanded ? '' : staticContext.resolvePrefix(written.slice(0, colon));
+  const key = isExpanded ? written : `Q{${namespaceURI ?? ''}}${written.slice(colon + 1)}`;
+  const format = namespaceURI === undefined ? undefined : formats?.get(key);
+  return format ?? dynamicError(XPathErrorCode.UNKNOWN_DECIMAL_FORMAT, `There is no decimal format named '${written}'`);
 }
 
-/** `fn:format-number`: a number as a picture writes it, in the default or a named decimal format. */
-function formatNumberFunction(args: readonly XdmValue[], formatName: XdmValue | undefined): XdmValue {
-  const format = decimalFormatNamed(optionalString(formatName));
-  const number = optionalAtomic(args[0]) ?? XdmAtomicValue.double(Number.NaN);
-  return stringResult(formatNumber(number, stringArgument(args[1]), format));
+/**
+ * `fn:format-number`: a number as a picture writes it, in the default or a named decimal format.
+ * Each place it is called from keeps the pictures it has parsed for the format it last used.
+ */
+function createNumberFormatter(): LastImplementation {
+  let pictures = new LruCache<string, NumberPicture>(CALL_CACHE_CAPACITY);
+  let cachedFormat = DEFAULT_DECIMAL_FORMAT;
+  const parse = (picture: string): NumberPicture => parseNumberPicture(picture, cachedFormat);
+  return (args, formatName, context) => {
+    const format = decimalFormatNamed(optionalString(formatName), context);
+    if (format !== cachedFormat) {
+      pictures = new LruCache(CALL_CACHE_CAPACITY);
+      cachedFormat = format;
+    }
+    const number = optionalAtomic(args[0]) ?? XdmAtomicValue.double(Number.NaN);
+    const picture = pictures.computeIfAbsent(stringArgument(args[1]), parse);
+    return stringResult(formatNumber(number, picture, format));
+  };
 }
 
 /** `fn:format-number` with and without a decimal format name (F&O §4.7.2). */
-export const FORMAT_NUMBER_FUNCTIONS: readonly FunctionDefinition[] = [
-  ...defineWithLast(
-    'fn:format-number($value as xs:numeric?, $picture as xs:string) as xs:string',
-    '$decimal-format-name as xs:string?',
-    formatNumberFunction
-  ),
-];
+export const FORMAT_NUMBER_FUNCTIONS: readonly FunctionDefinition[] = defineStatefulWithLast(
+  'fn:format-number($value as xs:numeric?, $picture as xs:string) as xs:string',
+  '$decimal-format-name as xs:string?',
+  createNumberFormatter
+);

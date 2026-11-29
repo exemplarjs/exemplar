@@ -14,6 +14,15 @@ describe('primary format tokens', () => {
     expect(write(24n, '\u0391')).toBe('\u03A9');
   });
 
+  it('write Greek as its alphabet of 24 letters, which the final sigma, a form of sigma, is not one of', () => {
+    expect([17n, 18n, 24n, 25n].map((value) => write(value, '\u03B1'))).toEqual([
+      '\u03C1',
+      '\u03C3',
+      '\u03C9',
+      '\u03B1\u03B1',
+    ]);
+  });
+
   it('write roman numerals from 1 to 3999', () => {
     expect([1n, 4n, 9n, 14n, 40n, 90n, 400n, 1994n, 3999n].map((value) => write(value, 'I'))).toEqual([
       'I',
@@ -27,6 +36,17 @@ describe('primary format tokens', () => {
       'MMMCMXCIX',
     ]);
     expect(write(2024n, 'i')).toBe('mmxxiv');
+  });
+
+  it('write numbering sequences in their own characters, in digits beyond them', () => {
+    expect([0n, 1n, 21n, 50n, 51n].map((value) => write(value, '\u2460'))).toEqual([
+      '\u24EA',
+      '\u2460',
+      '\u3251',
+      '\u32BF',
+      '51',
+    ]);
+    expect([write(0n, '\u2474'), write(10n, '\u{1E8C7}')]).toEqual(['0', '10']);
   });
 
   it('fall back to digits for numbers a sequence cannot write', () => {
@@ -52,7 +72,7 @@ describe('primary format tokens', () => {
   });
 
   it('read any other token as 1', () => {
-    expect([write(12n, 'b'), write(12n, '#'), write(12n, '\u2460', true)]).toEqual(['12', '12', '12th']);
+    expect([write(12n, 'b'), write(12n, '#'), write(12n, '\u4E00', true)]).toEqual(['12', '12', '12th']);
   });
 
   it('capitalize words after spaces and hyphens in title case', () => {

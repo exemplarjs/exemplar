@@ -1,5 +1,5 @@
 import { mapCharacters } from '@exemplarjs/writer';
-import type { XdmNode, XdmValue } from '@exemplarjs/xdm';
+import { NodeKind, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { stringResult } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
@@ -13,18 +13,22 @@ import {
   type SerializationParameters,
   serializationParameters,
 } from './serialization-parameters.ts';
-import { normalizedText, xmlOutput } from './xml-output.ts';
+import { xmlOutput } from './xml-output.ts';
+
+/** The text of a node as the text method writes it: a comment or processing instruction has none. */
+function textOf(node: XdmNode): string {
+  return node.kind === NodeKind.COMMENT || node.kind === NodeKind.PROCESSING_INSTRUCTION ? '' : node.stringValue;
+}
 
 /** A normalized sequence written by the text method: its text and the string values of its nodes, joined. */
 function textOutput(parts: readonly OutputPart[], parameters: SerializationParameters): string {
-  const text = parts.map((part) => (typeof part === 'string' ? part : part.stringValue)).join('');
-  return mapCharacters(normalizedText(text, parameters), parameters.characterMap);
+  const text = parts.map((part) => (typeof part === 'string' ? part : textOf(part))).join('');
+  return mapCharacters(text, parameters.characterMap, undefined, parameters.normalizationForm);
 }
 
-/** How nodes inside JSON and adaptive output are written: by a method, with the XML declaration left out. */
+/** How nodes inside JSON and adaptive output are written: by a method, with the parameters given. */
 function nodeWriter(parameters: SerializationParameters, method: OutputMethod): (node: XdmNode) => string {
-  const inner = { ...parameters, omitXMLDeclaration: true };
-  return (node) => serializeWith(normalizedSequence([node], undefined), method, inner);
+  return (node) => serializeWith(normalizedSequence([node], undefined), method, parameters);
 }
 
 /** A normalized sequence written by one of the methods that take one: XML or text; SEPM0016 for one not supported. */
@@ -40,9 +44,13 @@ function serializeWith(
 }
 
 /** A value serialized as the parameters ask. */
-function serialized(value: XdmValue, parameters: SerializationParameters): string {
+export function serialized(value: XdmValue, parameters: SerializationParameters): string {
   const { method } = parameters;
-  if (method === 'json') return jsonOutput(value, parameters, nodeWriter(parameters, parameters.jsonNodeOutputMethod));
+  // JSON writes nodes without an XML declaration; the adaptive method writes them as the XML method does (§10.1).
+  if (method === 'json') {
+    const inner = { ...parameters, omitXMLDeclaration: true };
+    return jsonOutput(value, parameters, nodeWriter(inner, parameters.jsonNodeOutputMethod));
+  }
   if (method === 'adaptive') return adaptiveOutput(value, parameters, nodeWriter(parameters, 'xml'));
   return serializeWith(normalizedSequence(value, parameters.itemSeparator), method, parameters);
 }

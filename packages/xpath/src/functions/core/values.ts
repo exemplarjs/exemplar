@@ -10,7 +10,7 @@ import type { Collation } from '@/functions/collations/collation';
 import { COLLATIONS } from '@/functions/collations/resolve-collation';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { defineWithLast } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import type { CallContext } from '@/runtime/dynamic-context';
 
 export { booleanResult } from '@/runtime/boolean-value';
 
@@ -90,7 +90,7 @@ export function characters(text: string): string[] {
 }
 
 /** What a function with a collation does: its arguments without the collation, the dynamic context, and the collation. */
-type CollatedImplementation = (args: readonly XdmValue[], context: DynamicContext, collation: Collation) => XdmValue;
+type CollatedImplementation = (args: readonly XdmValue[], context: CallContext, collation: Collation) => XdmValue;
 
 /**
  * A function defined twice: by its signature, with the default collation, and with a `$collation`
@@ -103,14 +103,14 @@ export function defineWithCollation(signature: string, implementation: CollatedI
 }
 
 /** The collation a URI names, resolved against the static base URI; the default collation when there is no URI. */
-export function collationOf(uri: string | undefined, context: DynamicContext): Collation {
+export function collationOf(uri: string | undefined, context: CallContext): Collation {
   const staticContext = context.environment.staticContext;
   if (uri === undefined) return staticContext.defaultCollation;
   return staticContext.compilerState.get(COLLATIONS).resolve(uri, staticContext.baseURI);
 }
 
 /** The comparison options of a context, with strings compared by a collation. */
-export function comparisonWith(context: DynamicContext, collation: Collation): ComparisonOptions {
+export function comparisonWith(context: CallContext, collation: Collation): ComparisonOptions {
   return { implicitTimezone: context.environment.implicitTimezone, compareStrings: collation.compare };
 }
 
@@ -118,13 +118,8 @@ export function comparisonWith(context: DynamicContext, collation: Collation): C
  * The items `substring` and `subsequence` keep: from a start rounded to the nearest whole number,
  * counted from 1, for a rounded length, or to the end when there is no length; none for NaN.
  */
-export function roundedSlice<T>(
-  items: readonly T[],
-  startValue: XdmValue | undefined,
-  lengthValue: XdmValue | undefined
-): T[] {
-  const first = Math.round(numberArgument(startValue));
-  const length = lengthValue === undefined ? undefined : numberArgument(lengthValue);
+export function roundedSlice<T>(items: readonly T[], start: number, length: number | undefined): T[] {
+  const first = Math.round(start);
   const end = length === undefined ? Infinity : first + Math.round(length);
   if (Number.isNaN(first) || Number.isNaN(end)) return [];
   const from = Math.max(first, 1) - 1;

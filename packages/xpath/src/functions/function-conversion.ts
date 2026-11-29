@@ -14,8 +14,8 @@ import {
 import { uncheckedAtomicValue } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { atomize, isUntyped } from '@/runtime/atomization';
+import { after } from '@/runtime/awaitable';
 import { callFunction, describeFunction, FunctionItem } from '@/runtime/function-items';
-import { after } from '@/runtime/pausing';
 import {
   atomicTypeOf,
   type FunctionSignature,
@@ -83,6 +83,8 @@ function convertItems(value: XdmValue, itemType: ItemMatcher | undefined): XdmVa
  * raising XPTY0004 named by `describe`.
  */
 export function convertArgument(value: XdmValue, type: SequenceTypeMatcher, describe: () => string): XdmValue {
+  // A value that already has the type is one the rules leave as it is.
+  if (type.matches(value)) return value;
   const converted = convertItems(value, type.itemType);
   if (!type.matches(converted)) {
     const given = converted.length === 1 ? describeItem(converted[0] as XdmItem) : `${converted.length} items`;

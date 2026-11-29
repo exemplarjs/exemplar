@@ -10,9 +10,9 @@ import type { FunctionDefinition } from '@/functions/function-library';
 import { defineFunction, withLastParameter } from '@/functions/signatures';
 import { atomicEqual, isNaNValue } from '@/runtime/atomic-equality';
 import { atomize } from '@/runtime/atomization';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import { after, mapIndexes, type Awaitable } from '@/runtime/awaitable';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { callFunction } from '@/runtime/function-items';
-import { after, inTurn, type Pausable } from '@/runtime/pausing';
 
 /** Compares two sort key values: equal as `deep-equal` has them, else by `lt`, NaN before every other value. */
 function compareKeyValues(a: XdmAtomicValue, b: XdmAtomicValue, options: ComparisonOptions): number {
@@ -41,8 +41,8 @@ function sortValues(
   values: readonly XdmValue[],
   collation: XdmValue | undefined,
   key: XdmValue | undefined,
-  context: DynamicContext
-): Pausable<XdmValue[]> {
+  context: CallContext
+): Awaitable<XdmValue[]> {
   const keyFunction = key === undefined ? undefined : onlyItem<XdmFunction>(key);
   const options = comparisonWith(context, collationOf(optionalString(collation), context));
   const keyOf = (index: number) => {
@@ -50,7 +50,7 @@ function sortValues(
     return keyFunction === undefined ? value : callFunction(keyFunction, [value]);
   };
   // The keys are found first, each in turn, so that the sort itself never waits.
-  return after(inTurn(values.length, keyOf), (keys) => {
+  return after(mapIndexes(values.length, keyOf), (keys) => {
     const keyed = values.map((value, index) => ({ value, key: atomize(keys[index] as XdmValue) }));
     keyed.sort((first, second) => compareKeys(first.key, second.key, options));
     return keyed.map(({ value }) => value);

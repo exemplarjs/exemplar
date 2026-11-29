@@ -18,14 +18,14 @@ import { soleElement } from '@exemplarjs/xdm/internal';
 import { XPathErrorCode, xpathError } from '@/api/xpath-exception';
 import { parseSequenceType } from '@/syntax/parse-types';
 import type {
-  AttributeTest,
-  DocumentTest,
-  ElementTest,
+  AttributeTestSyntax,
+  DocumentTestSyntax,
+  ElementTestSyntax,
   ItemTypeSyntax,
   SequenceTypeSyntax,
-  TypedArrayTest,
-  TypedFunctionTest,
-  TypedMapTest,
+  TypedArrayTestSyntax,
+  TypedFunctionTestSyntax,
+  TypedMapTestSyntax,
   UnresolvedName,
 } from '@/syntax/syntax-tree';
 import { TokenStream } from '@/syntax/token-stream';
@@ -55,16 +55,7 @@ const ELEMENT_TYPES = new Set(['anyType', 'untyped']);
 /** The schema types an untyped attribute is an instance of. */
 const ATTRIBUTE_TYPES = new Set(['anyType', 'anySimpleType', 'anyAtomicType', 'untypedAtomic']);
 /** The schema types that are not atomic: the complex and simple roots, unions and lists. */
-const NON_ATOMIC_TYPES = new Set([
-  'anyType',
-  'anySimpleType',
-  'untyped',
-  'error',
-  'numeric',
-  'NMTOKENS',
-  'IDREFS',
-  'ENTITIES',
-]);
+const NON_ATOMIC_TYPES = new Set('anyType anySimpleType untyped error numeric NMTOKENS IDREFS ENTITIES'.split(' '));
 
 /** Parses and compiles a sequence type given as text, such as `xs:integer*`; XPST0003 for text that is not one. */
 export function sequenceTypeFromText(
@@ -105,17 +96,23 @@ export function compileItemType(syntax: ItemTypeSyntax, context: NamespaceContex
   return { text: printItemType(syntax), ...itemTest(syntax, context) };
 }
 
+/** The test of each item type that takes nothing in its parentheses. */
+const FIXED_TESTS = {
+  'any-item-test': ANY_ITEM,
+  'any-kind-test': nodeMatcher(undefined),
+  'comment-test': nodeMatcher(NodeKind.COMMENT),
+  'text-test': nodeMatcher(NodeKind.TEXT),
+  'namespace-node-test': nodeMatcher(NodeKind.NAMESPACE),
+  'any-function-test': { shape: { kind: 'function', signature: undefined }, matches: isFunction },
+  'any-map-test': { shape: { kind: 'map', keyType: undefined, valueType: undefined }, matches: isMap },
+  'any-array-test': { shape: { kind: 'array', memberType: undefined }, matches: isArray },
+} satisfies Record<string, ItemTest>;
+
 /** The test of an item type. */
 function itemTest(syntax: ItemTypeSyntax, context: NamespaceContext): ItemTest {
   switch (syntax.kind) {
-    case 'any-item-test': {
-      return ANY_ITEM;
-    }
     case 'atomic-or-union-type': {
       return atomicMatcher(syntax.name, context);
-    }
-    case 'any-kind-test': {
-      return nodeMatcher(undefined);
     }
     case 'element-test': {
       return elementMatcher(syntax, context);
@@ -134,36 +131,21 @@ function itemTest(syntax: ItemTypeSyntax, context: NamespaceContext): ItemTest {
         (node) => target === undefined || node.localName === target
       );
     }
-    case 'comment-test': {
-      return nodeMatcher(NodeKind.COMMENT);
-    }
-    case 'text-test': {
-      return nodeMatcher(NodeKind.TEXT);
-    }
-    case 'namespace-node-test': {
-      return nodeMatcher(NodeKind.NAMESPACE);
-    }
     case 'schema-element-test':
     case 'schema-attribute-test': {
       return noDeclaration(syntax.name, context);
     }
-    case 'any-function-test': {
-      return { shape: { kind: 'function', signature: undefined }, matches: isFunction };
-    }
     case 'typed-function-test': {
       return typedFunctionMatcher(syntax, context);
-    }
-    case 'any-map-test': {
-      return { shape: { kind: 'map', keyType: undefined, valueType: undefined }, matches: isMap };
     }
     case 'typed-map-test': {
       return typedMapMatcher(syntax, context);
     }
-    case 'any-array-test': {
-      return { shape: { kind: 'array', memberType: undefined }, matches: isArray };
+    case 'typed-array-test': {
+      return typedArrayMatcher(syntax, context);
     }
     default: {
-      return typedArrayMatcher(syntax, context);
+      return FIXED_TESTS[syntax.kind];
     }
   }
 }
@@ -213,7 +195,7 @@ function atomicMatcher(name: UnresolvedName, context: NamespaceContext): ItemTes
 
 /** Whether a node has a name, unless the name is undefined for any. */
 function nameMatches(node: XdmNode, name: ResolvedName | undefined): boolean {
-  return name === undefined || (node.localName === name.localName && node.namespaceURI === name.namespaceURI);
+  return name === undefined || node.hasName(name.localName, name.namespaceURI);
 }
 
 /**
@@ -237,7 +219,7 @@ function nameKey(name: ResolvedName | undefined): string | undefined {
 }
 
 /** A matcher of `element(name, type)`. */
-function elementMatcher(syntax: ElementTest, context: NamespaceContext): ItemTest {
+function elementMatcher(syntax: ElementTestSyntax, context: NamespaceContext): ItemTest {
   const name = syntax.name === undefined ? undefined : resolveElementName(syntax.name, context);
   const type = testedType(syntax.typeName, 'anyType', context);
   if (!ELEMENT_TYPES.has(type)) return NO_ITEM;
@@ -248,7 +230,7 @@ function elementMatcher(syntax: ElementTest, context: NamespaceContext): ItemTes
 }
 
 /** A matcher of `attribute(name, type)`. */
-function attributeMatcher(syntax: AttributeTest, context: NamespaceContext): ItemTest {
+function attributeMatcher(syntax: AttributeTestSyntax, context: NamespaceContext): ItemTest {
   const name = syntax.name === undefined ? undefined : resolvePlainName(syntax.name, context);
   const typeName = testedType(syntax.typeName, 'anyAtomicType', context);
   if (!ATTRIBUTE_TYPES.has(typeName)) return NO_ITEM;
@@ -256,7 +238,7 @@ function attributeMatcher(syntax: AttributeTest, context: NamespaceContext): Ite
 }
 
 /** A matcher of `document-node()`, or of a document whose one element, with no text beside it, matches an element test. */
-function documentMatcher(syntax: DocumentTest, context: NamespaceContext): ItemTest {
+function documentMatcher(syntax: DocumentTestSyntax, context: NamespaceContext): ItemTest {
   if (syntax.elementTest === undefined) return nodeMatcher(NodeKind.DOCUMENT);
   const element = compileItemType(syntax.elementTest, context);
   return nodeMatcher(NodeKind.DOCUMENT, { element }, (node) => {
@@ -280,7 +262,7 @@ function structureFits(item: XdmMap | XdmArray, signature: FunctionSignature): b
 }
 
 /** A matcher of `function(types) as type`: a function item of that arity whose signature is a subtype of it, or a map or array that fits it. */
-function typedFunctionMatcher(syntax: TypedFunctionTest, context: NamespaceContext): ItemTest {
+function typedFunctionMatcher(syntax: TypedFunctionTestSyntax, context: NamespaceContext): ItemTest {
   const signature = {
     parameterTypes: syntax.parameterTypes.map((type) => compileSequenceType(type, context)),
     returnType: compileSequenceType(syntax.returnType, context),
@@ -297,7 +279,7 @@ function typedFunctionMatcher(syntax: TypedFunctionTest, context: NamespaceConte
 }
 
 /** A matcher of `map(key, value)`: a map whose every key and value are of those types. */
-function typedMapMatcher(syntax: TypedMapTest, context: NamespaceContext): ItemTest {
+function typedMapMatcher(syntax: TypedMapTestSyntax, context: NamespaceContext): ItemTest {
   const keyType = compileItemType(syntax.keyType, context);
   const valueType = compileSequenceType(syntax.valueType, context);
   return {
@@ -311,7 +293,7 @@ function typedMapMatcher(syntax: TypedMapTest, context: NamespaceContext): ItemT
 }
 
 /** A matcher of `array(member)`: an array whose every member is of that type. */
-function typedArrayMatcher(syntax: TypedArrayTest, context: NamespaceContext): ItemTest {
+function typedArrayMatcher(syntax: TypedArrayTestSyntax, context: NamespaceContext): ItemTest {
   const memberType = compileSequenceType(syntax.memberType, context);
   return {
     shape: { kind: 'array', memberType },

@@ -1,7 +1,7 @@
 import {
   ANY_NAME,
-  compareOrder,
   EMPTY_SEQUENCE,
+  inDocumentOrder,
   isNode,
   NodeKind,
   XdmAtomicValue,
@@ -9,14 +9,13 @@ import {
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
-import { namespacePosition } from '@exemplarjs/xdm/internal';
+import type { QName } from '@exemplarjs/xml';
 import { splitWhitespace, XML_NAMESPACE } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import type { FunctionDefinition, FunctionImplementation } from '@/functions/function-library';
-import { defineFunction, defineWithLast } from '@/functions/signatures';
+import { defineFocusFunction, defineFunction, withLastParameter } from '@/functions/signatures';
 import { atomize } from '@/runtime/atomization';
-import { inDocumentOrder } from '@/runtime/document-order';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import { type DynamicContext, type FocusReads, READS_ITEM, READS_ROOT } from '@/runtime/dynamic-context';
 import { pathOf } from './node-paths.ts';
 import { anyURIResult, booleanResult, onlyItem, stringArgument, stringResult } from './values.ts';
 
@@ -27,31 +26,53 @@ function contextNode(context: DynamicContext): XdmNode {
   return item;
 }
 
-/** The node an argument of type `node()` gives, or the context node when the argument is left out. */
-function nodeOrContext(value: XdmValue | undefined, context: DynamicContext): XdmNode {
-  return value === undefined ? contextNode(context) : onlyItem<XdmNode>(value);
+/**
+ * A function of other arguments and then a node, with a form without the node that takes the
+ * context node, of which it reads `reads`.
+ */
+function defineWithContextNode(
+  reads: FocusReads,
+  signature: string,
+  implementation: (args: readonly XdmValue[], node: XdmNode) => XdmValue
+): FunctionDefinition[] {
+  return [
+    defineFocusFunction(reads, signature, (args, context) => implementation(args, contextNode(context))),
+    defineFunction(withLastParameter(signature, '$node as node()'), (args) =>
+      implementation(args.slice(0, -1), onlyItem<XdmNode>(args.at(-1)))
+    ),
+  ];
 }
 
-/** A function of an optional node, giving `whenEmpty` for none, with a form without arguments that takes the context node. */
+/**
+ * A function of an optional node, giving `whenEmpty` for none, with a form without arguments that
+ * takes the context node, of which it reads `reads`.
+ */
 function nodeFunction(
   name: string,
   returnType: string,
   operation: (node: XdmNode) => XdmValue,
-  whenEmpty: XdmValue = EMPTY_SEQUENCE
+  whenEmpty: XdmValue = EMPTY_SEQUENCE,
+  reads: FocusReads = READS_ITEM
 ): FunctionDefinition[] {
   const implementation: FunctionImplementation = ([arg]) => {
     const node = arg?.[0] as XdmNode | undefined;
     return node === undefined ? whenEmpty : operation(node);
   };
   return [
-    defineFunction(`fn:${name}() as ${returnType}`, (_, context) => operation(contextNode(context))),
+    defineFocusFunction(reads, `fn:${name}() as ${returnType}`, (_, context) => operation(contextNode(context))),
     defineFunction(`fn:${name}($arg as node()?) as ${returnType}`, implementation),
   ];
 }
 
 /** A function of an optional node that gives a string, `''` for no node. */
-function nodeStringFunction(name: string, operation: (node: XdmNode) => string): FunctionDefinition[] {
-  return nodeFunction(name, 'xs:string', (node) => stringResult(operation(node)), stringResult(''));
+function nodeStringFunction(
+  name: string,
+  operation: (node: XdmNode) => string,
+  ofName?: (name: QName) => string
+): FunctionDefinition[] {
+  const definitions = nodeFunction(name, 'xs:string', (node) => stringResult(operation(node)), stringResult(''));
+  const nodeToString = { call: operation, ...(ofName !== undefined && { ofName }) };
+  return definitions.map((definition) => ({ ...definition, nodeToString }));
 }
 
 /** A URI as a value, or empty for null. */
@@ -61,20 +82,11 @@ function optionalURI(uri: string | null): XdmValue {
 
 /** Whether a node's language, from the nearest `xml:lang`, is a language or a sublanguage of it. */
 function hasLanguage(node: XdmNode, language: string): boolean {
-  for (let current: XdmNode | null = node; current !== null; current = current.parent) {
-    const lang = current.attribute('lang', XML_NAMESPACE);
-    if (lang === undefined) continue;
-    const wanted = language.toLowerCase();
-    const actual = lang.toLowerCase();
-    return actual === wanted || actual.startsWith(`${wanted}-`);
-  }
-  return false;
-}
-
-/** A node's identifier, unique among the nodes of every tree: its tree's number, its kind, its number, and a namespace node's place. */
-function generateId(node: XdmNode): string {
-  const place = node.kind === NodeKind.NAMESPACE ? `n${namespacePosition(node)}` : '';
-  return `t${node.tree.number}k${node.kind}i${node.index}${place}`;
+  const lang = node.inheritedAttribute('lang', XML_NAMESPACE);
+  if (lang === undefined) return false;
+  const wanted = language.toLowerCase();
+  const actual = lang.toLowerCase();
+  return actual === wanted || actual.startsWith(`${wanted}-`);
 }
 
 /** The IDs or IDREFs a string list names: each string split at whitespace. */
@@ -101,7 +113,8 @@ function elementsWithIds(ids: XdmValue, node: XdmNode): XdmValue {
 
 /** `fn:idref`: the attributes, of IDREF or IDREFS type, that refer to the IDs. */
 function referencesTo(ids: XdmValue, node: XdmNode): XdmValue {
-  const wanted = new Set(tokensOf(ids));
+  // Each string is one ID as it stands: it is not split at whitespace, as the strings of fn:id are.
+  const wanted = new Set(ids.map((item) => String((item as XdmAtomicValue).value)));
   const found: XdmNode[] = [];
   for (const element of documentOf(node).axis('descendant', { kind: NodeKind.ELEMENT, name: ANY_NAME })) {
     for (const attribute of element.attributes()) {
@@ -118,10 +131,9 @@ function idFunction(
   returnType: string,
   lookup: (ids: XdmValue, node: XdmNode) => XdmValue
 ): FunctionDefinition[] {
-  return defineWithLast(
-    `fn:${name}($arg as xs:string*) as ${returnType}`,
-    '$node as node()',
-    ([ids = []], node, context) => lookup(ids, nodeOrContext(node, context))
+  // Each looks in the document of the node, so reads only the root of the context node's tree.
+  return defineWithContextNode(READS_ROOT, `fn:${name}($arg as xs:string*) as ${returnType}`, ([ids = []], node) =>
+    lookup(ids, node)
   );
 }
 
@@ -130,21 +142,13 @@ function innermostOrOutermost(value: XdmValue, innermost: boolean): XdmValue {
   const nodes = inDocumentOrder(value as readonly XdmNode[]);
   // A subtree is contiguous in document order: a node's descendants in the list follow it at once.
   if (innermost)
-    return nodes.filter((node, index) => index === nodes.length - 1 || !isAncestor(node, nodes[index + 1] as XdmNode));
+    return nodes.filter((node, index) => index === nodes.length - 1 || !node.contains(nodes[index + 1] as XdmNode));
   const kept: XdmNode[] = [];
   for (const node of nodes) {
     const last = kept.at(-1);
-    if (last === undefined || !isAncestor(last, node)) kept.push(node);
+    if (last === undefined || !last.contains(node)) kept.push(node);
   }
   return kept;
-}
-
-/** Whether a node is a proper ancestor of another. */
-function isAncestor(ancestor: XdmNode, node: XdmNode): boolean {
-  for (let current = node.parent; current !== null; current = current.parent) {
-    if (compareOrder(current, ancestor) === 0) return true;
-  }
-  return false;
 }
 
 /** The functions on nodes and their accessors (F&O §2 and §13). */
@@ -158,7 +162,7 @@ export const NODE_FUNCTIONS: readonly FunctionDefinition[] = [
   ),
   ...nodeFunction('base-uri', 'xs:anyURI?', (node) => optionalURI(node.baseURI)),
   ...nodeFunction('document-uri', 'xs:anyURI?', (node) => optionalURI(node.documentURI)),
-  ...nodeFunction('root', 'node()?', (node) => [node.root]),
+  ...nodeFunction('root', 'node()?', (node) => [node.root], EMPTY_SEQUENCE, READS_ROOT),
   ...nodeFunction(
     'has-children',
     'xs:boolean',
@@ -166,17 +170,25 @@ export const NODE_FUNCTIONS: readonly FunctionDefinition[] = [
     booleanResult(false)
   ),
   ...nodeFunction('path', 'xs:string?', (node) => stringResult(pathOf(node))),
-  ...nodeStringFunction('name', (node) => node.nodeName?.toString() ?? ''),
-  ...nodeStringFunction('local-name', (node) => node.localName),
+  ...nodeStringFunction(
+    'name',
+    (node) => node.nodeName?.toString() ?? '',
+    (name) => name.toString()
+  ),
+  ...nodeStringFunction(
+    'local-name',
+    (node) => node.localName,
+    (name) => name.localName
+  ),
   ...nodeFunction('namespace-uri', 'xs:anyURI', (node) => anyURIResult(node.namespaceURI), anyURIResult('')),
-  defineFunction('fn:data() as xs:anyAtomicType*', (_, context) => atomize([context.contextItem()])),
+  defineFocusFunction(READS_ITEM, 'fn:data() as xs:anyAtomicType*', (_, context) => atomize([context.contextItem()])),
   defineFunction('fn:data($arg as item()*) as xs:anyAtomicType*', ([arg = []]) => atomize(arg)),
-  ...defineWithLast('fn:lang($testlang as xs:string?) as xs:boolean', '$node as node()', ([language], node, context) =>
-    booleanResult(hasLanguage(nodeOrContext(node, context), stringArgument(language)))
+  ...defineWithContextNode(READS_ITEM, 'fn:lang($testlang as xs:string?) as xs:boolean', ([language], node) =>
+    booleanResult(hasLanguage(node, stringArgument(language)))
   ),
   defineFunction('fn:innermost($nodes as node()*) as node()*', ([nodes = []]) => innermostOrOutermost(nodes, true)),
   defineFunction('fn:outermost($nodes as node()*) as node()*', ([nodes = []]) => innermostOrOutermost(nodes, false)),
-  ...nodeStringFunction('generate-id', generateId),
+  ...nodeStringFunction('generate-id', (node) => node.generateId()),
   ...idFunction('id', 'element()*', elementsWithIds),
   ...idFunction('element-with-id', 'element()*', elementsWithIds),
   ...idFunction('idref', 'node()*', referencesTo),

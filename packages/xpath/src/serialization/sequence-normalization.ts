@@ -1,7 +1,7 @@
 import { isAtomicValue, isNode, NodeKind, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { flatten } from '@/functions/arrays/array-functions';
-import { stringValueOf } from '@/functions/core/strings';
+import { stringValueOf } from '@/runtime/plain-values';
 
 /** A part of a normalized sequence, in order: a node to write, or text. */
 export type OutputPart = XdmNode | string;

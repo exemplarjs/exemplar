@@ -13,7 +13,7 @@ import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { optionalAtomic } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import type { CallContext } from '@/runtime/dynamic-context';
 
 /** A timezone in minutes east of UTC as the `xs:dayTimeDuration` XPath gives it. */
 export function timezoneDuration(minutes: number): XdmValue {
@@ -32,7 +32,7 @@ function timezoneMinutes(duration: Duration): number {
 }
 
 /** `fn:adjust-dateTime-to-timezone` and its kin: to the implicit timezone with one argument, to the given one or none with two. */
-function adjust(args: readonly XdmValue[], context: DynamicContext): XdmValue {
+function adjust(args: readonly XdmValue[], context: CallContext): XdmValue {
   const value = optionalAtomic(args[0])?.value as XMLGregorianCalendar | undefined;
   if (value === undefined) return EMPTY_SEQUENCE;
   if (args.length === 1)
@@ -58,7 +58,7 @@ function joinDateAndTime(dateValue: XdmValue | undefined, timeValue: XdmValue | 
 }
 
 /** The current date and time in the implicit timezone, to the millisecond, as a value of a date or time type. */
-function now(context: DynamicContext, type: AtomicType<'dateTimeStamp' | 'date' | 'time'>): XdmValue {
+function now(context: CallContext, type: AtomicType<'dateTimeStamp' | 'date' | 'time'>): XdmValue {
   const { currentDateTime, implicitTimezone } = context.environment;
   const local = adjustToTimezone(XMLGregorianCalendar.fromDate(currentDateTime), implicitTimezone);
   return [castAs(XdmAtomicValue.calendar(local), type)];
@@ -74,7 +74,7 @@ const ADJUST_FUNCTIONS = (['dateTime', 'date', 'time'] as const).flatMap((type) 
 ]);
 
 /** The functions on timezones and the clock (F&O §9.3, §9.6 and §15.3), and `fn:dateTime`. */
-export const TIMEZONE_FUNCTIONS: readonly FunctionDefinition[] = [
+export const TIMEZONE_ITEMS: readonly FunctionDefinition[] = [
   defineFunction('fn:dateTime($arg1 as xs:date?, $arg2 as xs:time?) as xs:dateTime?', ([date, time]) =>
     joinDateAndTime(date, time)
   ),

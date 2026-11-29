@@ -1,3 +1,5 @@
+import type { UnresolvedName } from './syntax-tree.ts';
+
 /** The kinds of token an XPath expression is made of. */
 export const TokenKind = {
   /** A name, such as `title`, `dc:title` or `Q{http://example.com}title`; keywords are names too. */
@@ -18,19 +20,9 @@ export const TokenKind = {
 
 export type TokenKind = (typeof TokenKind)[keyof typeof TokenKind];
 
-/** One token of an expression, with where it sits in the text. */
-export interface Token {
+/** One token of an expression, with where it sits in the text and, for a name or a wildcard, the parts of the name. */
+export interface Token extends UnresolvedName {
   readonly kind: TokenKind;
   /** The symbol, a number as written, a string literal's value, or a name as written. */
   readonly text: string;
-  /** The offset of the token's first character. */
-  readonly start: number;
-  /** The offset just past the token's last character. */
-  readonly end: number;
-  /** A name's or namespace wildcard's prefix; `''` for none. */
-  readonly prefix: string;
-  /** The namespace URI a name or namespace wildcard gives in braces, as in `Q{http://example.com}title`. */
-  readonly namespaceURI: string | undefined;
-  /** A name's or local-name wildcard's local name. */
-  readonly localName: string;
 }

@@ -175,7 +175,7 @@ describe('serialize with the HTML method', () => {
   });
 });
 
-describe('the HTML and XHTML methods, as compared with Saxon-JS', () => {
+describe('the HTML and XHTML methods', () => {
   it('write empty elements in other namespaces with an end tag, which an HTML parser reads as empty', () => {
     expect(serialized('html', '<div><x:e xmlns:x="urn:x"/></div>')).toBe('<div><x:e xmlns:x="urn:x"></x:e></div>');
     expect(serialized('xhtml', '<div><foo/></div>')).toBe('<div><foo></foo></div>');
@@ -222,5 +222,15 @@ describe('the HTML and XHTML methods, reviewed', () => {
 
   it('escape the namespace URIs it declares', () => {
     expect(serialized('xhtml', '<x:a xmlns:x="urn:a&amp;&quot;b"/>')).toBe('<x:a xmlns:x="urn:a&amp;&quot;b"></x:a>');
+  });
+
+  it('declare the namespaces an element below the top inherits, when it is serialized on its own', () => {
+    const document = parse('<r xmlns:p="urn:p" xmlns="urn:d"><p:item a="1"><x/></p:item></r>');
+    for (const method of ['html', 'xhtml'])
+      expect(
+        compiler
+          .compile(`serialize(/*/*, map { "method": "${method}", "include-content-type": false() })`)
+          .evaluateString(document)
+      ).toBe('<p:item xmlns:p="urn:p" xmlns="urn:d" a="1"><x></x></p:item>');
   });
 });

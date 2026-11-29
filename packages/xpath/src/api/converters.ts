@@ -18,7 +18,7 @@ import {
 } from '@exemplarjs/xdm';
 import { InvalidArgumentError } from '@exemplarjs/xml';
 import { ErrorFactory } from '@exemplarjs/xml/internal';
-import { stringValueOf } from '@/functions/core/strings';
+import { stringValueOf } from '@/runtime/plain-values';
 
 /** How values of one atomic type cross the boundary: to JavaScript in results, and from JavaScript in variables. */
 export interface Converter {

@@ -3,28 +3,17 @@ import {
   isArray,
   isAtomicValue,
   isNode,
-  NodeKind,
   XdmAtomicValue,
   type XdmItem,
-  type XdmNode,
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
-import { uncheckedAtomicValue } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-
-/** The typed value of a node: its string value, untyped, or a string for comments, processing instructions and namespaces. */
-function typedValue(node: XdmNode): XdmAtomicValue {
-  const kind = node.kind;
-  const isString = kind === NodeKind.COMMENT || kind === NodeKind.PROCESSING_INSTRUCTION || kind === NodeKind.NAMESPACE;
-  // A node's string value is text from a tree, which every string type can hold unchecked.
-  return uncheckedAtomicValue(isString ? XS.string : XS.untypedAtomic, node.stringValue);
-}
 
 /** Appends an item's atomized values: an array's members atomized in turn; FOTY0013 for any other function item. */
 function atomizeInto(item: XdmItem, values: XdmAtomicValue[]): void {
   if (isAtomicValue(item)) values.push(item);
-  else if (isNode(item)) values.push(typedValue(item));
+  else if (isNode(item)) values.push(item.typedValue);
   else if (isArray(item)) for (const member of item.members) for (const inner of member) atomizeInto(inner, values);
   else dynamicError(XPathErrorCode.NOT_ATOMIZABLE, 'A function item cannot be atomized');
 }

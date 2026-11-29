@@ -18,6 +18,14 @@ describe('timezones', () => {
     expect(formatTimezone(330, '\u0660\u0660:\u0660\u0660', PLAIN)).toBe('+\u0660\u0665:\u0663\u0660');
   });
 
+  it('write hours alone without digits of their own when the width is at most two, but a military letter as it is', () => {
+    expect([2, 1, 3].map((width) => formatTimezone(-810, undefined, { gmt: true, traditional: false }, width))).toEqual(
+      ['GMT-13:30', 'GMT-13:30', 'GMT-13:30']
+    );
+    expect([2, 1].map((width) => formatTimezone(300, undefined, PLAIN, width))).toEqual(['+05', '+5']);
+    expect([formatTimezone(300, 'Z', PLAIN, 2), formatTimezone(300, '00:00', PLAIN, 2)]).toEqual(['E', '+05:00']);
+  });
+
   it('write GMT first for z, and Z for UTC with t', () => {
     expect(formatTimezone(0, '0', { gmt: true, traditional: false })).toBe('GMT+0');
     expect([formatTimezone(0, '0', TRADITIONAL), formatTimezone(60, '0', TRADITIONAL)]).toEqual(['Z', '+1']);

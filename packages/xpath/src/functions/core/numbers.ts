@@ -2,8 +2,9 @@ import { castAs, type Decimal, EMPTY_SEQUENCE, XdmAtomicValue, type XdmValue, XS
 import { absoluteDecimal, NumericKind, numericKind, tryCastAs } from '@exemplarjs/xdm/internal';
 import { Radix } from '@exemplarjs/xml/internal';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { defineFunction } from '@/functions/signatures';
+import { defineFocusFunction, defineFunction, definePlainFunction } from '@/functions/signatures';
 import { atomizeOptional } from '@/runtime/atomization';
+import { READS_ITEM } from '@/runtime/dynamic-context';
 import { roundDouble, type RoundingMode, roundInteger } from './rounding.ts';
 import { doubleResult, propagatingEmpty, optionalAtomic } from './values.ts';
 
@@ -67,9 +68,8 @@ function numberOfValue(value: XdmValue, what: string): number {
 
 /** A math function of one optional double. */
 function mathFunction(name: string, operation: (value: number) => number): FunctionDefinition {
-  return defineFunction(
-    `math:${name}($arg as xs:double?) as xs:double?`,
-    propagatingEmpty((value) => doubleResult(operation(value.value as number)))
+  return definePlainFunction(`math:${name}($arg as xs:double?) as xs:double?`, (_, value?: number) =>
+    value === undefined ? undefined : operation(value)
   );
 }
 
@@ -86,13 +86,13 @@ export const NUMBER_FUNCTIONS: readonly FunctionDefinition[] = [
   numericFunction('floor', (value) => rounded(value, 0, 'floor')),
   ...roundingFunctions('round', 'half-up'),
   ...roundingFunctions('round-half-to-even', 'half-even'),
-  defineFunction('fn:number() as xs:double', (_, context) =>
+  defineFocusFunction(READS_ITEM, 'fn:number() as xs:double', (_, context) =>
     doubleResult(numberOfValue([context.contextItem()], 'The context item'))
   ),
   defineFunction('fn:number($arg as xs:anyAtomicType?) as xs:double', ([arg]) =>
     doubleResult(numberOf(optionalAtomic(arg)))
   ),
-  defineFunction('math:pi() as xs:double', () => doubleResult(Math.PI)),
+  definePlainFunction('math:pi() as xs:double', () => Math.PI),
   mathFunction('exp', Math.exp),
   mathFunction('exp10', (value) => Radix.DECIMAL ** value),
   mathFunction('log', Math.log),
@@ -110,7 +110,7 @@ export const NUMBER_FUNCTIONS: readonly FunctionDefinition[] = [
     const exponent = castAs(optionalAtomic(y) as XdmAtomicValue, XS.double).value as number;
     return doubleResult(power(base.value as number, exponent));
   }),
-  defineFunction('math:atan2($y as xs:double, $x as xs:double) as xs:double', ([y, x]) =>
-    doubleResult(Math.atan2(optionalAtomic(y)?.value as number, optionalAtomic(x)?.value as number))
+  definePlainFunction('math:atan2($y as xs:double, $x as xs:double) as xs:double', (_, y: number, x: number) =>
+    Math.atan2(y, x)
   ),
 ];

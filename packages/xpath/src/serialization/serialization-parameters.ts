@@ -3,7 +3,6 @@ import {
   isAtomicValue,
   isMap,
   isNode,
-  namespaceForPrefix,
   NodeKind,
   type XdmAtomicValue,
   type XdmItem,
@@ -35,32 +34,34 @@ export type OutputMethod = (typeof OUTPUT_METHODS)[number];
 type ParameterKind = 'boolean' | 'string' | 'names' | 'decimal' | 'method' | 'standalone' | 'character-map';
 
 /** Each serialization parameter Serialization 3.1 defines, by name, and how it is read. */
-const PARAMETERS: Readonly<Record<string, ParameterKind>> = {
-  'allow-duplicate-names': 'boolean',
-  'byte-order-mark': 'boolean',
-  'cdata-section-elements': 'names',
-  'doctype-public': 'string',
-  'doctype-system': 'string',
-  encoding: 'string',
-  'escape-uri-attributes': 'boolean',
-  'html-version': 'decimal',
-  'include-content-type': 'boolean',
-  indent: 'boolean',
-  'item-separator': 'string',
-  'json-node-output-method': 'method',
-  'media-type': 'string',
-  method: 'method',
-  'normalization-form': 'string',
-  'omit-xml-declaration': 'boolean',
-  standalone: 'standalone',
-  'suppress-indentation': 'names',
-  'undeclare-prefixes': 'boolean',
-  'use-character-maps': 'character-map',
-  version: 'string',
-};
+const PARAMETERS: ReadonlyMap<string, ParameterKind> = new Map<string, ParameterKind>(
+  Object.entries({
+    'allow-duplicate-names': 'boolean',
+    'byte-order-mark': 'boolean',
+    'cdata-section-elements': 'names',
+    'doctype-public': 'string',
+    'doctype-system': 'string',
+    encoding: 'string',
+    'escape-uri-attributes': 'boolean',
+    'html-version': 'decimal',
+    'include-content-type': 'boolean',
+    indent: 'boolean',
+    'item-separator': 'string',
+    'json-node-output-method': 'method',
+    'media-type': 'string',
+    method: 'method',
+    'normalization-form': 'string',
+    'omit-xml-declaration': 'boolean',
+    standalone: 'standalone',
+    'suppress-indentation': 'names',
+    'undeclare-prefixes': 'boolean',
+    'use-character-maps': 'character-map',
+    version: 'string',
+  })
+);
 
 /** A parameter's value as read from a map or an element, before the defaults are filled in. */
-type ParameterValue = boolean | string | readonly string[] | ReadonlyMap<string, string> | undefined;
+export type ParameterValue = boolean | string | readonly string[] | ReadonlyMap<string, string> | undefined;
 
 /** A Unicode normalization form, as `String.prototype.normalize` takes it. */
 type NormalizationForm = 'NFC' | 'NFD' | 'NFKC' | 'NFKD';
@@ -85,6 +86,8 @@ export interface SerializationParameters {
   /** A normalization form for `String.prototype.normalize`, or undefined for none. */
   readonly normalizationForm: NormalizationForm | undefined;
   readonly omitXMLDeclaration: boolean;
+  /** Whether the processing instructions `disableEscapingMarker` reads turn escaping off and on, as XSLT asks; never for `fn:serialize`. */
+  readonly honoursEscapingMarkers: boolean;
   /** The standalone declaration to write, or undefined to write none. */
   readonly standalone: boolean | undefined;
   readonly suppressIndentation: readonly string[];
@@ -176,7 +179,7 @@ function mapParameter(options: XdmMap, name: string, kind: ParameterKind): Param
 /** The parameters a parameters map sets, by name; other keys are left alone. */
 function fromMap(options: XdmMap): Map<string, ParameterValue> {
   const values = new Map<string, ParameterValue>();
-  for (const [name, kind] of Object.entries(PARAMETERS)) values.set(name, mapParameter(options, name, kind));
+  for (const [name, kind] of PARAMETERS) values.set(name, mapParameter(options, name, kind));
   return values;
 }
 
@@ -195,7 +198,7 @@ function nameIn(element: XdmNode, text: string): string {
   const { uri, prefix, localName } = name;
   if (uri !== undefined) return expandedName({ namespaceURI: uri, localName });
   if (prefix === '') return expandedName({ namespaceURI: '', localName });
-  const namespaceURI = namespaceForPrefix(element.tree, element.index, prefix);
+  const namespaceURI = element.namespaceForPrefix(prefix);
   if (namespaceURI === undefined) return invalidElement(`The prefix ${prefix} is not declared`);
   return expandedName({ namespaceURI, localName });
 }
@@ -282,7 +285,7 @@ function fromElement(element: XdmNode): Map<string, ParameterValue> {
     seen.add(key);
     // Parameters in other namespaces are for other serializers, and are left alone.
     if (child.namespaceURI !== OUTPUT_NAMESPACE && child.namespaceURI !== '') continue;
-    const kind = child.namespaceURI === OUTPUT_NAMESPACE ? PARAMETERS[child.localName] : undefined;
+    const kind = child.namespaceURI === OUTPUT_NAMESPACE ? PARAMETERS.get(child.localName) : undefined;
     if (kind === undefined) invalidElement(`${(child.nodeName as QName).toString()} is not a serialization parameter`);
     values.set(child.localName, elementParameter(child, child.localName, kind));
   }
@@ -314,7 +317,7 @@ function normalizationFormOf(value: string | undefined): SerializationParameters
 }
 
 /** Every parameter, those not given taking `fn:serialize`'s defaults. */
-function withDefaults(values: ReadonlyMap<string, ParameterValue>): SerializationParameters {
+export function applyParameterDefaults(values: ReadonlyMap<string, ParameterValue>): SerializationParameters {
   const get = <Value extends ParameterValue>(name: string): Value | undefined => values.get(name) as Value | undefined;
   return {
     method: get<OutputMethod>('method') ?? 'xml',
@@ -332,6 +335,7 @@ function withDefaults(values: ReadonlyMap<string, ParameterValue>): Serializatio
     mediaType: get<string>('media-type'),
     normalizationForm: normalizationFormOf(get<string>('normalization-form')),
     omitXMLDeclaration: get<boolean>('omit-xml-declaration') ?? true,
+    honoursEscapingMarkers: false,
     standalone: get<boolean>('standalone'),
     suppressIndentation: get<readonly string[]>('suppress-indentation') ?? [],
     undeclarePrefixes: get<boolean>('undeclare-prefixes') ?? false,
@@ -346,11 +350,31 @@ function withDefaults(values: ReadonlyMap<string, ParameterValue>): Serializatio
  */
 export function serializationParameters(value: XdmValue | undefined): SerializationParameters {
   const item = value?.[0];
-  if (item === undefined) return withDefaults(new Map());
-  if (isMap(item)) return withDefaults(fromMap(item));
-  if (isParametersElement(item)) return withDefaults(fromElement(item));
+  if (item === undefined) return applyParameterDefaults(new Map());
+  if (isMap(item)) return applyParameterDefaults(fromMap(item));
+  if (isParametersElement(item)) return applyParameterDefaults(fromElement(item));
   return dynamicError(
     XPathErrorCode.TYPE_MISMATCH,
     'The serialization parameters must be a map or an output:serialization-parameters element'
   );
+}
+
+/** The target of the JAXP processing instruction that turns output escaping off for the text after it. */
+export const DISABLE_ESCAPING = 'javax.xml.transform.disable-output-escaping';
+/** The target of the JAXP processing instruction that turns output escaping back on. */
+export const ENABLE_ESCAPING = 'javax.xml.transform.enable-output-escaping';
+
+/** What an escaping marker does to output escaping. */
+type EscapingMarker = 'disable' | 'enable';
+
+/** The escaping markers, by what each does. */
+const ESCAPING_MARKERS: ReadonlyMap<string, EscapingMarker> = new Map([
+  [DISABLE_ESCAPING, 'disable'],
+  [ENABLE_ESCAPING, 'enable'],
+]);
+
+/** The escaping marker a node is, when the parameters honour the markers; undefined for any other node. */
+export function escapingMarkerOf(node: XdmNode, parameters: SerializationParameters): EscapingMarker | undefined {
+  if (!parameters.honoursEscapingMarkers || node.kind !== NodeKind.PROCESSING_INSTRUCTION) return undefined;
+  return ESCAPING_MARKERS.get(node.localName);
 }

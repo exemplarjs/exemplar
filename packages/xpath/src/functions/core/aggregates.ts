@@ -15,11 +15,11 @@ import {
 import { isStringLike, type NumericKind, numericKind } from '@exemplarjs/xdm/internal';
 import { ErrorFactory } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import type { FunctionDefinition } from '@/functions/function-library';
+import { type FunctionDefinition, NOT_PLAIN, type PlainForm, withPlainForm } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
 import { isNaNValue } from '@/runtime/atomic-equality';
 import { untypedAsDouble } from '@/runtime/atomization';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { comparisonWith, defineWithCollation, integerResult } from './values.ts';
 
 /** The type each numeric kind promotes to, indexed by {@link NumericKind}. */
@@ -37,7 +37,7 @@ function aggregated(values: XdmValue): XdmAtomicValue[] {
 }
 
 /** The sum of a non-empty list of numbers or durations for `sum` or `avg`, by XPath addition; FORG0006 unless they add up. */
-function total(items: XdmValue, name: string, context: DynamicContext): XdmAtomicValue {
+function total(items: XdmValue, name: string, context: CallContext): XdmAtomicValue {
   const values = aggregated(items);
   if (!summable(values))
     return dynamicError(
@@ -95,10 +95,29 @@ function extremeFunctions(name: 'max' | 'min'): FunctionDefinition[] {
   );
 }
 
+/** `fn:sum` of integers as plain numbers; NOT_PLAIN where the integers or their sum are too large for numbers to hold exactly. */
+function sumOfIntegers(_: unknown, integers: readonly number[] | undefined): XdmValue | typeof NOT_PLAIN {
+  if (integers === undefined) return NOT_PLAIN;
+  let sum = 0;
+  for (const integer of integers) sum += integer;
+  return Number.isSafeInteger(sum) ? integerResult(sum) : NOT_PLAIN;
+}
+
+/** `fn:sum` on plain values, which holds for an argument known to be integers. */
+const SUM_OF_INTEGERS: PlainForm = {
+  parameters: ['integers'],
+  result: 'value',
+  forCall: () => sumOfIntegers,
+  holdsFor: ([type]) => type?.atomicType === XS.integer,
+};
+
 /** The aggregate functions (F&O §14.4). */
 export const AGGREGATE_FUNCTIONS: readonly FunctionDefinition[] = [
-  defineFunction('fn:sum($arg as xs:anyAtomicType*) as xs:anyAtomicType', ([values = []], context) =>
-    values.length === 0 ? integerResult(0) : [total(values, 'sum', context)]
+  withPlainForm(
+    defineFunction('fn:sum($arg as xs:anyAtomicType*) as xs:anyAtomicType', ([values = []], context) =>
+      values.length === 0 ? integerResult(0) : [total(values, 'sum', context)]
+    ),
+    SUM_OF_INTEGERS
   ),
   defineFunction(
     'fn:sum($arg as xs:anyAtomicType*, $zero as xs:anyAtomicType?) as xs:anyAtomicType?',

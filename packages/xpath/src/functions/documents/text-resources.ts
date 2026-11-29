@@ -15,8 +15,8 @@ import { type FunctionDefinition, reading } from '@/functions/function-library';
 import { jsonValue } from '@/functions/json/parse-json';
 import { defineWithOptions } from '@/functions/options';
 import { defineWithLast } from '@/functions/signatures';
-import type { DynamicContext } from '@/runtime/dynamic-context';
-import { after, type Pausable } from '@/runtime/pausing';
+import { after, type Awaitable } from '@/runtime/awaitable';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { isAvailable, readingAs, sourceAt } from './documents.ts';
 
 /** How many bytes at the start of a resource are searched for an XML declaration. */
@@ -87,7 +87,7 @@ function textOf(source: ResolvedSource, asked: string | undefined, uri: string):
 }
 
 /** A text resource's URI made absolute against the static base URI; FOUT1170 for one that is not valid or has a fragment. */
-function textURI(href: string, context: DynamicContext): string {
+function textURI(href: string, context: CallContext): string {
   const uri = absoluteURI(href, context.environment.staticContext.baseURI);
   if (uri === undefined || parseUri(uri)?.fragment !== undefined)
     return dynamicError(
@@ -98,7 +98,7 @@ function textURI(href: string, context: DynamicContext): string {
 }
 
 /** The text a URI names, decoded, read once in an evaluation for each encoding asked for. */
-function textAt(href: string, encoding: string | undefined, context: DynamicContext): Pausable<string> {
+function textAt(href: string, encoding: string | undefined, context: CallContext): Awaitable<string> {
   const uri = textURI(href, context);
   return context.environment.resources.answer(`text ${encoding ?? ''} ${uri}`, () =>
     after(sourceAt(uri, XPathErrorCode.TEXT_NOT_READ, context), (source) => textOf(source, encoding, uri))
@@ -113,7 +113,7 @@ function linesOf(text: string): string[] {
 }
 
 /** What a text function does with the text a URI names, and the encoding asked for. */
-type TextImplementation = (href: string, encoding: string | undefined, context: DynamicContext) => Pausable<XdmValue>;
+type TextImplementation = (href: string, encoding: string | undefined, context: CallContext) => Awaitable<XdmValue>;
 
 /** A text function defined with and without its `$encoding` argument; the empty sequence for an empty `$href`. */
 function defineWithEncoding(

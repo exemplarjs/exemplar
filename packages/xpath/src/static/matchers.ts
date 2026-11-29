@@ -95,8 +95,14 @@ export function sequenceMatcher(
     occurrence,
     matches: anyItem
       ? (value) => countAllowed(value.length, occurrence)
-      : (value) => countAllowed(value.length, occurrence) && value.every((item) => itemType.matches(item)),
+      : (value) => countAllowed(value.length, occurrence) && everyItemMatches(value, itemType),
   };
+}
+
+/** Whether every item of a value matches an item type; an indexed loop, as this runs on every typed call. */
+function everyItemMatches(value: XdmValue, itemType: ItemMatcher): boolean {
+  for (let index = 0; index < value.length; index++) if (!itemType.matches(value[index] as XdmItem)) return false;
+  return true;
 }
 
 /** `item()`. */

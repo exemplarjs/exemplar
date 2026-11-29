@@ -226,4 +226,14 @@ describe('UCA collations, found in review', () => {
     expect(before('abc--d-e-fghi', '--d-e-')).toBe('abc--');
     expect(before('a*b*c*d*e*f*g*h*i*', '***cde')).toBe('a*b*');
   });
+
+  it('treats a keyword or a strength named as every object has a member as any it does not know', () => {
+    for (const name of ['nonsense', 'toString', 'constructor', 'valueOf', '__proto__']) {
+      expect(uca(`strength=${name}`).compare('a', 'A'), name).not.toBe(0);
+      expect(uca(`${name}=yes`).compare('a', 'a'), name).toBe(0);
+      expect(refusal(`strength=${name};fallback=no`), name).toBe('FOCH0002');
+      expect(refusal(`${name}=yes;fallback=no`), name).toBe('FOCH0002');
+      expect(refusal(`strength=${name};caseLevel=yes;fallback=no`), name).toBe('FOCH0002');
+    }
+  });
 });

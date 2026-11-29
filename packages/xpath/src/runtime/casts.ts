@@ -20,11 +20,11 @@ import { atomizeOptional } from './atomization.ts';
 export type CastTarget = AtomicType | UnionTypeName | { readonly listOf: AtomicType };
 
 /** The list types a cast can target, by local name, with the type of their items. */
-export const LIST_TYPES: Readonly<Record<string, AtomicType>> = {
-  NMTOKENS: XS.NMTOKEN,
-  IDREFS: XS.IDREF,
-  ENTITIES: XS.ENTITY,
-};
+export const LIST_TYPES: ReadonlyMap<string, AtomicType> = new Map([
+  ['NMTOKENS', XS.NMTOKEN],
+  ['IDREFS', XS.IDREF],
+  ['ENTITIES', XS.ENTITY],
+]);
 
 /**
  * The target of the constructor function with a local name in the XML Schema namespace: any
@@ -34,7 +34,7 @@ export const LIST_TYPES: Readonly<Record<string, AtomicType>> = {
 export function constructorTarget(localName: string): CastTarget | undefined {
   const union = unionTypeNamed(localName);
   if (union !== undefined) return union;
-  const listOf = LIST_TYPES[localName];
+  const listOf = LIST_TYPES.get(localName);
   if (listOf !== undefined) return { listOf };
   const type = atomicType(localName);
   if (type === undefined || type.abstract || type === XS.anyAtomicType) return undefined;

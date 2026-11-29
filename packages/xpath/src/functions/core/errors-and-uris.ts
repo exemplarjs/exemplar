@@ -2,8 +2,8 @@ import { EMPTY_SEQUENCE } from '@exemplarjs/xdm';
 import type { QName } from '@exemplarjs/xml';
 import { ErrorFactory } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode, XPathException } from '@/api/xpath-exception';
-import type { FunctionDefinition, FunctionImplementation } from '@/functions/function-library';
-import { defineFunction, defineWithLast } from '@/functions/signatures';
+import { callingEachTime, type FunctionDefinition, type FunctionImplementation } from '@/functions/function-library';
+import { defineFunction, definePlainWithLast, defineWithLast } from '@/functions/signatures';
 import { ERROR_NAMESPACE, expandedKey } from '@/static/static-context';
 import { absoluteURI, parseUri } from './uri-resolution.ts';
 import { anyURIResult, optionalAtomic, optionalString } from './values.ts';
@@ -26,6 +26,9 @@ const raiseError: FunctionImplementation = ([code, description, value]) => {
  * for an invalid URI or base, or a base with a fragment; FONS0005 for no base.
  */
 function resolveUri(relative: string, base: string | undefined): string {
+  // A URI reference has one fragment at most.
+  if (relative.indexOf('#') !== relative.lastIndexOf('#'))
+    return dynamicError(XPathErrorCode.INVALID_URI, `"${relative}" is not a URI`);
   const uri = absoluteURI(relative, base);
   if (uri !== undefined) return uri;
   if (parseUri(relative) === undefined) return dynamicError(XPathErrorCode.INVALID_URI, `"${relative}" is not a URI`);
@@ -42,16 +45,14 @@ export const ERROR_AND_URI_FUNCTIONS: readonly FunctionDefinition[] = [
     'fn:error($code as xs:QName?, $description as xs:string, $error-object as item()*) as none',
     raiseError
   ),
-  ...defineWithLast('fn:trace($value as item()*) as item()*', '$label as xs:string', ([value = []]) => value),
-  ...defineWithLast(
+  ...defineWithLast('fn:trace($value as item()*) as item()*', '$label as xs:string', ([value = []]) => value).map(
+    (definition) => callingEachTime(definition)
+  ),
+  // The static base URI is the base when none is given.
+  ...definePlainWithLast(
     'fn:resolve-uri($relative as xs:string?) as xs:anyURI?',
     '$base as xs:string',
-    ([relative], base, context) => {
-      const text = optionalString(relative);
-      if (text === undefined) return EMPTY_SEQUENCE;
-      // The static base URI when no base is given
-      const baseURI = base === undefined ? context.environment.staticContext.baseURI : optionalString(base);
-      return anyURIResult(resolveUri(text, baseURI));
-    }
+    (context, relative?: string, base = context.environment.staticContext.baseURI) =>
+      relative === undefined ? EMPTY_SEQUENCE : anyURIResult(resolveUri(relative, base))
   ),
 ];

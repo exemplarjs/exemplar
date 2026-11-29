@@ -10,19 +10,19 @@ so speed comes from how the work is laid out.
 
 ## Terms
 
-| Term               | Meaning                                                                                             |
-| ------------------ | --------------------------------------------------------------------------------------------------- |
-| Scanner            | The loops that look at every character: they find where markup starts, spot CR and check characters |
-| Tokenizer          | Turns what the scanner finds into tokens, as offsets into the buffer; the scanner runs inside it    |
-| Cursor             | The pull reader, `StreamReader`. Every other API reads through one                                  |
-| Sliced string      | V8's representation of `s.slice(a, b)` of 13 or more characters: a view that keeps all of `s` alive |
-| Node index         | A node's place in an XDM tree's arrays, which is its place in document order                        |
-| End                | The index of the first node after a node's subtree                                                  |
-| Name code          | A small integer for a prefix, namespace URI and local name, given out by a `NameTable`              |
-| View               | An `XdmNode`: a tree, a node index and a kind, made when asked for                                  |
-| Evaluator          | A compiled XPath expression: a function from the dynamic context to its value                       |
-| Stream form        | An evaluator's items handed out one at a time, as a consumer asks for them                          |
-| Pausable evaluator | An evaluator that may give a promise, because something inside it may wait for a resource           |
+| Term          | Meaning                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| Scanner       | The loops that look at every character: they find where markup starts, spot CR and check characters |
+| Tokenizer     | Turns what the scanner finds into tokens, as offsets into the buffer; the scanner runs inside it    |
+| Cursor        | The pull reader, `StreamReader`. Every other API reads through one                                  |
+| Sliced string | V8's representation of `s.slice(a, b)` of 13 or more characters: a view that keeps all of `s` alive |
+| Node index    | A node's place in an XDM tree's arrays, which is its place in document order                        |
+| End           | The index of the first node after a node's subtree                                                  |
+| Name code     | A small integer for a prefix, namespace URI and local name, given out by a `NameTable`              |
+| View          | An `XdmNode`: a tree, a node index and a kind, made when asked for                                  |
+| Expression    | A compiled XPath expression: an object with a method for each form its value can be asked for in    |
+| Form          | One way of asking for a value: all of it, a stream, its truth, its count, its string, plain numbers |
+| Static type   | What is known of an expression's value before it runs: the kind of its items and how many           |
 
 ## Packages
 
@@ -239,14 +239,17 @@ and knows nothing of the reader, so `analyze-string` and `json-to-xml` build the
 
 ## XPath
 
-An expression is parsed, its names resolved and its parts compiled into closures; running it is then a chain of direct
-calls, with no tree to walk.
+An expression is parsed, its names resolved, and its syntax tree built into a tree of expression objects, one class for
+each kind of expression. Each object knows its static type and what it reads of its focus, and answers in the form its
+consumer asks for. The package's DESIGN.md explains the design and the reasons for it.
 
 | Folder               | Holds                                                                                                |
 | -------------------- | ---------------------------------------------------------------------------------------------------- |
 | `src/syntax`         | The lexer, the token stream, the syntax tree's types and the parser                                  |
 | `src/static`         | The static context, name resolution, sequence types compiled into matchers, and subtyping            |
-| `src/compile`        | The compiler, one module per family of expression                                                    |
+| `src/build`          | The builder: a syntax tree into expression objects, each class chosen by its parts' static types     |
+| `src/expressions`    | One class for each kind of expression, a folder for each family, the forms as methods                |
+| `src/types`          | Static types                                                                                         |
 | `src/runtime`        | The dynamic context, atomization, document order, equality, node tests, item streams, function items |
 | `src/functions`      | The function library, signatures, argument conversion, the core functions, and one folder per group  |
 | `src/serialization`  | `serialize` and its output methods                                                                   |
@@ -260,56 +263,55 @@ element name. The binary operators, from `or` to `except`, are read by one loop 
 so an operand passes through one function for all nine levels. The syntax tree is a discriminated union with a span per
 node; names stay as written, and abbreviations are expanded.
 
-### Compiling
+### Building
 
-Each kind of expression compiles into an `Evaluator`. The dynamic context holds the focus, the variables by slot and the
-environment; every binding and declared variable gets a slot at compile time, so a variable reference reads an array.
-Names resolve against the static context as they compile, and each sequence type becomes a matcher that also keeps its
+`build` turns each syntax node into an `Expression`. The dynamic context holds the focus, the variables by slot and the
+environment; every binding and declared variable gets a slot when building, so a variable reference reads an array.
+Names resolve against the static context as they are built, and each sequence type becomes a matcher that also keeps its
 type's shape, for subtyping.
 
-The compiler does at compile time what does not depend on the focus:
+The builder chooses a class from what it knows of the parts:
 
-- a predicate that is a literal integer picks its item, and `last()` the last;
-- a predicate that reads nothing of the focus is evaluated once per value filtered, and a general comparison with one
-  such operand, as in `[@id = $person/@id]`, evaluates that operand once and keeps its string values;
+- a predicate that is a literal integer picks its item, and `last()` the last; one that reads no position and gives no
+  number is a condition, asked of each node as the axis reaches it;
+- a general comparison of nodes with a value that reads nothing of the focus compares each node's text as it comes, and
+  `count(X)` against a small literal counts only as far as decides it;
+- a function call is built from the `plain` form its definition declares when its argument's type fits, so that
+  `string-length(@id)` reads the attribute's text and gives a plain number;
 - a cast of a literal is cast once, its error kept for evaluation;
 - a general comparison with a range compares with the range's bounds.
 
-`predicate-analysis.ts` says what a predicate reads: whether it depends on position, reads the focus or gives a number.
+A part of a predicate or of a loop's body that is the same for every item is built as a `CachedExpression`, which keeps
+its value and its truth in a slot that the predicate or loop clears as it starts.
+
+### Forms
+
+`Expression` has a method for each form: `evaluate` gives the whole value, and `iterate`, `evaluateItem`,
+`effectiveBooleanValue`, `count`, `evaluateAsString`, `evaluateAsStrings`, `evaluateAsInteger` and `evaluateAsIntegers`
+each have a default made from it, which a class overrides where it can do less work. A focus on a tree node is held as
+its tree and node index, so steps walk from the index and no node object is made for it; a loop that tests item after
+item moves one frame from item to item rather than making a context for each. A consumer asks for the form it needs:
+`exists` and `xsl:if` ask for truth, `count` for the count, `xsl:value-of` for the string.
 
 ### Paths
 
-- **`//name`** compiles as `descendant::name` when no predicate of the child step depends on position, which gives the
-  same nodes without sorting. When one does, as in `//x[last()]`, the path walks `descendant::x` once and filters the
-  nodes grouped by parent, and `//@a[p]` reads each element's attributes in one walk.
-- **Steps.** An axis step compiles once into its parts (`StepParts`): its axis and test, and its predicates as
-  conditions that read no position, as a literal position, or as general predicates. The step's evaluator, its stream
-  and a path's node-number pipeline are all made from those parts.
-- **Node numbers.** A path whose steps after the first are axis steps with no predicates, conditions, or one literal
-  position runs on node numbers (`number-paths.ts`): each step's numbers come from the numbers before, put in document
-  order by sorting the numbers, and only the last step's nodes are made, as they are read. `//@a` reads the run of
-  attribute numbers each subtree holds, and `//x[n]` the nth `x` child of every node in one walk that counts each open
-  parent's children. A short path that would gain nothing steps node by node.
+- **`//name`** is built as `descendant::name` when no predicate of the child step depends on position, which gives the
+  same nodes without sorting. When one does, as in `//x[last()]`, `ChildrenOfDescendants` walks the descendants once and
+  counts each among its siblings, and `X//@a` reads the attributes in the subtrees of `X` as runs of attribute indexes.
+- **Node indexes.** A path whose steps work on node indexes takes each step's indexes from the indexes before, in
+  document order, and makes only the last step's nodes. A step whose last value is one string or integer for each node
+  is a `MappedPath`, which gives them plain.
 - **Order.** Path steps and the set operations sort into document order and remove duplicates only after a check that
   the nodes are not in order already; a step from one node needs neither.
 
-### Streams
+### Asynchronous evaluation
 
-An evaluator can carry a stream form (`withStream`), made when a consumer first asks. Functions defined with
-`defineLazyFunction` read only the first items of their argument, or its count: `exists`, `empty`, `head`, `boolean`,
-`not`, `zero-or-one`, `exactly-one` and `count`. Effective boolean values, the bindings of `some` and `every`, and
-filters by a literal position read streams too. Axis steps, paths, filters by conditions and sequences give streams; any
-other evaluator's stream is its value read in turn. An item stream of node numbers counts without making nodes.
-
-### Pausing
-
-One evaluator serves `evaluate` and `evaluateAsync`. The compiler marks what may pause: calls to functions that read
-resources or take function arguments, dynamic calls, and every construct with one of those inside. Everything else
-compiles to plain synchronous evaluators. A marked construct has a pausable form, which gives its value at once when
-nothing is pending and a promise only when something is; `for`, `let`, quantifiers, conditionals, logic, paths,
-predicates and `!` have forms of their own, and any other construct waits for its operands through one generic form.
-Promises through every call would cost every step, and awaiting a promise alone never lets the event loop run, so
-nothing is gained by making all of it asynchronous.
+What may wait is known when building: a call of a function that reads resources or takes function arguments, a dynamic
+call, and anything with one of those inside is `isAsync`. Such an expression is asked by `evaluateAsync`, which gives
+its value at once when nothing is pending and a promise only when something is; every other is asked by its plain forms,
+which never see a promise. A part that may wait and is evaluated once in its expression's own focus is taken out into a
+`let` around the expression, so only the `let` waits; `for`, `let`, quantifiers, conditionals, logic, paths, steps,
+filters, `!` and calls keep such a part where it is and wait for it themselves.
 
 The resource pool (`resources.ts`) keeps each answer, or pending promise, by URI for the evaluation, and asks for the
 resources an expression names as literals together before it runs.
@@ -318,8 +320,10 @@ resources an expression names as literals together before it runs.
 
 A function is its F&O signature and an implementation: `defineFunction('fn:substring($s as xs:string?, ...)', ...)`.
 Signatures are parsed with the parser's own sequence types, and arguments converted by the function conversion rules
-before the implementation sees them. Function items keep a copy of the variables in scope when made, so recursion
-through a function passed to itself cannot overwrite a caller's parameters.
+before the implementation sees them, unless their static types show they already fit. Functions defined with
+`defineLazyFunction` read only the first items of their argument, or its count: `exists`, `empty`, `head`, `boolean`,
+`not`, `zero-or-one`, `exactly-one` and `count`. Function items keep a copy of the variables in scope when made, so
+recursion through a function passed to itself cannot overwrite a caller's parameters.
 
 The functions beyond the core are in groups, each a module the lean compiler takes; `compileAsync` finds the functions
 an expression names in an index that loads no group, and imports the groups it lacks together. Regular expressions are

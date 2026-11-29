@@ -27,7 +27,6 @@ export { tryCastAs } from './casting/cast-table.ts';
 export { ROOT_NODE } from './tree/tree.ts';
 export { AttributePool } from './tree/attribute-pool.ts';
 export { nodeListOnAxis } from './node/node-axes.ts';
-export { namespacePosition } from './node/order.ts';
 export {
   ChildIterator,
   anyAttributeMatches,

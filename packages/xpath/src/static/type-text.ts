@@ -11,17 +11,23 @@ function nameOrWildcard(name: UnresolvedName | undefined): string {
   return name === undefined ? '*' : printName(name);
 }
 
+/** The text of each item type that is written one way. */
+const FIXED_TEXT = {
+  'any-item-test': 'item()',
+  'any-kind-test': 'node()',
+  'comment-test': 'comment()',
+  'text-test': 'text()',
+  'namespace-node-test': 'namespace-node()',
+  'any-function-test': 'function(*)',
+  'any-map-test': 'map(*)',
+  'any-array-test': 'array(*)',
+} as const;
+
 /** An item type; function tests go in parentheses, so that an occurrence indicator after them is theirs. */
 export function printItemType(itemType: ItemTypeSyntax): string {
   switch (itemType.kind) {
-    case 'any-item-test': {
-      return 'item()';
-    }
     case 'atomic-or-union-type': {
       return printName(itemType.name);
-    }
-    case 'any-kind-test': {
-      return 'node()';
     }
     case 'document-test': {
       return `document-node(${itemType.elementTest === undefined ? '' : printItemType(itemType.elementTest)})`;
@@ -43,33 +49,18 @@ export function printItemType(itemType: ItemTypeSyntax): string {
     case 'processing-instruction-test': {
       return `processing-instruction(${itemType.target ?? ''})`;
     }
-    case 'comment-test': {
-      return 'comment()';
-    }
-    case 'text-test': {
-      return 'text()';
-    }
-    case 'namespace-node-test': {
-      return 'namespace-node()';
-    }
-    case 'any-function-test': {
-      return 'function(*)';
-    }
     case 'typed-function-test': {
       const parameters = itemType.parameterTypes.map((type) => printSequenceType(type)).join(', ');
       return `(function(${parameters}) as ${printSequenceType(itemType.returnType)})`;
     }
-    case 'any-map-test': {
-      return 'map(*)';
-    }
     case 'typed-map-test': {
       return `map(${printName(itemType.keyType.name)}, ${printSequenceType(itemType.valueType)})`;
     }
-    case 'any-array-test': {
-      return 'array(*)';
+    case 'typed-array-test': {
+      return `array(${printSequenceType(itemType.memberType)})`;
     }
     default: {
-      return `array(${printSequenceType(itemType.memberType)})`;
+      return FIXED_TEXT[itemType.kind];
     }
   }
 }

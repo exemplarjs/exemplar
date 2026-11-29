@@ -34,7 +34,7 @@ function nestedGroups(match: RegExpExecArray, parents: readonly number[]): Match
 /** The names of the result vocabulary, shared by every result tree. */
 const RESULT_NAMES = new NameTable();
 
-/** Writes the analyze-string result elements, all in the `fn` namespace. */
+/** Writes the analyze-string result elements, all in the `fn` namespace, which is their default namespace. */
 class ResultWriter {
   // Results are mostly small: the tree starts at its least and grows as needed.
   readonly builder = new TreeBuilder({ names: RESULT_NAMES, expectedNodes: 0 });
@@ -42,7 +42,7 @@ class ResultWriter {
 
   /** Starts an element of the result vocabulary. */
   start(localName: string): void {
-    this.builder.startElement(this.#names.code(`fn:${localName}`, FN_NAMESPACE));
+    this.builder.startElement(this.#names.code(localName, FN_NAMESPACE));
   }
 
   /** A stretch of the input, with the groups within it as `fn:group` elements. */
@@ -76,7 +76,7 @@ class ResultWriter {
 function analyzeString(input: string, translated: TranslatedRegex): XdmValue {
   const writer = new ResultWriter();
   writer.start('analyze-string-result');
-  writer.builder.namespace('fn', FN_NAMESPACE);
+  writer.builder.namespace('', FN_NAMESPACE);
   for (const { from, match } of segments(translated, input)) {
     writer.nonMatch(input, from, match?.index ?? input.length);
     if (match === undefined) break;

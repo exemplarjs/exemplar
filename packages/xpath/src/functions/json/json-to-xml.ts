@@ -12,7 +12,7 @@ import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { optionalString } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { booleanOption, choiceOption, defineWithOptions } from '@/functions/options';
-import type { DynamicContext } from '@/runtime/dynamic-context';
+import type { CallContext } from '@/runtime/dynamic-context';
 import { FN_NAMESPACE } from '@/static/static-context';
 import { readJson } from './json-options.ts';
 import type { JsonEntry, JsonValue } from './json-parser.ts';
@@ -87,7 +87,7 @@ function writeContent(value: JsonValue, writing: XmlWriting): void {
 }
 
 /** `fn:json-to-xml`, with and without options: JSON text as a document holding its XML representation, with the static base URI; the empty sequence for none. */
-function jsonToXml(text: string | undefined, options: XdmMap, context: DynamicContext): XdmValue {
+function jsonToXml(text: string | undefined, options: XdmMap, context: CallContext): XdmValue {
   if (text === undefined) return EMPTY_SEQUENCE;
   const duplicates = choiceOption(options, 'duplicates', DUPLICATE_CHOICES, 'retain');
   if (booleanOption(options, 'validate', false))

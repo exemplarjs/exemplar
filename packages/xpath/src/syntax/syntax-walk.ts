@@ -12,32 +12,20 @@ function isSyntax(value: unknown): value is object {
   );
 }
 
-/** The first function a syntax tree calls or names that passes a test, by a walk that stops there; undefined for none. */
-export function findFunctionName(node: object, test: (name: UnresolvedName) => boolean): UnresolvedName | undefined {
-  if (Array.isArray(node)) {
-    // Every list in a syntax tree holds syntax nodes.
-    for (const item of node as readonly object[]) {
-      const found = findFunctionName(item, test);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  }
+/** Adds to a list every function a syntax tree calls or names, in the order they are written. */
+function collectFunctionNames(node: object, names: UnresolvedName[]): void {
   const syntax = node as { readonly kind?: unknown; readonly name?: UnresolvedName };
-  if (CALL_KINDS.has(syntax.kind as string) && test(syntax.name as UnresolvedName)) return syntax.name;
+  if (CALL_KINDS.has(syntax.kind as string)) names.push(syntax.name as UnresolvedName);
+  // A list's keys are its indexes, and every list in a syntax tree holds syntax nodes.
   for (const key in node) {
     const value = (node as Record<string, unknown>)[key];
-    const found = isSyntax(value) ? findFunctionName(value, test) : undefined;
-    if (found !== undefined) return found;
+    if (isSyntax(value)) collectFunctionNames(value, names);
   }
-  return undefined;
 }
 
 /** Every function a syntax tree calls or names, in the order they are written. */
 export function functionNames(node: object): UnresolvedName[] {
   const names: UnresolvedName[] = [];
-  findFunctionName(node, (name) => {
-    names.push(name);
-    return false;
-  });
+  collectFunctionNames(node, names);
   return names;
 }

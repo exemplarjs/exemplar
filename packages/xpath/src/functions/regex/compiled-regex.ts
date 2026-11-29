@@ -1,4 +1,3 @@
-import type { XdmValue } from '@exemplarjs/xdm';
 import {
   checkRegexFlags,
   ErrorFactory,
@@ -8,40 +7,42 @@ import {
   translateRegex,
 } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { stringArgument } from '@/functions/core/values';
 import { CALL_CACHE_CAPACITY, type FunctionDefinition } from '@/functions/function-library';
-import { defineStatefulWithLast } from '@/functions/signatures';
+import { defineStatefulPlainFunction, readSignature, withLastParameter } from '@/functions/signatures';
 
 /** The string arguments of a regex function before its flags: the input, the pattern, and any others. */
 type RegexArguments = readonly [input: string, pattern: string, ...rest: string[]];
 
-/** A regex function's string arguments. */
-function readStrings(args: readonly XdmValue[]): RegexArguments {
-  return args.map((arg) => stringArgument(arg)) as [string, string];
-}
-
 /** Whether a regex function's pattern may match the empty string, as `matches` allows and the functions that divide text do not. */
 type EmptyMatch = 'allowed' | 'refused';
+
+/** The last parameter of a regex function that takes flags. */
+const FLAGS_PARAMETER = '$flags as xs:string';
 
 /**
  * A regex function as two definitions, without and with a last `$flags as xs:string` argument.
  * Its implementation gets the other arguments as strings, the pattern translated, and the flags,
- * `''` when absent. Each place the function is called from keeps the patterns it has translated,
- * so one written in the expression is translated once however many times the call runs.
+ * `''` when absent. Each place the function is called from keeps the patterns it has translated, so one
+ * written in the expression is translated once however many times the call runs.
  */
 export function defineWithFlags(
   signature: string,
   emptyMatch: EmptyMatch,
-  implementation: (strings: RegexArguments, regex: TranslatedRegex, flags: string) => XdmValue
+  implementation: (strings: RegexArguments, regex: TranslatedRegex, flags: string) => unknown
 ): FunctionDefinition[] {
-  return defineStatefulWithLast(signature, '$flags as xs:string', () => {
+  const flagsAt = readSignature(signature).parameterTypes.length;
+  const make = () => {
     const translated = new LruCache<string, TranslatedRegex>(CALL_CACHE_CAPACITY);
-    return (args, last) => {
-      const strings = readStrings(args);
-      const flags = stringArgument(last);
+    return (_: unknown, ...texts: (string | undefined)[]) => {
+      const flags = texts[flagsAt] ?? '';
+      const strings = texts.slice(0, flagsAt).map((text) => text ?? '') as [string, string];
       return implementation(strings, translatedRegex(translated, strings[1], flags, emptyMatch), flags);
     };
-  });
+  };
+  return [
+    defineStatefulPlainFunction(signature, make),
+    defineStatefulPlainFunction(withLastParameter(signature, FLAGS_PARAMETER), make),
+  ];
 }
 
 /**

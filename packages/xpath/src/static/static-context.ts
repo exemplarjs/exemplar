@@ -1,6 +1,8 @@
 import { XS_NAMESPACE } from '@exemplarjs/xdm';
 import { XML_NAMESPACE } from '@exemplarjs/xml/internal';
+import type { Expression } from '@/expressions/expression';
 import type { Collation } from '@/functions/collations/collation';
+import type { DecimalFormat } from '@/functions/formatting/number-picture';
 import type { FunctionLibrary } from '@/functions/function-library';
 import type { CompilerState } from './compiler-state.ts';
 import type { SequenceTypeMatcher } from './matchers.ts';
@@ -57,6 +59,9 @@ export function expandedKey(name: { readonly namespaceURI: string; readonly loca
   return `Q{${name.namespaceURI}}${name.localName}`;
 }
 
+/** The expression a host gives for a call of a function the library lacks, by its expanded name and arity; undefined to refuse it. */
+export type MissingCallCompiler = (namespaceURI: string, localName: string, arity: number) => Expression | undefined;
+
 /**
  * The static context an expression compiles in: its namespaces, default namespaces, base URI,
  * functions and declared variables.
@@ -68,10 +73,20 @@ export class StaticContext implements NamespaceContext {
   /** The collation that compares strings where an expression names none. */
   readonly defaultCollation: Collation;
   readonly functions: FunctionLibrary;
+  /** The functions `function-lookup` finds: those calls bind to, unless the host gives others. */
+  readonly functionLookupLibrary: FunctionLibrary;
+  /** Whether expressions follow XPath 1.0's rules for function arguments, arithmetic and general comparisons. */
+  readonly xpath10Compatible: boolean;
+  /** What a call of a function the library lacks compiles to, where the host defers its error to the call; else XPST0017. */
+  readonly compileMissingCall: MissingCallCompiler | undefined;
   /** The declared variables, by expanded key. */
   readonly variables: ReadonlyMap<string, DeclaredVariable>;
   /** What the compiler keeps for every expression it compiles, such as the collations their URIs name. */
   readonly compilerState: CompilerState;
+  /** The decimal formats `format-number` can name, by expanded key, `''` for the unnamed one; undefined for the default alone. */
+  readonly decimalFormats: ReadonlyMap<string, DecimalFormat> | undefined;
+  /** Reads a variable kept outside the expression's slots, such as a stylesheet's global variable, by expanded key. */
+  readonly findOuterVariable: ((key: string) => Expression | undefined) | undefined;
   readonly #namespaces: ReadonlyMap<string, string>;
 
   constructor(options: {
@@ -81,8 +96,13 @@ export class StaticContext implements NamespaceContext {
     baseURI: string | undefined;
     defaultCollation: Collation;
     functions: FunctionLibrary;
+    functionLookupLibrary?: FunctionLibrary;
+    xpath10Compatible?: boolean;
+    compileMissingCall?: MissingCallCompiler;
     variables: ReadonlyMap<string, DeclaredVariable>;
     compilerState: CompilerState;
+    findOuterVariable?: (key: string) => Expression | undefined;
+    decimalFormats?: ReadonlyMap<string, DecimalFormat>;
   }) {
     this.text = options.text;
     this.#namespaces = options.namespaces;
@@ -90,8 +110,13 @@ export class StaticContext implements NamespaceContext {
     this.baseURI = options.baseURI;
     this.defaultCollation = options.defaultCollation;
     this.functions = options.functions;
+    this.functionLookupLibrary = options.functionLookupLibrary ?? options.functions;
+    this.xpath10Compatible = options.xpath10Compatible === true;
+    this.compileMissingCall = options.compileMissingCall;
     this.variables = options.variables;
     this.compilerState = options.compilerState;
+    this.findOuterVariable = options.findOuterVariable;
+    this.decimalFormats = options.decimalFormats;
   }
 
   resolvePrefix(prefix: string): string | undefined {

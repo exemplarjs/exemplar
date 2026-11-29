@@ -16,11 +16,6 @@ import { byCodePoint } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { atomicEqual } from './atomic-equality.ts';
 
-/** Whether two nodes have the same name, by namespace and local name. */
-function sameName(first: XdmNode, second: XdmNode): boolean {
-  return first.localName === second.localName && first.namespaceURI === second.namespaceURI;
-}
-
 /** Whether two nodes' string values are equal by the options' collation. */
 function sameText(first: XdmNode, second: XdmNode, options: ComparisonOptions): boolean {
   return (options.compareStrings ?? byCodePoint)(first.stringValue, second.stringValue) === 0;
@@ -47,7 +42,9 @@ function attributesEqual(first: XdmNode, second: XdmNode, options: ComparisonOpt
   return (
     attributes.length === others.length &&
     attributes.every((attribute) =>
-      others.some((other) => sameName(attribute, other) && sameText(attribute, other, options))
+      others.some(
+        (other) => attribute.hasName(other.localName, other.namespaceURI) && sameText(attribute, other, options)
+      )
     )
   );
 }
@@ -61,7 +58,7 @@ function nodeEqual(first: XdmNode, second: XdmNode, options: ComparisonOptions):
     }
     case NodeKind.ELEMENT: {
       return (
-        sameName(first, second) &&
+        first.hasName(second.localName, second.namespaceURI) &&
         attributesEqual(first, second, options) &&
         nodesEqual(comparedChildren(first), comparedChildren(second), options)
       );
@@ -71,7 +68,7 @@ function nodeEqual(first: XdmNode, second: XdmNode, options: ComparisonOptions):
       return sameText(first, second, options);
     }
     default: {
-      return sameName(first, second) && sameText(first, second, options);
+      return first.hasName(second.localName, second.namespaceURI) && sameText(first, second, options);
     }
   }
 }

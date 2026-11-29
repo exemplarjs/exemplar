@@ -1,5 +1,5 @@
 import type { ResolvedSource, URIResolver } from '@exemplarjs/xml';
-import { type EvaluationOptions, XPathCompiler, XPathException } from '@/index';
+import { type EvaluationOptions, XPathCompiler } from '@/index';
 
 /** A resource a test resolver supplies: text, or a resolved source as it is. */
 type Resource = string | ResolvedSource;
@@ -32,6 +32,7 @@ export const PAUSING_DOCUMENTS: Readonly<Record<string, string>> = {
   'u:b.xml': '<b>3</b>',
   'u:1.xml': '<x>1</x>',
   'u:2.xml': '<x>2</x>',
+  'u:c.xml': '<c k="1"><d k="2"/></c>',
 };
 
 /** An expression's items as strings, evaluated with a resolver that answers at once and with one that answers with a promise. */
@@ -44,17 +45,4 @@ export async function stringsBothWays(
     executable.evaluateStrings(null, readingWith(resolverOf(resources))),
     await executable.evaluateStringsAsync(null, readingWith(resolverOf(resources, true))),
   ];
-}
-
-/** The code of the error an expression raises when evaluated with a resolver that answers with a promise. */
-export async function asyncErrorCode(
-  expression: string,
-  resources: Readonly<Record<string, Resource>> = PAUSING_DOCUMENTS
-): Promise<string | undefined> {
-  try {
-    await new XPathCompiler().compile(expression).evaluateAsync(null, readingWith(resolverOf(resources, true)));
-  } catch (error) {
-    return error instanceof XPathException ? error.code : undefined;
-  }
-  return undefined;
 }

@@ -15,19 +15,9 @@ import { type Token, TokenKind } from './tokens.ts';
 const ONE_CHARACTER_SYMBOLS: readonly (string | undefined)[] = symbolTable('()[]{},$@./:=<>+-*|!?#');
 
 /** The symbols of two characters by their first character's code, each a map from its second's; matched before single ones. */
-const TWO_CHARACTER_SYMBOLS: readonly (ReadonlyMap<number, string> | undefined)[] = twoCharacterTable([
-  '//',
-  '::',
-  ':=',
-  '..',
-  '!=',
-  '<=',
-  '<<',
-  '>=',
-  '>>',
-  '=>',
-  '||',
-]);
+const TWO_CHARACTER_SYMBOLS: readonly (ReadonlyMap<number, string> | undefined)[] = twoCharacterTable(
+  '// :: := .. != <= << >= >> => ||'.split(' ')
+);
 
 /** A table of one-character symbols by character code. */
 function symbolTable(symbols: string): (string | undefined)[] {

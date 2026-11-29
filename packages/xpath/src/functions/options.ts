@@ -1,7 +1,7 @@
 import { XdmAtomicValue, XdmMap, type XdmValue } from '@exemplarjs/xdm';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import type { DynamicContext } from '@/runtime/dynamic-context';
-import type { Pausable } from '@/runtime/pausing';
+import type { Awaitable } from '@/runtime/awaitable';
+import type { CallContext } from '@/runtime/dynamic-context';
 import type { SequenceTypeMatcher } from '@/static/matchers';
 import { isTrue, onlyItem, stringArgument } from './core/values.ts';
 import { convertArgument } from './function-conversion.ts';
@@ -48,11 +48,7 @@ export function choiceOption<const Choice extends string>(
 }
 
 /** What a function with options does: its arguments without the options, the options map, and the dynamic context. */
-type OptionsImplementation = (
-  args: readonly XdmValue[],
-  options: XdmMap,
-  context: DynamicContext
-) => Pausable<XdmValue>;
+type OptionsImplementation = (args: readonly XdmValue[], options: XdmMap, context: CallContext) => Awaitable<XdmValue>;
 
 /** A function defined twice: by its signature, with no options, and with a `$options as map(*)` argument after the others. */
 export function defineWithOptions(signature: string, implementation: OptionsImplementation): FunctionDefinition[] {

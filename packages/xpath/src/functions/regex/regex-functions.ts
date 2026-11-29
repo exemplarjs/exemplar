@@ -1,9 +1,7 @@
-import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmValue } from '@exemplarjs/xdm';
 import { isAsciiDigit, Radix, splitWhitespace, type TranslatedRegex } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { booleanResult, stringArgument, stringResult } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { defineFunction } from '@/functions/signatures';
+import { definePlainFunction } from '@/functions/signatures';
 import { defineWithFlags, segments } from './compiled-regex.ts';
 
 /** A piece of a replacement string: literal text, or the text a group matched, 0 being the whole match. */
@@ -80,9 +78,9 @@ function replace(input: string, translated: TranslatedRegex, replacement: string
 }
 
 /** `fn:tokenize`: the text between the separators the pattern matches, empty for empty input; a separator at the start gives a leading `''`. */
-function tokenize(input: string, translated: TranslatedRegex): XdmValue {
-  if (input === '') return EMPTY_SEQUENCE;
-  return [...segments(translated, input)].flatMap(({ from, match }) => stringResult(input.slice(from, match?.index)));
+function tokenize(input: string, translated: TranslatedRegex): string[] {
+  if (input === '') return [];
+  return Array.from(segments(translated, input), ({ from, match }) => input.slice(from, match?.index));
 }
 
 /** The regular expression functions (F&O §5.6), but `analyze-string`, which builds a tree. */
@@ -90,16 +88,14 @@ export const REGEX_FUNCTIONS: readonly FunctionDefinition[] = [
   ...defineWithFlags(
     'fn:matches($input as xs:string?, $pattern as xs:string) as xs:boolean',
     'allowed',
-    ([input], regex) => booleanResult(regex.regex.test(input))
+    ([input], regex) => regex.regex.test(input)
   ),
   ...defineWithFlags(
     'fn:replace($input as xs:string?, $pattern as xs:string, $replacement as xs:string) as xs:string',
     'refused',
-    ([input, , replacement = ''], regex, flags) => stringResult(replace(input, regex, replacement, flags.includes('q')))
+    ([input, , replacement = ''], regex, flags) => replace(input, regex, replacement, flags.includes('q'))
   ),
-  defineFunction('fn:tokenize($input as xs:string?) as xs:string*', ([input]) =>
-    splitWhitespace(stringArgument(input)).map((token) => XdmAtomicValue.string(token))
-  ),
+  definePlainFunction('fn:tokenize($input as xs:string?) as xs:string*', (_, input = '') => splitWhitespace(input)),
   ...defineWithFlags(
     'fn:tokenize($input as xs:string?, $pattern as xs:string) as xs:string*',
     'refused',

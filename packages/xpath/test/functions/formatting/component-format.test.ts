@@ -8,6 +8,10 @@ function formats(...pictures: readonly string[]): string[] {
 }
 
 describe('date and time components', () => {
+  it('shorten AM and PM to their width but never pad them', () => {
+    expect(strings("format-time(xs:time('00:05:00'), '[PNn,4-8]|[PNn,3-3]|[PN,1-1]')")).toEqual(['Am|Am|A']);
+  });
+
   it('write numbers by their default and given presentation', () => {
     expect(
       formats('[Y]-[M]-[D] [H]:[m]:[s]', '[Y0001]-[M01]-[D01]', '[d] [W] [w] [F1] [h]', '[DI] [Mi] [Dw] [Da]')

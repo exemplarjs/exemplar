@@ -3,7 +3,10 @@ import type { URIResolver } from '@exemplarjs/xml';
 
 /** The clock and timezone an evaluation runs with, which the date and time functions and comparisons read. */
 export interface TemporalSettings {
-  /** The current date and time, fixed for the whole evaluation; the moment the call starts by default. */
+  /**
+   * The current date and time, fixed for the whole evaluation; by default the moment an expression
+   * first asks for it.
+   */
   readonly currentDateTime?: Date;
   /**
    * The timezone a date or time without one is taken to be in, and the one `current-dateTime()`

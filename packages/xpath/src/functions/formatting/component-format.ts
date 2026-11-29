@@ -124,12 +124,16 @@ function writeFraction(fraction: Decimal, marker: VariableMarker, context: Rende
   return reversed(formatDigits(reversed(kept), pattern, minimum));
 }
 
-/** A name, capitalized as the marker asks or by the component's default, fitted to its width. */
+/** A name, capitalized as the marker asks or by the component's default, fitted to its width; AM and PM are shortened but never padded. */
 function writeNamed(value: NamedValue, marker: VariableMarker, context: RenderContext): string {
   const nameCase = isNameCase(marker.presentation)
     ? marker.presentation
     : (COMPONENT_RULES[marker.component].presentation as NameCase);
-  return writeName(value, nameCase, marker.width, context.language);
+  const { width } = marker;
+  // AM and PM are shortened to the width but never padded.
+  const fitted =
+    marker.component === 'P' && width !== undefined ? { minimum: undefined, maximum: width.maximum } : width;
+  return writeName(value, nameCase, fitted, context.language);
 }
 
 /** A component that is a name when the marker asks for one, and else a number. */
@@ -175,7 +179,7 @@ export function writeMarker(asWritten: VariableMarker, value: XMLGregorianCalend
   checkAvailable(asWritten.component, value);
   if (asWritten.component === 'Z' || asWritten.component === 'z') {
     const options = { gmt: asWritten.component === 'z', traditional: asWritten.traditional };
-    return formatTimezone(value.timezone, asWritten.presentation, options);
+    return formatTimezone(value.timezone, asWritten.presentation, options, asWritten.width?.maximum);
   }
   const marker = supported(asWritten);
   switch (marker.component) {

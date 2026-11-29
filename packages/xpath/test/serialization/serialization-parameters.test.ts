@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { XPathCompiler, XPathException } from '@/index';
+import { escapingMarkerOf, serializationParameters } from '@/serialization/serialization-parameters';
 import { parse } from '../helpers/evaluate.ts';
 
 const OUTPUT = 'http://www.w3.org/2010/xslt-xquery-serialization';
@@ -81,6 +82,11 @@ describe('serialization parameters in an element', () => {
       '<a>\n  <b>x</b>\n</a>'
     );
     expect(elementError('<output:indent value="maybe"/>')).toBe('SEPM0017');
+  });
+
+  it('raises SEPM0017 for an element that names no parameter, even one named as every object has a member', () => {
+    for (const name of ['nonsense', 'toString', 'constructor', 'hasOwnProperty', '__proto__'])
+      expect(elementError(`<output:${name} value="yes"/>`), name).toBe('SEPM0017');
   });
 
   it('reads standalone as yes, no or omit', () => {
@@ -177,5 +183,21 @@ describe('serialization parameters in an element', () => {
     expect(elementError('<output:normalization-form value="NFC&#x2003;"/>')).toBe('SESU0011');
     // A name list splits at XML whitespace only, so a U+00A0 between two names leaves one name that is not a QName.
     expect(elementError('<output:cdata-section-elements value="a&#xA0;b"/>')).toBe('SEPM0017');
+  });
+});
+
+describe('escapingMarkerOf', () => {
+  it('reads the JAXP markers as disabling and enabling escaping, only when the parameters honour them', () => {
+    const [off, on, other] =
+      parse('<r><?javax.xml.transform.disable-output-escaping?><?javax.xml.transform.enable-output-escaping?><?x?></r>')
+        .children()[0]
+        ?.children() ?? [];
+    const honoured = { ...serializationParameters(undefined), honoursEscapingMarkers: true };
+    expect([off, on, other].map((node) => node && escapingMarkerOf(node, honoured))).toEqual([
+      'disable',
+      'enable',
+      undefined,
+    ]);
+    expect(off && escapingMarkerOf(off, serializationParameters(undefined))).toBeUndefined();
   });
 });

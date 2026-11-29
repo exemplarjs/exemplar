@@ -1,7 +1,9 @@
 import { LruCache } from '@exemplarjs/xml/internal';
-import { compile, type CompileState } from '@/compile/compiler';
+import { buildExpression } from '@/build/builder';
 import { codepointCollation, type Collation } from '@/functions/collations/collation';
 import { COLLATIONS } from '@/functions/collations/resolve-collation';
+import type { DecimalFormat } from '@/functions/formatting/number-picture';
+import type { FunctionGroup } from '@/functions/function-group';
 import type { FunctionLibrary } from '@/functions/function-library';
 import { CompilerState } from '@/static/compiler-state';
 import { resolvePlainName } from '@/static/name-resolution';
@@ -10,6 +12,7 @@ import { sequenceTypeFromText } from '@/static/type-resolution';
 import { parseXPath } from '@/syntax/parser';
 import { TokenStream } from '@/syntax/token-stream';
 import type { Converters } from './converters.ts';
+import { type DecimalFormatProperties, decimalFormatsOf } from './decimal-formats.ts';
 import type { BoundVariable } from './variable-binding.ts';
 import type { VariableDeclarations, VariableValues } from './variable-types.ts';
 import { XPathErrorCode, xpathError } from './xpath-exception.ts';
@@ -36,6 +39,20 @@ export interface XPathCompilerOptions {
    * shares the cache. On by default; the compiler holds 256, dropping the least recently used.
    */
   readonly cache?: boolean;
+  /**
+   * Function groups the compiler has besides its own; a function in a group replaces the compiler's own of the
+   * same name and arity.
+   */
+  readonly functions?: readonly FunctionGroup[];
+  /**
+   * Whether expressions are compiled in XPath 1.0 compatibility mode (XPath 3.1 §2.1.1): an argument of one
+   * item is its first, arithmetic takes numbers as `fn:number` makes them, and comparisons follow XPath 1.0. Off by default.
+   */
+  readonly xpath10Compatible?: boolean;
+  /** The decimal format `format-number` uses when it is given no name. */
+  readonly decimalFormat?: DecimalFormatProperties;
+  /** The decimal formats `format-number` can name, by name: `'ch'`, or `'Q{urn:app}ch'` for one in a namespace. */
+  readonly decimalFormats?: Readonly<Record<string, DecimalFormatProperties>>;
 }
 
 /** How one expression is compiled. */
@@ -56,6 +73,7 @@ export class XPathCompilerBase<Custom = never> {
   readonly #options: XPathCompilerOptions;
   readonly #namespaces: ReadonlyMap<string, string>;
   readonly #defaultCollation: Collation;
+  readonly #decimalFormats: ReadonlyMap<string, DecimalFormat> | undefined;
   /** What every expression the compiler compiles shares, such as the collations their URIs name. */
   readonly #state = new CompilerState();
   /** The executables made, by expression and variables, unless `cache` is off. */
@@ -71,6 +89,7 @@ export class XPathCompilerBase<Custom = never> {
     this.#defaultCollation =
       collation === undefined ? codepointCollation : this.#state.get(COLLATIONS).resolve(collation, options.baseURI);
     this.#executables = options.cache === false ? undefined : new LruCache(EXECUTABLE_CAPACITY);
+    this.#decimalFormats = decimalFormatsOf(options.decimalFormat, options.decimalFormats);
   }
 
   /** The static context an expression is compiled in, with the compiler's namespaces, base URI and functions. */
@@ -83,7 +102,9 @@ export class XPathCompilerBase<Custom = never> {
       defaultCollation: this.#defaultCollation,
       functions: this.library,
       variables,
+      xpath10Compatible: this.#options.xpath10Compatible === true,
       compilerState: this.#state,
+      ...(this.#decimalFormats !== undefined && { decimalFormats: this.#decimalFormats }),
     });
   }
 
@@ -112,22 +133,11 @@ export class XPathCompilerBase<Custom = never> {
     const variables = this.#declare(options.variables ?? []);
     const declared = new Map<string, DeclaredVariable>(variables.map((variable) => [variable.key, variable]));
     const context = this.staticContext(expression, declared);
-    const state: CompileState = {
-      context,
-      scope: undefined,
-      slotCount: variables.length,
-      resourceURIs: [],
-      operands: undefined,
-      positionFree: new Map(),
-    };
-    const evaluator = compile(syntax, state);
     return new XPathExecutable({
-      evaluator,
-      slotCount: state.slotCount,
+      ...buildExpression(syntax, context, variables.length),
       variables,
       staticContext: context,
       converters: this.#options.converters ?? {},
-      resourceURIs: state.resourceURIs,
     });
   }
 
