@@ -32,6 +32,8 @@ export function createLibraryConfig(options: UserConfig = {}): UserConfig {
     // Keeps the source's module boundaries, so each module stays as V8 sees it in development.
     unbundle: true,
     deps: { neverBundle: true },
+    // The package publishes `src`, so maps name those files and the documentation stays in the declarations.
+    outputOptions: { comments: { jsdoc: false }, sourcemapExcludeSources: true },
     ...options,
     copy: [...legalFiles(), ...(Array.isArray(options.copy) ? options.copy : [])],
   });

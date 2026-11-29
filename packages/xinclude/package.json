@@ -25,6 +25,7 @@
   },
   "files": [
     "dist",
+    "src",
     "NOTICE",
     "THIRD_PARTY_LICENSES"
   ],
