@@ -115,7 +115,9 @@ describe('EventWriter (XMLEventWriter)', () => {
     const chunks: string[] = [];
     const writer = new XMLOutputFactory(NO_DECLARATION).createEventWriter({
       write: (chunk) => void chunks.push(chunk),
-      drain: async () => void waits++,
+      drain: async () => {
+        waits++;
+      },
     });
     await writer.addAsync(new XMLInputFactory().createAsyncEventReader(stream()));
     await writer.drain();
@@ -158,7 +160,9 @@ describe('EventWriter (XMLEventWriter)', () => {
     const chunks: string[] = [];
     const writer = new XMLOutputFactory(NO_DECLARATION).createEventWriter({
       write: (chunk) => void chunks.push(chunk),
-      drain: async () => void waits++,
+      drain: async () => {
+        waits++;
+      },
     });
     await writer.addAsync(many());
     writer.flush();

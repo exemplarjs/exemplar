@@ -85,7 +85,7 @@ describe('WritableStreamSink', () => {
 
   it('locks the stream it writes to', () => {
     const stream = new WritableStream<Uint8Array>();
-    void new WritableStreamSink(stream);
+    new WritableStreamSink(stream);
     expect(stream.locked).toBe(true);
   });
 

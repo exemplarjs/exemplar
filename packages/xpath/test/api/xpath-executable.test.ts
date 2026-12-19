@@ -372,13 +372,11 @@ describe('dates, times and durations at the boundary', () => {
   });
 
   it('type the variables of each other kind of type, and anything for the rest', () => {
-    for (const numeric of [
-      expectTypeOf<JsValueOf<'xs:double'>>(),
-      expectTypeOf<JsValueOf<'xs:int'>>(),
-      expectTypeOf<JsValueOf<'xs:positiveInteger'>>(),
-      expectTypeOf<JsValueOf<'xs:unsignedShort'>>(),
-    ])
-      numeric.toEqualTypeOf<number | bigint | XdmItem>();
+    type NumericValue = number | bigint | XdmItem;
+    expectTypeOf<JsValueOf<'xs:double'>>().toEqualTypeOf<NumericValue>();
+    expectTypeOf<JsValueOf<'xs:int'>>().toEqualTypeOf<NumericValue>();
+    expectTypeOf<JsValueOf<'xs:positiveInteger'>>().toEqualTypeOf<NumericValue>();
+    expectTypeOf<JsValueOf<'xs:unsignedShort'>>().toEqualTypeOf<NumericValue>();
     expectTypeOf<JsValueOf<'xs:boolean'>>().toEqualTypeOf<boolean | XdmItem>();
     expectTypeOf<JsValueOf<'xs:NCName'>>().toEqualTypeOf<string | XdmItem>();
     expectTypeOf<JsValueOf<'xs:untypedAtomic'>>().toEqualTypeOf<string | XdmItem>();

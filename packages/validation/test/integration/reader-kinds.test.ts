@@ -36,7 +36,7 @@ const CONSUMERS: readonly (readonly [string, (reader: AnyReader) => void])[] = [
       while (reader.next() !== EventType.END_DOCUMENT);
     },
   ],
-  ['the event reader', (reader) => void [...validating([]).createEventReader(reader)]],
+  ['the event reader', (reader) => void Array.from(validating([]).createEventReader(reader))],
   ['SAX', (reader) => new SAXParser(validating([])).parse(reader, {})],
 ];
 

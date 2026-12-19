@@ -50,7 +50,9 @@ function permute(items: XdmValue, start: number): XdmValue {
     const { number, next } = step(state);
     state = next;
     const other = Math.floor(number * (index + 1));
-    [shuffled[index], shuffled[other]] = [shuffled[other] as XdmItem, shuffled[index] as XdmItem];
+    const item = shuffled[index] as XdmItem;
+    shuffled[index] = shuffled[other] as XdmItem;
+    shuffled[other] = item;
   }
   return shuffled;
 }

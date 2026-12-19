@@ -19,7 +19,14 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # The types follow the Node version CI runs, so a new major is taken by hand with it.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
     groups:
+      # New linter versions often tighten rules and need code changes, so they do not hold up the rest.
+      linters:
+        patterns: ['oxlint*', 'eslint-plugin-*']
       dependencies:
         patterns: ['*']
     commit-message:

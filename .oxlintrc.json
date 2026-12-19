@@ -262,7 +262,6 @@
     "sonarjs/no-empty-collection": "error",
     "sonarjs/no-empty-group": "error",
     "sonarjs/no-empty-parameterized-test-dataset": "error",
-    "sonarjs/no-empty-test-file": "error",
     "sonarjs/no-empty-test-title": "error",
     "sonarjs/no-equals-in-for-termination": "error",
     "sonarjs/no-exclusive-tests": "error",
@@ -396,7 +395,8 @@
     "sonarjs/prefer-default-last": "off", // default-case-last
     "sonarjs/unused-import": "off", // no-unused-vars, except in tests
     "sonarjs/updated-const-var": "off", // no-const-assign in JavaScript, the compiler in TypeScript
-    "sonarjs/vitest-mock-at-module-scope": "off" // vitest/hoisted-apis-on-top
+    "sonarjs/vitest-mock-at-module-scope": "off", // vitest/hoisted-apis-on-top
+    "sonarjs/no-empty-test-file": "off" // on for test files alone, in an override below
   },
   "overrides": [
     // The library runs on every runtime, so its source cannot use the Node standard library.
@@ -508,6 +508,12 @@
         "sonarjs/no-unthrown-error": "error",
         "sonarjs/unused-import": "error"
       }
+    },
+    // The test files themselves, not the helpers and fixtures beside them.
+    {
+      "files": ["**/*.test.{js,ts}", "**/*.spec.{js,ts}"],
+      "jsPlugins": ["eslint-plugin-sonarjs"],
+      "rules": { "sonarjs/no-empty-test-file": "error" }
     },
     // Nothing type-checks JavaScript, so these catch undefined and redeclared names. TypeScript allows a value and
     // a type to share a name.
