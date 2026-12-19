@@ -416,21 +416,12 @@ describe('the async event reader, further', () => {
   it('rejects with the reader’s error, per event, per batch and in streams', async () => {
     const bad = '<a><b></a>';
     const code = expect.objectContaining({ code: 'WF_END_TAG_MISMATCH' });
-    await expect(
-      (async () => {
-        for await (const event of xml.createAsyncEventReader(chunked(bad, 2))) void event;
-      })()
-    ).rejects.toThrow(code);
-    await expect(
-      (async () => {
-        for await (const batch of xml.createAsyncEventReader(chunked(bad, 2)).batches()) void batch;
-      })()
-    ).rejects.toThrow(code);
-    await expect(
-      (async () => {
-        for await (const event of xml.createEventStream(chunked(bad, 2))) void event;
-      })()
-    ).rejects.toThrow(code);
+    const events = xml.createAsyncEventReader(chunked(bad, 2));
+    await expect(Array.fromAsync(events)).rejects.toThrow(code);
+    const batches = xml.createAsyncEventReader(chunked(bad, 2)).batches();
+    await expect(Array.fromAsync(batches)).rejects.toThrow(code);
+    const stream = xml.createEventStream(chunked(bad, 2));
+    await expect(Array.fromAsync(stream)).rejects.toThrow(code);
   });
 
   it('reads a fed cursor as it is fed', async () => {
