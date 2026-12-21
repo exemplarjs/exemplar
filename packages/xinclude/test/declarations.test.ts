@@ -18,8 +18,8 @@ function root(xml: string, systemId = 'file:///doc/part.xml'): StreamReader {
 }
 
 /** Fails as the reader does on a declaration made differently. */
-function conflict(what: string): never {
-  throw new Error(what);
+function conflict(declaration: string): never {
+  throw new Error(declaration);
 }
 
 /** The declarations a document has, before anything is included. */
@@ -30,28 +30,28 @@ function declarations(reader: StreamReader): Declarations {
 describe('Declarations (XInclude §4.5.1)', () => {
   it('adds the unparsed entities and notations a start tag names, each entity with its notation', () => {
     const tag = root(`${dtd('logo.gif', 'image/gif')}<r pics="logo" kind="gif"/>`);
-    const ours = declarations(root('<r/>', 'file:///doc/main.xml'));
-    ours.addNamedBy(tag, declarations(tag));
-    const added = ours.included.map((item) => [item.kind, 'declaration' in item ? item.declaration.name : '']);
+    const including = declarations(root('<r/>', 'file:///doc/main.xml'));
+    including.addNamedBy(tag, declarations(tag));
+    const added = including.included.map((item) => [item.kind, 'declaration' in item ? item.declaration.name : '']);
     expect(added).toEqual([
       ['entity', 'logo'],
       ['notation', 'gif'],
     ]);
-    expect(ours.entity('logo')?.notation).toBe('gif');
-    expect(ours.notation('gif')?.systemId).toBe('image/gif');
+    expect(including.entity('logo')?.notation).toBe('gif');
+    expect(including.notation('gif')?.systemId).toBe('image/gif');
   });
 
   it('keeps one declaration when both documents make it the same way, resolving system identifiers', () => {
     const tag = root(`${dtd('logo.gif', 'image/gif')}<r pics="logo"/>`);
-    const ours = declarations(root(`${dtd('logo.gif', 'image/gif')}<r/>`, 'file:///doc/main.xml'));
-    ours.addNamedBy(tag, declarations(tag));
-    expect(ours.included).toEqual([]);
+    const including = declarations(root(`${dtd('logo.gif', 'image/gif')}<r/>`, 'file:///doc/main.xml'));
+    including.addNamedBy(tag, declarations(tag));
+    expect(including.included).toEqual([]);
   });
 
   it('knows only the unparsed entities of a document, not its parsed ones', () => {
     const tag = root(`<!DOCTYPE r [<!ENTITY text "parsed"><!ENTITY logo SYSTEM "logo.gif" NDATA gif>]><r/>`);
-    const theirs = declarations(tag);
-    expect([theirs.entity('text'), theirs.entity('logo')?.name]).toEqual([undefined, 'logo']);
+    const declared = declarations(tag);
+    expect([declared.entity('text'), declared.entity('logo')?.name]).toEqual([undefined, 'logo']);
   });
 
   it('fails on an unparsed entity or a notation declared differently', () => {

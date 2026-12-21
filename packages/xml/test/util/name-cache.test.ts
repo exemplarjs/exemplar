@@ -15,7 +15,7 @@ describe('NameCache', () => {
     ]);
   });
 
-  it('tells apart names that share a place, the later one replacing the earlier', () => {
+  it('tells apart names that share a slot, the later one replacing the earlier', () => {
     // The same length and the same first, middle and last characters.
     const names = new NameCache();
     names.add('abcd');

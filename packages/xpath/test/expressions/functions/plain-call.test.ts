@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r><x n=" a  b ">one</x><x n="">\u{1F600}two\n three </x><x/><y n="B"/></r>');
 const SETTING = {
   contextItem: TREE,
   variables: {
     texts: [' a ', 'b  c'],
-    numbers: [1, 2],
+    numbers: doubles(1, 2),
     large: [9_007_199_254_740_991n, 9_007_199_254_740_991n],
     huge: [9_007_199_254_740_993n, 1n],
     flag: true,

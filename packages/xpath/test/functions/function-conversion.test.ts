@@ -15,6 +15,17 @@ describe('convertArgument', () => {
     expect(errorCode('function($a as xs:error?) { 1 }([1])')).toBe('XPTY0004');
   });
 
+  it("leaves an array's untyped values as they are for xs:untypedAtomic and xs:anyAtomicType", () => {
+    const untyped = ['xs:untypedAtomic a', 'xs:untypedAtomic b'];
+    expect(
+      evaluate('function($a as xs:untypedAtomic*) { $a }([xs:untypedAtomic("a"), xs:untypedAtomic("b")])')
+    ).toEqual(untyped);
+    expect(
+      evaluate('function($a as xs:anyAtomicType*) { $a }([xs:untypedAtomic("a"), xs:untypedAtomic("b")])')
+    ).toEqual(untyped);
+    expect(errorCode('function($a as xs:anyAtomicType) { $a }([1, 2])')).toBe('XPTY0004');
+  });
+
   it('raises XPTY0117 for an untyped value given for a QName', () => {
     expect(errorCode('function($a as xs:QName) { $a }(xs:untypedAtomic("a"))')).toBe('XPTY0117');
     expect(errorCode('function($a as xs:NOTATION) { $a }(xs:untypedAtomic("a"))')).toBe('XPTY0117');

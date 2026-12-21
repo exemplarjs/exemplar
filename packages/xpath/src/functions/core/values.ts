@@ -1,51 +1,61 @@
-import {
-  type ComparisonOptions,
-  EMPTY_SEQUENCE,
-  XdmAtomicValue,
-  type XdmItem,
-  type XdmValue,
-  XS,
-} from '@exemplarjs/xdm';
+import { type Decimal, EMPTY_SEQUENCE, XdmAtomicValue, type XdmItem, type XdmValue, XS } from '@exemplarjs/xdm';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
+import type { QName } from '@exemplarjs/xml';
 import type { Collation } from '@/functions/collations/collation';
 import { COLLATIONS } from '@/functions/collations/resolve-collation';
-import type { FunctionDefinition } from '@/functions/function-library';
-import { defineWithLast } from '@/functions/signatures';
+import type { FunctionImplementation } from '@/functions/function-library';
+import type { Awaitable } from '@/runtime/awaitable';
 import type { CallContext } from '@/runtime/dynamic-context';
+import type { EvaluationContext } from '@/static/static-context';
 
 export { booleanResult } from '@/runtime/boolean-value';
 
 /** A string as a value. */
 export function stringResult(text: string): XdmValue {
-  return [XdmAtomicValue.string(text)];
+  return new SingletonSequence(XdmAtomicValue.string(text));
 }
 
 /** An integer as a value. */
 export function integerResult(value: bigint | number): XdmValue {
-  return [XdmAtomicValue.integer(value)];
+  return new SingletonSequence(XdmAtomicValue.integer(value));
 }
 
 /** A URI as a value of type `xs:anyURI`. */
 export function anyURIResult(uri: string): XdmValue {
-  return [new XdmAtomicValue(XS.anyURI, uri)];
+  return new SingletonSequence(new XdmAtomicValue(XS.anyURI, uri));
+}
+
+/** A QName as a value of type `xs:QName`. */
+export function qNameResult(name: QName): XdmValue {
+  return new SingletonSequence(new XdmAtomicValue(XS.QName, name));
 }
 
 /** A double as a value. */
 export function doubleResult(value: number): XdmValue {
-  return [XdmAtomicValue.double(value)];
+  return new SingletonSequence(XdmAtomicValue.double(value));
+}
+
+/** A decimal as a value. */
+export function decimalResult(value: Decimal): XdmValue {
+  return new SingletonSequence(XdmAtomicValue.decimal(value));
 }
 
 /** The one atomic value of an argument converted to an optional atomic type, or undefined when it is empty. */
 export function optionalAtomic(value: XdmValue | undefined): XdmAtomicValue | undefined {
-  return value?.[0] as XdmAtomicValue | undefined;
+  return value?.at(0) as XdmAtomicValue | undefined;
 }
 
-/** A function of one optional atomic argument: the empty sequence when it is empty, else what the operation gives. */
-export function propagatingEmpty(
-  operation: (value: XdmAtomicValue) => XdmValue
-): (args: readonly XdmValue[]) => XdmValue {
-  return ([arg]) => {
-    const value = optionalAtomic(arg);
-    return value === undefined ? EMPTY_SEQUENCE : operation(value);
+/**
+ * A function whose first argument is an optional atomic value: `whenEmpty` for none, else what the operation gives for
+ * the content of the value, such as a string, with all the arguments and the context.
+ */
+export function propagatingEmpty<Content extends XdmAtomicValue['value']>(
+  operation: (content: Content, args: readonly XdmValue[], context: CallContext) => Awaitable<XdmValue>,
+  whenEmpty: XdmValue = EMPTY_SEQUENCE
+): FunctionImplementation {
+  return (args, context) => {
+    const value = optionalAtomic(args[0]);
+    return value === undefined ? whenEmpty : operation(value.value as Content, args, context);
   };
 }
 
@@ -61,7 +71,7 @@ export function optionalString(value: XdmValue | undefined): string | undefined 
 
 /** The one item of an argument of a type with exactly one item, as the kind of item the type gives. */
 export function onlyItem<Item extends XdmItem = XdmItem>(value: XdmValue | undefined): Item {
-  return (value as XdmValue)[0] as Item;
+  return (value as XdmValue).at(0) as Item;
 }
 
 /** The number of an argument of a numeric type with exactly one item, such as `xs:integer`. */
@@ -89,39 +99,28 @@ export function characters(text: string): string[] {
   return hasSupplementary(text) ? Array.from(text) : text.split('');
 }
 
-/** What a function with a collation does: its arguments without the collation, the dynamic context, and the collation. */
-type CollatedImplementation = (args: readonly XdmValue[], context: CallContext, collation: Collation) => XdmValue;
-
-/**
- * A function defined twice: by its signature, with the default collation, and with a `$collation`
- * argument after the others, which names the collation it uses.
- */
-export function defineWithCollation(signature: string, implementation: CollatedImplementation): FunctionDefinition[] {
-  return defineWithLast(signature, '$collation as xs:string', (args, uri, context) =>
-    implementation(args, context, collationOf(optionalString(uri), context))
-  );
+/** The collation a `$collation` argument names, resolved against the static base URI; the default collation when there is none. */
+export function collationArgument(value: XdmValue | undefined, evaluationContext: EvaluationContext): Collation {
+  return collationOf(optionalString(value), evaluationContext);
 }
 
 /** The collation a URI names, resolved against the static base URI; the default collation when there is no URI. */
-export function collationOf(uri: string | undefined, context: CallContext): Collation {
-  const staticContext = context.environment.staticContext;
-  if (uri === undefined) return staticContext.defaultCollation;
-  return staticContext.compilerState.get(COLLATIONS).resolve(uri, staticContext.baseURI);
+export function collationOf(uri: string | undefined, evaluationContext: EvaluationContext): Collation {
+  if (uri === undefined) return evaluationContext.defaultCollation;
+  return evaluationContext.compilerState.get(COLLATIONS).resolve(uri, evaluationContext.baseURI);
 }
 
-/** The comparison options of a context, with strings compared by a collation. */
-export function comparisonWith(context: CallContext, collation: Collation): ComparisonOptions {
-  return { implicitTimezone: context.environment.implicitTimezone, compareStrings: collation.compare };
-}
+/** A range that keeps nothing. */
+const NO_RANGE = [0, 0] as const;
 
 /**
- * The items `substring` and `subsequence` keep: from a start rounded to the nearest whole number,
- * counted from 1, for a rounded length, or to the end when there is no length; none for NaN.
+ * The indexes from 0 that `substring` and `subsequence` keep, from `from` up to, not including, `to`: from a start
+ * rounded to the nearest whole number, counted from 1, for a rounded length, or to the end; none for NaN.
  */
-export function roundedSlice<T>(items: readonly T[], start: number, length: number | undefined): T[] {
+export function roundedRange(start: number, length: number | undefined): readonly [from: number, to: number] {
   const first = Math.round(start);
   const end = length === undefined ? Infinity : first + Math.round(length);
-  if (Number.isNaN(first) || Number.isNaN(end)) return [];
+  if (Number.isNaN(first) || Number.isNaN(end)) return NO_RANGE;
   const from = Math.max(first, 1) - 1;
-  return end <= from + 1 ? [] : items.slice(from, end - 1);
+  return end <= from + 1 ? NO_RANGE : [from, end - 1];
 }

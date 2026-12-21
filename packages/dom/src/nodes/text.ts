@@ -93,13 +93,11 @@ function removeLogicalText(text: Text): void {
 
 /** The text nodes logically adjacent to one, across entity references, in document order. */
 function logicalText(text: Text): Text[] {
-  const after: Text[] = [text];
-  const before: Text[] = [];
-  for (let sibling = text._prev; sibling !== null && isLogicalText(sibling); sibling = sibling._prev)
-    before.unshift(...textsOf(sibling));
-  for (let sibling = text._next; sibling !== null && isLogicalText(sibling); sibling = sibling._next)
-    after.push(...textsOf(sibling));
-  return [...before, ...after];
+  let first: Node = text;
+  while (first._prev !== null && isLogicalText(first._prev)) first = first._prev;
+  const texts: Text[] = [];
+  for (let node: Node | null = first; node !== null && isLogicalText(node); node = node._next) addTexts(node, texts);
+  return texts;
 }
 
 /** The next or previous sibling. */
@@ -136,23 +134,15 @@ function isLogicalText(node: Node): boolean {
   return isText(node) || (node.nodeType === ENTITY_REFERENCE_NODE && textOnly(node));
 }
 
-/** The text nodes a node is or holds. */
-function textsOf(node: Node): Text[] {
-  return node.nodeType === ENTITY_REFERENCE_NODE ? textsIn(node) : [node as Text];
+/** Adds the text nodes a node is or holds to `texts`, in document order. */
+function addTexts(node: Node, texts: Text[]): void {
+  if (node.nodeType === ENTITY_REFERENCE_NODE)
+    for (let child = node.firstChild; child !== null; child = child._next) addTexts(child, texts);
+  else texts.push(node as Text);
 }
 
 /** Whether every child of a node is text, or an entity reference holding only text. */
 function textOnly(node: Node): boolean {
   for (let child = node.firstChild; child !== null; child = child._next) if (!isLogicalText(child)) return false;
   return true;
-}
-
-/** The text nodes below an entity reference that holds only text, in document order. */
-function textsIn(node: Node): Text[] {
-  const texts: Text[] = [];
-  for (let child = node.firstChild; child !== null; child = child._next) {
-    if (isText(child)) texts.push(child);
-    else texts.push(...textsIn(child));
-  }
-  return texts;
 }

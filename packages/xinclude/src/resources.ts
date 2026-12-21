@@ -55,7 +55,7 @@ export interface Waiting {
   readonly uri: string;
   /** Settles once the answer has come, or the resolver has failed. */
   readonly promise: Promise<void>;
-  hasSettled: boolean;
+  isSettled: boolean;
   answer: ResolvedSource | undefined;
   /** What a resolver that rejected failed with. */
   failure: unknown;
@@ -98,9 +98,9 @@ export function findResource(options: ResolvedOptions, href: string, base: strin
 
 /** Asks the URI resolver, then the entity resolver, for a resource, passing on the access list. */
 function askResolvers(options: ResolvedOptions, href: string, base: string, headers: Headers): Resolution {
-  const asked = { ...headers, access: options.accessExternalEntities };
-  const request = { name: '[xinclude]', systemId: href, ...(base !== '' && { baseURI: base }), ...asked };
-  return orElse(options.uriResolver?.resolve(href, base || undefined, asked), () =>
+  const requestOptions = { ...headers, access: options.accessExternalEntities };
+  const request = { name: '[xinclude]', systemId: href, ...(base !== '' && { baseURI: base }), ...requestOptions };
+  return orElse(options.uriResolver?.resolve(href, base || undefined, requestOptions), () =>
     options.entityResolver?.resolveEntity(request)
   );
 }
@@ -134,7 +134,7 @@ export function isStreamOnly(source: ResolvedSource): boolean {
 export function waitFor(uri: string, source: FoundResource['source'], resume: Resume): Waiting {
   const waiting: Waiting = {
     uri,
-    hasSettled: false,
+    isSettled: false,
     answer: undefined,
     failure: undefined,
     hasFailed: false,
@@ -144,12 +144,12 @@ export function waitFor(uri: string, source: FoundResource['source'], resume: Re
       .then(
         (answer) => {
           waiting.answer = answer;
-          waiting.hasSettled = true;
+          waiting.isSettled = true;
         },
         (error: unknown) => {
           waiting.failure = error;
           waiting.hasFailed = true;
-          waiting.hasSettled = true;
+          waiting.isSettled = true;
         }
       ),
   };
@@ -180,7 +180,7 @@ export class Pending {
   resume(): number {
     const waiting = this.#waiting;
     if (waiting === undefined) throw ErrorFactory.create(Error, 'No resolver answer is awaited');
-    if (!waiting.hasSettled) return this.#needInput();
+    if (!waiting.isSettled) return this.#needInput();
     this.#waiting = undefined;
     if (waiting.failure instanceof ResolutionError) throw waiting.failure;
     if (waiting.hasFailed) throw ErrorFactory.create(ResourceError, `Reading ${waiting.uri} failed`);

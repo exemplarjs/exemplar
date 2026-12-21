@@ -6,11 +6,11 @@ import { includedText, TextInclusionError } from '@/text';
 const REGISTRY = decoderRegistry();
 
 /** Bytes from a list of byte values and ASCII strings. */
-function bytes(...parts: (number | string)[]): Uint8Array {
+function bytes(...values: (number | string)[]): Uint8Array {
   const out: number[] = [];
-  for (const part of parts) {
-    if (typeof part === 'number') out.push(part);
-    else for (const c of part) out.push(c.charCodeAt(0));
+  for (const value of values) {
+    if (typeof value === 'number') out.push(value);
+    else for (const c of value) out.push(c.charCodeAt(0));
   }
   return new Uint8Array(out);
 }

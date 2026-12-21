@@ -3,6 +3,7 @@ import { codeOf, inRoot, written, writtenBytes } from '@test/helpers/write';
 import { describe, expect, it } from 'vitest';
 import { QName, XMLInputFactory } from '@exemplarjs/xml';
 import { BytesSink, type Sink, type StreamWriter, StringSink, WriterError, XMLOutputFactory } from '@/index';
+import { createSerializationWriter } from '@/stream-writer';
 
 describe('StreamWriter: the document', () => {
   it('writes the guide example', () => {
@@ -188,7 +189,7 @@ describe('StreamWriter: elements', () => {
 
   it('writes the same from a QName as from its parts', () => {
     const name = new QName('urn:x', 'a', 'x');
-    const parts = written(
+    const byStrings = written(
       (w) => (
         w.writeStartElement('x', 'a', 'urn:x'),
         w.writeNamespace('x', 'urn:x'),
@@ -196,7 +197,7 @@ describe('StreamWriter: elements', () => {
         w.writeEndElement()
       )
     );
-    const qnames = written(
+    const byQNames = written(
       (w) => (
         w.writeStartElement(name),
         w.writeNamespace('x', 'urn:x'),
@@ -204,7 +205,7 @@ describe('StreamWriter: elements', () => {
         w.writeEndElement()
       )
     );
-    expect(qnames).toBe(parts);
+    expect(byQNames).toBe(byStrings);
   });
 
   it('writes empty elements, which take attributes until the next write', () => {
@@ -605,7 +606,7 @@ describe('StreamWriter: output', () => {
     expect(sink.toString()).toBe('<a/>');
   });
 
-  it('closes a byte sink, waiting for a stream to take everything', async () => {
+  it('closes a byte sink, awaiting a stream until it has taken everything', async () => {
     const chunks: Uint8Array[] = [];
     const stream = new WritableStream<Uint8Array>({ write: (chunk) => void chunks.push(chunk) });
     const w = new XMLOutputFactory().createStreamWriter(stream);
@@ -670,9 +671,9 @@ describe('StreamWriter: encodings', () => {
       w.writeStartElement('a');
       write(w);
     };
-    const lacks = (what: string) => ({
+    const lacks = (context: string) => ({
       code: 'WRITE_ENCODING',
-      message: `U+10000 cannot be written in ${what} in this encoding`,
+      message: `U+10000 cannot be written in ${context} in this encoding`,
     });
     expect(caught(inElement((w) => w.writeStartElement('b\u{10000}')))).toMatchObject(lacks('an element name'));
     expect(caught(inElement((w) => w.writeAttribute('b\u{10000}', 'v')))).toMatchObject(lacks('an attribute name'));
@@ -778,5 +779,51 @@ describe('StreamWriter: encodings', () => {
         { encoding: 'ISO-8859-1', checkWellFormedness: false }
       )
     ).toThrow(WriterError);
+  });
+});
+
+describe('createSerializationWriter', () => {
+  /** What a serialization writer with the options writes. */
+  function serialized(write: (w: StreamWriter) => void, options: { version?: '1.1'; encoding?: string } = {}): string {
+    const sink = new StringSink();
+    const w = createSerializationWriter(sink, options);
+    write(w);
+    w.flush();
+    return sink.toString();
+  }
+
+  it('writes several elements and text at the top, which a document may not hold', () => {
+    const out = serialized((w) => {
+      w.writeCharacters('a');
+      w.writeEmptyElement('b');
+      w.writeEmptyElement('c');
+    });
+    expect(out).toBe('a<b/><c/>');
+  });
+
+  it('writes DELETE, the C1 controls and LS as references in XML 1.0 (Serialization 3.1 §5)', () => {
+    const out = serialized((w) => {
+      w.writeStartDocument();
+      w.writeStartElement('a');
+      w.writeAttribute('v', '\u0085');
+      w.writeCharacters('\u007F\u2028');
+      w.writeEndElement();
+    });
+    expect(out).toBe('<?xml version="1.0" encoding="UTF-8"?><a v="&#133;">&#127;&#8232;</a>');
+  });
+
+  it('refuses characters XML does not allow, before and after the XML declaration sets the version', () => {
+    const refused = expect.objectContaining({ code: 'WRITE_CHARACTER' });
+    expect(() => serialized((w) => w.writeCharacters('a\u0007'))).toThrow(refused);
+    const afterDeclaration = (w: StreamWriter): void => {
+      w.writeStartDocument('1.0');
+      w.writeComment('\u0007');
+    };
+    expect(() => serialized(afterDeclaration)).toThrow(refused);
+    expect(serialized((w) => w.writeCharacters('\u0007'), { version: '1.1' })).toBe('&#7;');
+  });
+
+  it('writes what the encoding of the options lacks as references', () => {
+    expect(serialized((w) => w.writeCharacters('é€'), { encoding: 'ISO-8859-1' })).toBe('é&#8364;');
   });
 });

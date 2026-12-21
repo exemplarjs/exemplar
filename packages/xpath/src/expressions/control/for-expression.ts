@@ -1,6 +1,7 @@
 import type { XdmItem, XdmValue } from '@exemplarjs/xdm';
+import { sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { clearSlots } from '@/expressions/control/cached-expression';
-import { type Binding, Expression, readsOfAll } from '@/expressions/expression';
+import { type Binding, Expression, readsOfBindings } from '@/expressions/expression';
 import { after, anyIndexMatches, type Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { withCardinality } from '@/types/static-type';
@@ -20,7 +21,7 @@ export function anyCombinationMatches(
   if (binding === undefined) return matches(context);
   return after(binding.expression.evaluateAsync(context), (value) =>
     anyIndexMatches(value.length, (position) => {
-      context.variables[binding.slot] = [value[position] as XdmItem];
+      context.variables[binding.slot] = new SingletonSequence(value.at(position) as XdmItem);
       return anyCombinationMatches(bindings, context, matches, index + 1);
     })
   );
@@ -34,13 +35,7 @@ export class ForExpression extends Expression {
 
   /** Bindings, a body, and the slots of what is the same for every item of the bindings after the first; undefined for none. */
   constructor(bindings: readonly Binding[], body: Expression, slots?: readonly number[]) {
-    super(
-      withCardinality(body.type, 'many'),
-      readsOfAll(
-        bindings.map((binding) => binding.expression),
-        body.reads
-      )
-    );
+    super(withCardinality(body.type, 'many'), readsOfBindings(bindings, body));
     this.#slots = slots;
     this.#bindings = bindings;
     this.#body = body;
@@ -50,18 +45,20 @@ export class ForExpression extends Expression {
     clearSlots(this.#slots, context);
     const results: XdmItem[] = [];
     this.#run(context, 0, results);
-    return results;
+    return sequenceOf(results);
   }
 
   /** The body's values for each item of the bindings from `index` on, added to `results`. */
   #run(context: DynamicContext, index: number, results: XdmItem[]): void {
     const binding = this.#bindings[index];
     if (binding === undefined) {
-      for (const item of this.#body.evaluate(context)) results.push(item);
+      const value = this.#body.evaluate(context);
+      for (let position = 0; position < value.length; position++) results.push(value.at(position) as XdmItem);
       return;
     }
-    for (const item of binding.expression.evaluate(context)) {
-      context.variables[binding.slot] = [item];
+    const items = binding.expression.evaluate(context);
+    for (let position = 0; position < items.length; position++) {
+      context.variables[binding.slot] = new SingletonSequence(items.at(position) as XdmItem);
       this.#run(context, index + 1, results);
     }
   }
@@ -71,11 +68,11 @@ export class ForExpression extends Expression {
     if (!this.isAsync) return this.evaluate(context);
     clearSlots(this.#slots, context);
     const results: XdmItem[] = [];
-    const gather = (inner: DynamicContext): Awaitable<boolean> =>
+    const collect = (inner: DynamicContext): Awaitable<boolean> =>
       after(this.#body.evaluateAsync(inner), (items) => {
-        for (const item of items) results.push(item);
+        for (let position = 0; position < items.length; position++) results.push(items.at(position) as XdmItem);
         return false;
       });
-    return after(anyCombinationMatches(this.#bindings, context, gather), () => results);
+    return after(anyCombinationMatches(this.#bindings, context, collect), () => sequenceOf(results));
   }
 }

@@ -33,6 +33,8 @@ export interface Collation {
   readonly compare: (a: string, b: string) => number;
   /** The first, shortest match of `search` within `text` that this collation finds equal, or undefined. */
   readonly find: (text: string, search: string, anchor: MatchAnchor) => CollationMatch | undefined;
+  /** Whether `find` would find a match, without building it. */
+  readonly matches: (text: string, search: string, anchor: MatchAnchor) => boolean;
   /** Bytes that order and compare as the strings do under this collation, or undefined when it has none to give. */
   readonly key: (text: string) => Uint8Array | undefined;
 }
@@ -46,6 +48,13 @@ function findExactly(text: string, search: string, anchor: MatchAnchor): Collati
   return index === -1 ? undefined : { index, length: search.length };
 }
 
+/** Whether a search string occurs by exact text where the anchor says, as the codepoint collation compares. */
+function matchesExactly(text: string, search: string, anchor: MatchAnchor): boolean {
+  if (anchor === 'start') return text.startsWith(search);
+  if (anchor === 'end') return text.endsWith(search);
+  return text.includes(search);
+}
+
 /** Writes text as UTF-8, whose bytes order as its code points do. */
 const UTF8 = new TextEncoder();
 
@@ -54,6 +63,7 @@ export const codepointCollation: Collation = {
   uri: CODEPOINT_COLLATION,
   compare: byCodePoint,
   find: findExactly,
+  matches: matchesExactly,
   key: (text) => UTF8.encode(text),
 };
 
@@ -68,5 +78,6 @@ export const htmlAsciiCaseInsensitiveCollation: Collation = {
   compare: (a, b) => byCodePoint(asciiLowerCase(a), asciiLowerCase(b)),
   // Lowering ASCII keeps every string's length, so a match in the lowered text is one in the text.
   find: (text, search, anchor) => findExactly(asciiLowerCase(text), asciiLowerCase(search), anchor),
+  matches: (text, search, anchor) => matchesExactly(asciiLowerCase(text), asciiLowerCase(search), anchor),
   key: (text) => UTF8.encode(asciiLowerCase(text)),
 };

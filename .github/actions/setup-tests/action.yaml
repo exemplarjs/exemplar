@@ -1,14 +1,11 @@
 name: Set up exemplar-tests
 description:
   Checks out exemplar-tests, on the pull request's branch name or else main, beside the exemplar checkout in `exemplar`,
-  builds exemplar and installs exemplar-tests.
+  builds exemplar and installs exemplar-tests, whose build includes its Java harnesses.
 
 inputs:
   bun:
     description: Install Bun too.
-    default: 'false'
-  java:
-    description: Install a JDK too, for the Xerces and javax.xml.catalog differentials.
     default: 'false'
   xmllint:
     description: Install xmllint too, for the libxml2 differentials.
@@ -32,19 +29,25 @@ runs:
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version: 1.4.4
-    - if: inputs.java == 'true'
-      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+    # exemplar-tests builds its Java harnesses and the Saxon-HE drivers with Maven, which caches what it downloads.
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         java-version: 21
+        cache: maven
+        cache-dependency-path: exemplar-tests/tools/java/pom.xml
     - if: inputs.xmllint == 'true'
       run: sudo apt-get install --yes libxml2-utils
       shell: bash
-    # The XML suite is downloaded on first use, as its licence requires; the cache keeps it between runs.
+    # The suites not kept in exemplar-tests are downloaded on first use, the XML suite as its license requires; the
+    # cache keeps them between runs.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: exemplar-tests/data/conformance/xmlts
-        key: w3c-xmlts-${{ hashFiles('exemplar-tests/tools/conformance/suites.json') }}
+        path: |
+          exemplar-tests/data/conformance/xmlts
+          exemplar-tests/data/conformance/qt3
+          exemplar-tests/data/conformance/xslt30
+        key: w3c-suites-${{ hashFiles('exemplar-tests/tools/conformance/suites.json') }}
     - name: Build exemplar
       shell: bash
       working-directory: exemplar

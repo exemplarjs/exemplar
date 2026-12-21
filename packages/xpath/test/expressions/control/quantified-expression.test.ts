@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a quantified expression', () => {
   it('is true when the condition holds for some, or for every, combination of the items', () => {
@@ -35,8 +35,8 @@ describe('a quantified expression', () => {
     );
   });
 
-  it('waits for its bindings and its condition, and stops at the combination that decides it', async () => {
-    await expectOutcomesWaiting([
+  it('awaits its bindings and its condition, and stops at the combination that decides it', async () => {
+    await expectResourceOutcomes([
       ['some $n in doc("u:" || "a.xml")//n satisfies doc("u:" || $n || ".xml")/x = 2', 'true', 'true'],
       ['every $n in doc("u:" || "a.xml")//n satisfies doc("u:" || $n || ".xml")/x = 1', 'false', 'false'],
       ['some $n in doc("u:" || "a.xml")//n satisfies $n = 9', 'false', 'false'],

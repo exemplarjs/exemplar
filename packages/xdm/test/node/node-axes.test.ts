@@ -1,7 +1,15 @@
 import { at, labels, parse } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
 import { ANY_KIND, ANY_NAME, Axis, NameTable, NO_NAME, NodeKind, type XdmNode } from '@/index';
-import { AttributePool, nodeListOnAxis } from '@/internal';
+import {
+  AttributePool,
+  canBeOnAxis,
+  createNamespaceNode,
+  DOWNWARD_AXES,
+  firstOrigin,
+  isReachedFromAncestors,
+  nodeListOnAxis,
+} from '@/internal';
 
 const document = parse('<a xmlns:p="urn:p" p:x="1" y="2"><b>t</b><c/></a>');
 const a = at(document, 0);
@@ -104,5 +112,23 @@ describe('nodeListOnAxis', () => {
     for (const axis of [Axis.PARENT, Axis.ANCESTOR, Axis.CHILD, Axis.FOLLOWING, Axis.PRECEDING_SIBLING])
       expect(labels(lone.axis(axis)), axis).toEqual([]);
     expect(labels(lone.axis(Axis.SELF, { kind: NodeKind.ELEMENT, name: ANY_NAME }))).toEqual([]);
+  });
+});
+
+describe('canBeOnAxis, firstOrigin and isReachedFromAncestors', () => {
+  const nodes = [...document.axis(Axis.DESCENDANT_OR_SELF), x, y, ...a.namespaceNodes()];
+  const names = new NameTable();
+  const all = [...nodes, new AttributePool(names).attribute('z', '', '1'), createNamespaceNode(names, 'q', 'urn:q')];
+
+  it.each(DOWNWARD_AXES)('find every node whose %s axis contains the node', (axis) => {
+    for (const node of all) {
+      if (!canBeOnAxis(node, axis)) continue;
+      const origins = all.filter((origin) => [...origin.axis(axis)].some((each) => each.isSameNode(node)));
+      const walked: XdmNode[] = [];
+      const climbs = isReachedFromAncestors(node, axis);
+      for (let origin = firstOrigin(node, axis); origin !== null; origin = climbs ? origin.parent : null)
+        walked.push(origin);
+      expect(labels(walked)).toEqual(labels(origins.toReversed()));
+    }
   });
 });

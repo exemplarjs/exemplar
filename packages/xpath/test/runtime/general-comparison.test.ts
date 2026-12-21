@@ -1,14 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { castAs, type ComparisonOperator, XdmArray, XdmAtomicValue, type XdmValue, XS } from '@exemplarjs/xdm';
-import { generalCompare, numbersCompare } from '@/runtime/general-comparison';
+import {
+  castAs,
+  type ComparisonOperator,
+  XdmArray,
+  XdmAtomicValue,
+  type XdmItem,
+  type XdmNode,
+  XdmValue,
+  XS,
+} from '@exemplarjs/xdm';
+import { byCodePoint } from '@exemplarjs/xml/internal';
+import { GeneralComparer, type StringComparer } from '@/runtime/general-comparison';
 import { parse } from '../helpers/evaluate.ts';
 
 const [r] = parse('<r><x>1</x><x>b</x><x>true</x><x>2020-01-01</x></r>').children();
-const [one, b, truth, day] = (r?.children() ?? []).map((node) => [node]) as XdmValue[] as [
-  XdmValue,
-  XdmValue,
-  XdmValue,
-  XdmValue,
+const [one, b, truth, day] = (r?.children() ?? []).map((node) => [node]) as [
+  XdmNode[],
+  XdmNode[],
+  XdmNode[],
+  XdmNode[],
 ];
 const untyped = (text: string) => [XdmAtomicValue.untypedAtomic(text)];
 const text = (value: string) => [XdmAtomicValue.string(value)];
@@ -17,17 +27,16 @@ const DATE = [castAs(XdmAtomicValue.string('2020-01-01'), XS.date)];
 const TRUE = [XdmAtomicValue.boolean(true)];
 const reversed = { compareStrings: (first: string, second: string) => second.localeCompare(first) };
 
-/** Whether two values compare true by an operator, by code points unless a collation is given. */
-const compares = (left: XdmValue, operator: ComparisonOperator, right: XdmValue, options = {}) =>
-  generalCompare(left, right, operator, options, {});
-
-describe('the comparison of two doubles', () => {
-  it('follows each operator, NaN equal to nothing', () => {
-    const results = (['eq', 'ne', 'lt', 'le', 'gt', 'ge'] as const).map((operator) => numbersCompare(1, 2, operator));
-    expect(results).toEqual([false, true, true, true, false, false]);
-    expect(numbersCompare(Number.NaN, Number.NaN, 'eq')).toBe(false);
-  });
-});
+/** Whether two values, given as lists of items, compare true by an operator, by code points unless a collation is given. */
+const compares = (
+  left: Iterable<XdmItem>,
+  operator: ComparisonOperator,
+  right: Iterable<XdmItem>,
+  options: { compareStrings?: StringComparer } = {}
+) => {
+  const comparer = new GeneralComparer(operator, {}, false, options.compareStrings ?? byCodePoint);
+  return comparer.compare(XdmValue.from(left), XdmValue.from(right), options);
+};
 
 describe('a general comparison of values', () => {
   it('compares an untyped value as the other value is: a double, text, or its type', () => {

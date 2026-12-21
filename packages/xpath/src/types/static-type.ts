@@ -1,4 +1,4 @@
-import { type AtomicType, isNumericType, type NodeKind, Occurrence, XS } from '@exemplarjs/xdm';
+import { type AtomicType, isNumericType, NodeKind, Occurrence, XS } from '@exemplarjs/xdm';
 import type { SequenceTypeMatcher } from '@/static/matchers';
 
 /** How many items a value may hold: exactly one, at most one, or any number. */
@@ -22,34 +22,41 @@ export interface StaticType {
   readonly isOrdered?: boolean;
   /** The kind every node has, when it is known, as `@id` gives attributes and `para` elements. */
   readonly nodeKind?: NodeKind;
+  /** Whether every item is a map or an array, which a dynamic call looks a key up in rather than calls. */
+  readonly isMapOrArray?: boolean;
 }
 
-/** A value the compiler knows nothing of. */
-export const ANY_ITEMS: StaticType = { items: 'any', cardinality: 'many' };
-
-/** Any number of nodes. */
-export const NODES: StaticType = { items: 'nodes', cardinality: 'many' };
-
-/** Any number of nodes, in document order, each once. */
-export const ORDERED_NODES: StaticType = { items: 'nodes', cardinality: 'many', isOrdered: true };
-
-/** Exactly one node. */
-export const ONE_NODE: StaticType = { items: 'nodes', cardinality: 'one' };
-
-/** Exactly one `xs:boolean`. */
-export const ONE_BOOLEAN: StaticType = { items: 'atomic', cardinality: 'one', atomicType: XS.boolean };
-
-/** Exactly one item of which no more is known, as a map, an array or another function item is. */
-export const ONE_ITEM: StaticType = { items: 'any', cardinality: 'one' };
-
-/** Exactly one `xs:string`. */
-export const ONE_STRING: StaticType = { items: 'atomic', cardinality: 'one', atomicType: XS.string };
-
-/** Any number of `xs:string`. */
-export const STRINGS: StaticType = { items: 'atomic', cardinality: 'many', atomicType: XS.string };
-
-/** Exactly one `xs:integer`. */
-export const ONE_INTEGER: StaticType = { items: 'atomic', cardinality: 'one', atomicType: XS.integer };
+/** Static types the compiler gives expressions without working them out. */
+export const StaticTypes = {
+  /** A value the compiler knows nothing of. */
+  ANY_ITEMS: { items: 'any', cardinality: 'many' },
+  /** Exactly one item of which no more is known, as a function item is. */
+  ONE_ITEM: { items: 'any', cardinality: 'one' },
+  /** Exactly one map or array. */
+  ONE_MAP_OR_ARRAY: { items: 'any', cardinality: 'one', isMapOrArray: true },
+  /** Any number of nodes. */
+  NODES: { items: 'nodes', cardinality: 'many' },
+  /** Any number of nodes, in document order, each once. */
+  ORDERED_NODES: { items: 'nodes', cardinality: 'many', isOrdered: true },
+  /** Exactly one node. */
+  ONE_NODE: { items: 'nodes', cardinality: 'one' },
+  /** Exactly one document node, as a temporary tree is. */
+  ONE_DOCUMENT: { items: 'nodes', cardinality: 'one', nodeKind: NodeKind.DOCUMENT },
+  /** Exactly one atomic value, of a type not known. */
+  ONE_ATOMIC: { items: 'atomic', cardinality: 'one' },
+  /** Exactly one `xs:boolean`. */
+  ONE_BOOLEAN: { items: 'atomic', cardinality: 'one', atomicType: XS.boolean },
+  /** At most one `xs:boolean`. */
+  OPTIONAL_BOOLEAN: { items: 'atomic', cardinality: 'optional', atomicType: XS.boolean },
+  /** Exactly one `xs:string`. */
+  ONE_STRING: { items: 'atomic', cardinality: 'one', atomicType: XS.string },
+  /** Any number of `xs:string`. */
+  STRINGS: { items: 'atomic', cardinality: 'many', atomicType: XS.string },
+  /** Exactly one `xs:integer`. */
+  ONE_INTEGER: { items: 'atomic', cardinality: 'one', atomicType: XS.integer },
+  /** Any number of `xs:integer`. */
+  INTEGERS: { items: 'atomic', cardinality: 'many', atomicType: XS.integer },
+} as const satisfies Record<string, StaticType>;
 
 /** So many nodes, of a kind when it is known. */
 export function nodesOfKind(cardinality: Cardinality, nodeKind: NodeKind | undefined): StaticType {
@@ -79,13 +86,16 @@ function cardinalityOf(occurrence: Occurrence): Cardinality {
   return occurrence === Occurrence.ZERO_OR_ONE ? 'optional' : 'many';
 }
 
-/** A declared sequence type, such as a function's result or a variable's `as`, as a static type. */
-export function typeOfSequenceType(declared: SequenceTypeMatcher): StaticType {
+/** A declared sequence type, such as a function's result or a variable's `as`, as a static type; any items for none. */
+export function typeOfSequenceType(declared: SequenceTypeMatcher | undefined): StaticType {
+  if (declared === undefined) return StaticTypes.ANY_ITEMS;
   const cardinality = cardinalityOf(declared.occurrence);
-  const shape = declared.itemType?.shape;
-  if (shape?.kind === 'node') return nodesOfKind(cardinality, shape.nodeKind);
-  if (shape?.kind === 'atomic') return { items: 'atomic', cardinality, atomicType: shape.type };
-  if (shape?.kind === 'numeric') return { items: 'atomic', cardinality };
+  const shape = declared.itemType.shape;
+  if (shape.kind === 'node') return nodesOfKind(cardinality, shape.nodeKind);
+  if (shape.kind === 'atomic') return { items: 'atomic', cardinality, atomicType: shape.type };
+  if (shape.kind === 'numeric') return { items: 'atomic', cardinality };
+  if (shape.kind === 'map' || shape.kind === 'array')
+    return cardinality === 'one' ? StaticTypes.ONE_MAP_OR_ARRAY : { items: 'any', cardinality, isMapOrArray: true };
   return { items: 'any', cardinality };
 }
 

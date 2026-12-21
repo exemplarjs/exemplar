@@ -1,8 +1,9 @@
 import { EventType } from '@/cursor/event-type';
-import { copyString, EVENT_OFFSET, EVENT_POSITION, HAS_FILTERS } from '@/cursor/internal';
+import { EVENT_OFFSET, EVENT_POSITION, HAS_FILTERS } from '@/cursor/internal';
 import type { Doctype, StreamReader } from '@/cursor/stream-reader';
 import type { Location } from '@/errors/xml-error';
 import { LineSegment } from '@/tokenizer/lines';
+import { copyString } from '@/util/strings';
 
 // Module-level constants, so V8 can inline them; imported bindings are read again on every use.
 const {

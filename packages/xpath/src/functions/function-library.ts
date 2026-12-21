@@ -1,10 +1,12 @@
 import type { XdmNode, XdmValue } from '@exemplarjs/xdm';
 import type { QName } from '@exemplarjs/xml';
+import { computeIfAbsent } from '@exemplarjs/xml/internal';
 import type { Expression } from '@/expressions/expression';
 import type { Awaitable } from '@/runtime/awaitable';
 import type { CallContext, DynamicContext, FocusReads } from '@/runtime/dynamic-context';
 import type { PlainKind } from '@/runtime/plain-values';
 import type { SequenceTypeMatcher } from '@/static/matchers';
+import type { EvaluationContext, StaticContext } from '@/static/static-context';
 import type { StaticType } from '@/types/static-type';
 
 /**
@@ -20,29 +22,25 @@ export type FocusImplementation = (args: readonly XdmValue[], context: DynamicCo
  * A function: its name, its parameter and result types, and what it does. One that reads the focus
  * says what it reads of it in `reads`, and only that one's implementations are given the focus.
  */
-export type FunctionDefinition = FocusFreeFunction | (FunctionDescription & FocusReadingImplementations);
+export type FunctionDefinition =
+  | FocusFreeFunction
+  | (FunctionDescriptor & Implementations<FocusImplementation> & { readonly reads: FocusReads });
 
 /** A function that reads nothing of the focus, as most do. */
-export type FocusFreeFunction = FunctionDescription & FocusFreeImplementations;
+export type FocusFreeFunction = FunctionDescriptor &
+  Implementations<FunctionImplementation> & { readonly reads?: undefined };
 
-/** The implementations of a function that reads nothing of the focus. */
-interface FocusFreeImplementations {
-  readonly reads?: undefined;
+/** What a function does, by where it is used. */
+interface Implementations<Implementation> {
   /**
-   * What the function does at one place it is called from. Most functions give the same
-   * implementation everywhere; one that keeps state, such as the patterns it has translated, makes
-   * a new one for each place, so that the state belongs to that call and goes with its expression.
+   * What the function does at one place it is called from, given that place's static context and the host's value
+   * for the expression it is in, which only the host's functions read. Most functions give the same implementation
+   * everywhere; one that keeps state, such as the patterns it has translated, or reads the static context, such as
+   * its base URI, makes one for each place.
    */
-  readonly implementationForCall: () => FunctionImplementation;
-  /** What the function does as a function item, when that is not what a call of it by name does. */
-  readonly implementationForItem?: () => FunctionImplementation;
-}
-
-/** The implementations of a function that reads the focus, and what it reads of it. */
-interface FocusReadingImplementations {
-  readonly reads: FocusReads;
-  readonly implementationForCall: () => FocusImplementation;
-  readonly implementationForItem?: () => FocusImplementation;
+  readonly implementationForCall: (evaluationContext: EvaluationContext, host: unknown) => Implementation;
+  /** What the function does as a function item, and so in the body of an inline function, when that is not what a call of it by name does. */
+  readonly implementationForItem?: (evaluationContext: EvaluationContext) => Implementation;
 }
 
 /**
@@ -59,28 +57,24 @@ export const NOT_PLAIN = Symbol('not plain');
  * A call asks each argument in the form its kind names, and answers the form its result's kind names.
  */
 export interface PlainForm {
-  /** Each parameter's kind; the last one's is that of every further argument where the last parameter repeats. */
+  /**
+   * Each parameter's kind; the last one's is that of every further argument where the last parameter repeats. One more
+   * than the function has parameters is that of the context item, which a call gives it as its last argument.
+   */
   readonly parameters: readonly PlainKind[];
   readonly result: PlainKind;
   /** What it does at one place it is called from, as `implementationForCall` gives the general form. */
-  readonly forCall: () => PlainImplementation;
-  /** Whether it is of the context item, which a call with no argument gives it as its one argument. */
-  readonly ofContext?: boolean;
+  readonly forCall: (evaluationContext: EvaluationContext) => PlainImplementation;
   /**
    * Whether it holds for arguments of these static types, for a form narrower than the function, as
-   * a sum of plain numbers holds only for integers; `byCodePoints` says whether strings compare by
-   * code points. A form without it holds for any arguments.
+   * a sum of plain numbers holds only for integers, given the static context of the place it is called
+   * from, as `forCall` is. A form without it holds for any arguments.
    */
-  readonly holdsFor?: (types: readonly StaticType[], byCodePoints: boolean) => boolean;
-}
-
-/** A function with a plain form of its own, narrower than the function, beside its general one. */
-export function withPlainForm(definition: FunctionDefinition, plain: PlainForm): FunctionDefinition {
-  return { ...definition, plain };
+  readonly appliesTo?: (types: readonly StaticType[], staticContext: StaticContext) => boolean;
 }
 
 /** What a function of the context node gives as a string: of the node, and of its name alone when it reads nothing else. */
-interface NodeToString {
+export interface NodeToString {
   readonly call: (node: XdmNode) => string;
   readonly ofName?: (name: QName) => string;
 }
@@ -98,17 +92,22 @@ export interface CallBody {
 }
 
 /** What a function is, apart from what it does. */
-interface FunctionDescription {
+interface FunctionDescriptor {
   readonly namespaceURI: string;
   readonly localName: string;
   readonly parameterTypes: readonly SequenceTypeMatcher[];
   readonly returnType: SequenceTypeMatcher;
+  /** The fewest arguments it takes, when its last parameters are optional; else as many as its parameters. */
+  readonly minArity?: number;
   /** Whether the last parameter repeats, as `fn:concat`'s does, for any number of arguments from the count of parameters. */
   readonly variadic: boolean;
-  /** Whether every call must be made: it gives new nodes each time, or does something outside the expression, as `fn:trace` does. */
-  readonly newEachTime?: boolean;
-  /** Whether the first argument is the URI of a resource it reads, which asynchronous evaluation fetches first when it is a literal. */
-  readonly readsResource?: boolean;
+  /** Whether every call must run, as one that gives new nodes or has a side effect must, such as `fn:trace`'s, so none is cached for a loop. */
+  readonly preventsCaching?: boolean;
+  /**
+   * What its first argument is the URI of, which asynchronous evaluation fetches first when it is a literal: a document,
+   * in which a fragment identifier names an element, or text, which refuses one.
+   */
+  readonly readsResource?: 'document' | 'text';
   /** Whether it may give a promise for a resource it reads by other means; a function that reads by URI or takes a function argument may. */
   readonly isAsync?: boolean;
   /** How much of its first argument it needs, when not all: so many first items, any one item, as `exists` needs, or only their count. */
@@ -129,37 +128,27 @@ interface FunctionDescription {
  */
 export const CALL_CACHE_CAPACITY = 16;
 
-/** Whether a function may give a promise: it reads resources, or calls the function items it is given. */
-export function isAsync(definition: FunctionDefinition): boolean {
+/** Whether a function called with a number of arguments may give a promise: it reads resources, or calls the function items it is given. */
+export function isAsync(definition: FunctionDefinition, arity: number): boolean {
   return (
     definition.isAsync === true ||
-    definition.readsResource === true ||
-    definition.parameterTypes.some((type) => type.itemType?.shape.kind === 'function')
+    definition.readsResource !== undefined ||
+    definition.parameterTypes.slice(0, arity).some((type) => type.itemType.shape.kind === 'function')
   );
 }
 
-/** A function that reads a resource by the URI that is its first argument, which is fetched first when it is a literal. */
-export function reading(definition: FunctionDefinition): FunctionDefinition {
-  return { ...definition, readsResource: true };
-}
-
 /** A function that may give a promise for a resource it reads by other means. */
-export function awaiting(definition: FunctionDefinition): FunctionDefinition {
+export function asynchronous(definition: FunctionDefinition): FunctionDefinition {
   return { ...definition, isAsync: true };
 }
 
-/** A function every call of which must be made: it gives new nodes each time, or does something outside the expression. */
-export function callingEachTime(definition: FunctionDefinition): FunctionDefinition {
-  return { ...definition, newEachTime: true };
-}
-
 /** How many first items tell one item from several: a second shows there are more, as `exactly-one` and effective boolean values ask. */
-export const ITEMS_THAT_TELL_SEVERAL = 2;
+export const CARDINALITY_PROBE_SIZE = 2;
 
-/** The functions of one name: those of a fixed arity by arity, and the variadic one, if any. */
-interface NamedFunctions {
-  readonly byArity: (FunctionDefinition | undefined)[];
-  variadic: FunctionDefinition | undefined;
+/** Whether a function can be called with a number of arguments. */
+function acceptsArity(definition: FunctionDefinition, arity: number): boolean {
+  const { parameterTypes, variadic, minArity = parameterTypes.length } = definition;
+  return arity >= minArity && (variadic || arity <= parameterTypes.length);
 }
 
 /**
@@ -170,19 +159,19 @@ interface NamedFunctions {
  * library.find(FN_NAMESPACE, 'count', 1); // fn:count#1
  */
 export class FunctionLibrary {
-  /** The functions by namespace, then by local name. */
-  readonly #names = new Map<string, Map<string, NamedFunctions>>();
+  /** The functions by namespace, then by local name, the last added first. */
+  readonly #names = new Map<string, Map<string, FunctionDefinition[]>>();
   /** Says where to find a function the library lacks, for the error that names it. */
-  readonly explainMissing: (namespaceURI: string, localName: string) => string | undefined;
+  readonly missingFunctionHint: (namespaceURI: string, localName: string) => string | undefined;
 
   /** The library this one adds to, searched for what this one lacks. */
   readonly #base: FunctionLibrary | undefined;
 
   constructor(
-    explainMissing: (namespaceURI: string, localName: string) => string | undefined = () => undefined,
+    missingFunctionHint: (namespaceURI: string, localName: string) => string | undefined = () => undefined,
     base?: FunctionLibrary
   ) {
-    this.explainMissing = explainMissing;
+    this.missingFunctionHint = missingFunctionHint;
     this.#base = base;
   }
 
@@ -190,29 +179,23 @@ export class FunctionLibrary {
   add(...definitions: readonly FunctionDefinition[]): this {
     for (const definition of definitions) {
       const { namespaceURI, localName } = definition;
-      let inNamespace = this.#names.get(namespaceURI);
-      if (inNamespace === undefined) {
-        inNamespace = new Map();
-        this.#names.set(namespaceURI, inNamespace);
-      }
-      let named = inNamespace.get(localName);
-      if (named === undefined) {
-        named = { byArity: [], variadic: undefined };
-        inNamespace.set(localName, named);
-      }
-      if (definition.variadic) named.variadic = definition;
-      else named.byArity[definition.parameterTypes.length] = definition;
+      const inNamespace = computeIfAbsent(this.#names, namespaceURI, () => new Map());
+      computeIfAbsent(inNamespace, localName, () => []).unshift(definition);
     }
     return this;
+  }
+
+  /** Whether the library has a function of a name, of any number of arguments. */
+  hasName(namespaceURI: string, localName: string): boolean {
+    return (
+      this.#names.get(namespaceURI)?.has(localName) === true || this.#base?.hasName(namespaceURI, localName) === true
+    );
   }
 
   /** The function with a name and number of arguments, or undefined. */
   find(namespaceURI: string, localName: string, arity: number): FunctionDefinition | undefined {
     const named = this.#names.get(namespaceURI)?.get(localName);
-    const exact = named?.byArity[arity];
-    if (exact !== undefined) return exact;
-    const variadic = named?.variadic;
-    if (variadic !== undefined && arity >= variadic.parameterTypes.length) return variadic;
-    return this.#base?.find(namespaceURI, localName, arity);
+    const found = named?.find((definition) => acceptsArity(definition, arity));
+    return found ?? this.#base?.find(namespaceURI, localName, arity);
   }
 }

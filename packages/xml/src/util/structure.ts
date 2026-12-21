@@ -3,7 +3,7 @@ import { type Location, XMLError } from '@/errors/xml-error';
 import { ErrorFactory } from './errors.ts';
 
 /** Where something with no location is, such as an event made in code: nowhere in particular. */
-export const NOWHERE: Location = Object.freeze({ line: 0, column: 0, offset: 0 });
+export const NO_LOCATION: Location = Object.freeze({ line: 0, column: 0, offset: 0 });
 
 /** The parts of SAX's `Attributes` that code turning SAX events into a tree or a document reads. */
 export interface SAXAttributes {
@@ -26,7 +26,7 @@ export interface SAXLocator {
 
 /** Where a SAX locator says the events are; nowhere in particular without one. */
 export function locationOf(locator: Omit<SAXLocator, 'xmlVersion'> | undefined): Location {
-  if (locator === undefined) return NOWHERE;
+  if (locator === undefined) return NO_LOCATION;
   const where = { line: locator.lineNumber, column: locator.columnNumber, offset: 0 };
   return locator.systemId === undefined ? where : { ...where, systemId: locator.systemId };
 }

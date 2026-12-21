@@ -1,8 +1,8 @@
-import type { XdmDocumentBuilder, XdmItem, XdmNode } from '@exemplarjs/xdm';
+import type { XdmDocumentBuilder, XdmItem, XdmNode, XdmValue } from '@exemplarjs/xdm';
 import type { URIResolver } from '@exemplarjs/xml';
 
 /** The clock and timezone an evaluation runs with, which the date and time functions and comparisons read. */
-export interface TemporalSettings {
+export interface TemporalOptions {
   /**
    * The current date and time, fixed for the whole evaluation; by default the moment an expression
    * first asks for it.
@@ -36,20 +36,42 @@ export interface CollectionResolver {
  * resolver or preloaded document supplies raises the function's error.
  *
  * A resolver that answers with a promise, such as `fetchResolver`, needs `evaluateAsync`, which
- * waits for it; `evaluate` raises a `TypeError` instead. Within one evaluation a URI always gives
+ * waits for it; `evaluate` raises a `PromiseNotAwaitedError` instead. Within one evaluation a URI always gives
  * the same document or text, read once.
  *
  * @example
  * executable.evaluate(null, { resources: { uriResolver: fileResolver({ root: '/data' }) } });
  */
-export interface ResourceSettings {
-  /** Supplies documents and text by absolute URI, such as `fileResolver` or `fetchResolver` from `@exemplarjs/xml`. */
+export interface ResourceOptions {
+  /**
+   * Supplies documents and text, such as `fileResolver` or `fetchResolver` from `@exemplarjs/xml`. It is given an
+   * absolute URI, already resolved, and no base; but for a module of a stylesheet `fn:transform` compiles, the `href` as
+   * written and the base URI to resolve it against.
+   */
   readonly uriResolver?: URIResolver;
   readonly collectionResolver?: CollectionResolver;
   /** Documents known in advance, by absolute URI, which `fn:doc` gives without asking the resolver. */
   readonly documents?: ReadonlyMap<string, XdmNode>;
   /** Builds the documents read, with its factory's settings; a new `XdmDocumentBuilder` by default. */
   readonly builder?: XdmDocumentBuilder;
+}
+
+/** What `fn:trace` was called with: the value, which it also returns, and its label when it was given one. */
+export interface TraceMessage {
+  readonly value: XdmValue;
+  readonly label: string | undefined;
+}
+
+/**
+ * Hears what an evaluation has to say besides its result. Without a listener, traces go to `console.log`; give `{}` for
+ * silence.
+ *
+ * @example
+ * executable.evaluate(doc, { listener: { trace: ({ label, value }) => log.debug(label, itemsToJS(value)) } });
+ */
+export interface EvaluationListener {
+  /** A call of `fn:trace`, as it is made. */
+  trace?(message: TraceMessage): void;
 }
 
 /**
@@ -60,6 +82,8 @@ export interface ResourceSettings {
  * executable.evaluate(doc, { variables: { min: 10 }, temporal: { implicitTimezone: '+01:00' } });
  */
 export interface EvaluationOptions {
-  readonly temporal?: TemporalSettings;
-  readonly resources?: ResourceSettings;
+  readonly temporal?: TemporalOptions;
+  readonly resources?: ResourceOptions;
+  /** Hears what `fn:trace` is called with; the console by default, and `{}` silences it. */
+  readonly listener?: EvaluationListener;
 }

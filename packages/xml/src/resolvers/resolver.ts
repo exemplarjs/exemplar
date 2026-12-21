@@ -49,6 +49,7 @@ export interface EntityResolver {
 
 /** Resolves URIs, such as XInclude targets, as JAXP's `URIResolver` does; XInclude passes its headers and access list. */
 export interface URIResolver {
+  /** Supplies what a reference names: `href` as written, relative to `base`, or an absolute URI with no `base`; undefined for nothing. */
   resolve(
     href: string,
     base: string | undefined,

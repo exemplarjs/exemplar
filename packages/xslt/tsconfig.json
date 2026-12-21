@@ -1,0 +1,5 @@
+{
+  "extends": "@exemplarjs/build-config/tsconfig.lib.json",
+  // Members marked @internal are left out of the published types.
+  "compilerOptions": { "types": ["node"], "stripInternal": true }
+}

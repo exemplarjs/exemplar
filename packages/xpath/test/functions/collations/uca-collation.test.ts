@@ -1,20 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { UCA_COLLATION, ucaCollation } from '@/functions/collations/uca-collation';
-import { XPathException } from '@/index';
+import { codeOf } from '../../helpers/evaluate.ts';
 
 /** A UCA collation with parameters. */
 const uca = (parameters = ''): ReturnType<typeof ucaCollation> =>
   ucaCollation(parameters === '' ? UCA_COLLATION : `${UCA_COLLATION}?${parameters}`);
 
 /** The error code making a UCA collation with parameters raises. */
-function refusal(parameters: string): string | undefined {
-  try {
-    uca(parameters);
-    return undefined;
-  } catch (error) {
-    return error instanceof XPathException ? error.code : 'not an XPathException';
-  }
-}
+const refusal = (parameters: string): string | undefined => codeOf(() => uca(parameters));
 
 const sign = (value: number): number => Math.sign(value);
 
@@ -68,7 +61,7 @@ describe('UCA collations', () => {
     expect(refusal('lang=sv;fallback=no')).toBeUndefined();
   });
 
-  it('approximate what Intl cannot honour, and refuse it with fallback=no', () => {
+  it('approximate what Intl cannot honor, and refuse it with fallback=no', () => {
     expect(refusal('backwards=yes')).toBeUndefined();
     expect(refusal('strength=bogus;version=9.9;reorder=Grek;colour=red')).toBeUndefined();
     for (const parameters of [
@@ -92,6 +85,14 @@ describe('UCA collations', () => {
     expect(collation.find('résumé', 'sum', 'start')).toBeUndefined();
     expect(collation.find('abc', '', 'anywhere')).toEqual({ index: 0, length: 0 });
     expect(collation.find('x\u{1F600}y', '\u{1F600}', 'anywhere')).toEqual({ index: 1, length: 2 });
+  });
+
+  it('match a run of digits whole when they compare it as a number (F&O §5.3.3, §5.5)', () => {
+    const numeric = uca('numeric=yes');
+    expect(numeric.find('Chapter-100', 'Chapter-10', 'anywhere')).toBeUndefined();
+    expect(numeric.find('a 0010 b', '10', 'anywhere')).toEqual({ index: 2, length: 4 });
+    expect(numeric.matches('x110', '10', 'end')).toBe(false);
+    expect(uca().matches('x110', '10', 'end')).toBe(true);
   });
 
   it('give no collation keys', () => {

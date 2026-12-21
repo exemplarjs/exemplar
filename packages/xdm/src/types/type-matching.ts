@@ -1,7 +1,8 @@
 import type { QName } from '@exemplarjs/xml';
 import { NodeKind } from '@/node-kind';
 import type { XdmNode } from '@/node/xdm-node';
-import { isAtomicValue, isNode, type XdmItem, type XdmValue } from '@/values/item';
+import { isAtomicValue, isNode, type XdmItem } from '@/values/item';
+import type { XdmValue } from '@/values/xdm-value';
 import { derivesFrom } from './built-in-types.ts';
 import { type ItemType, Occurrence, type SequenceType } from './sequence-type.ts';
 
@@ -21,12 +22,12 @@ export function itemMatches(item: XdmItem, itemType: ItemType): boolean {
   if (name === undefined) return true;
   if (item.kind !== NodeKind.DOCUMENT) return hasName(item, name);
   // document-node(element(name)) asks for one element child, of that name, and no text.
-  const element = soleElement(item);
+  const element = singleElementChild(item);
   return element !== undefined && hasName(element, name);
 }
 
 /** A document's one element child, when it has exactly one and no text, as `document-node(element())` asks. */
-export function soleElement(document: XdmNode): XdmNode | undefined {
+export function singleElementChild(document: XdmNode): XdmNode | undefined {
   const children = document.children();
   const elements = children.filter((child) => child.kind === NodeKind.ELEMENT);
   const hasText = children.some((child) => child.kind === NodeKind.TEXT);
@@ -43,5 +44,9 @@ export function countAllowed(count: number, occurrence: Occurrence): boolean {
 /** Whether a value is an instance of a sequence type, as `instance of` asks: the right number of items, each matching. */
 export function matchesSequenceType(value: XdmValue, type: SequenceType): boolean {
   if (type.kind === 'empty') return value.length === 0;
-  return countAllowed(value.length, type.occurrence) && value.every((item) => itemMatches(item, type.itemType));
+  if (!countAllowed(value.length, type.occurrence)) return false;
+  for (let position = 0; position < value.length; position++) {
+    if (!itemMatches(value.at(position) as XdmItem, type.itemType)) return false;
+  }
+  return true;
 }

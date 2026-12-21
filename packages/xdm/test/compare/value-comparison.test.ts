@@ -1,36 +1,21 @@
-import { codeOf, decimal } from '@test/helpers/values';
+import { codeOf, decimal, value } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
-import { QName } from '@exemplarjs/xml';
-import {
-  type AtomicType,
-  castAs,
-  compareAtomic,
-  type ComparisonOperator,
-  valueCompare,
-  XdmAtomicValue,
-  XS,
-} from '@/index';
-import { uncheckedAtomicValue } from '@/internal';
+import { InvalidArgumentError, QName } from '@exemplarjs/xml';
+import { compareAtomic, type ComparisonOperator, valueCompare, XdmAtomicValue, XS } from '@/index';
+import { numbersCompare, uncheckedAtomicValue } from '@/internal';
 
 const OPERATORS: readonly ComparisonOperator[] = ['eq', 'ne', 'lt', 'le', 'gt', 'ge'];
 
-/** The result of every operator on two values, in the order eq, ne, lt, le, gt, ge. */
-function all(a: XdmAtomicValue, b: XdmAtomicValue): boolean[] {
-  return OPERATORS.map((operator) => valueCompare(a, b, operator));
+/** The operators that are true between two values, in the order eq, ne, lt, le, gt, ge. */
+function trueOperators(a: XdmAtomicValue, b: XdmAtomicValue): ComparisonOperator[] {
+  return OPERATORS.filter((operator) => valueCompare(a, b, operator));
 }
 
 describe('valueCompare', () => {
   it('compares numbers of every kind after promotion', () => {
-    expect(all(XdmAtomicValue.integer(1n), XdmAtomicValue.integer(2n))).toEqual([
-      false,
-      true,
-      true,
-      true,
-      false,
-      false,
-    ]);
-    expect(all(decimal('0.1'), XdmAtomicValue.double(0.1))).toEqual([true, false, false, true, false, true]);
-    expect(all(XdmAtomicValue.integer(3n), decimal('2.5'))).toEqual([false, true, false, false, true, true]);
+    expect(trueOperators(XdmAtomicValue.integer(1n), XdmAtomicValue.integer(2n))).toEqual(['ne', 'lt', 'le']);
+    expect(trueOperators(decimal('0.1'), XdmAtomicValue.double(0.1))).toEqual(['eq', 'le', 'ge']);
+    expect(trueOperators(XdmAtomicValue.integer(3n), decimal('2.5'))).toEqual(['ne', 'gt', 'ge']);
     const singleTenth = Math.fround(0.1);
     expect(valueCompare(XdmAtomicValue.float(0.1), XdmAtomicValue.double(singleTenth), 'eq')).toBe(true);
     // An integer compared with a float is rounded to the nearest float once.
@@ -42,51 +27,23 @@ describe('valueCompare', () => {
   });
 
   it('makes every comparison with NaN false but ne', () => {
-    expect(all(XdmAtomicValue.double(Number.NaN), XdmAtomicValue.double(Number.NaN))).toEqual([
-      false,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
-    expect(all(XdmAtomicValue.float(Number.NaN), XdmAtomicValue.integer(1n))).toEqual([
-      false,
-      true,
-      false,
-      false,
-      false,
-      false,
-    ]);
+    expect(trueOperators(XdmAtomicValue.double(Number.NaN), XdmAtomicValue.double(Number.NaN))).toEqual(['ne']);
+    expect(trueOperators(XdmAtomicValue.float(Number.NaN), XdmAtomicValue.integer(1n))).toEqual(['ne']);
   });
 
   it('compares text by code points, untyped text as a string', () => {
-    expect(all(XdmAtomicValue.string('a'), XdmAtomicValue.untypedAtomic('b'))).toEqual([
-      false,
-      true,
-      true,
-      true,
-      false,
-      false,
-    ]);
+    expect(trueOperators(XdmAtomicValue.string('a'), XdmAtomicValue.untypedAtomic('b'))).toEqual(['ne', 'lt', 'le']);
     expect(valueCompare(XdmAtomicValue.string('x'), XdmAtomicValue.string('x', XS.token), 'eq')).toBe(true);
     expect(valueCompare(new XdmAtomicValue(XS.anyURI, 'urn:a'), XdmAtomicValue.string('urn:a'), 'eq')).toBe(true);
   });
 
   it('puts false before true', () => {
-    expect(all(XdmAtomicValue.boolean(false), XdmAtomicValue.boolean(true))).toEqual([
-      false,
-      true,
-      true,
-      true,
-      false,
-      false,
-    ]);
+    expect(trueOperators(XdmAtomicValue.boolean(false), XdmAtomicValue.boolean(true))).toEqual(['ne', 'lt', 'le']);
   });
 
   it('compares binary values of one type byte by byte', () => {
     const hex = (...bytes: number[]): XdmAtomicValue => new XdmAtomicValue(XS.hexBinary, new Uint8Array(bytes));
-    expect(all(hex(1, 2), hex(1, 3))).toEqual([false, true, true, true, false, false]);
+    expect(trueOperators(hex(1, 2), hex(1, 3))).toEqual(['ne', 'lt', 'le']);
     expect(codeOf(() => valueCompare(hex(1), new XdmAtomicValue(XS.base64Binary, new Uint8Array([1])), 'eq'))).toBe(
       'XPTY0004'
     );
@@ -107,7 +64,6 @@ describe('valueCompare', () => {
 });
 
 describe('valueCompare with dates, times and durations', () => {
-  const value = (type: AtomicType, text: string): XdmAtomicValue => castAs(XdmAtomicValue.string(text), type);
   /** Minutes east of UTC of the timezone +01:00. */
   const PLUS_ONE_HOUR = 60;
 
@@ -128,14 +84,7 @@ describe('valueCompare with dates, times and durations', () => {
   });
 
   it('orders dates and times, but compares xs:g* values for equality only', () => {
-    expect(all(value(XS.date, '2024-01-01Z'), value(XS.date, '2024-01-02Z'))).toEqual([
-      false,
-      true,
-      true,
-      true,
-      false,
-      false,
-    ]);
+    expect(trueOperators(value(XS.date, '2024-01-01Z'), value(XS.date, '2024-01-02Z'))).toEqual(['ne', 'lt', 'le']);
     expect(valueCompare(value(XS.gYear, '2024Z'), value(XS.gYear, '2024Z'), 'eq')).toBe(true);
     expect(codeOf(() => valueCompare(value(XS.gYear, '2024Z'), value(XS.gYear, '2024Z'), 'lt'))).toBe('XPTY0004');
     expect(codeOf(() => valueCompare(value(XS.date, '2024-01-01'), value(XS.time, '00:00:00'), 'eq'))).toBe('XPTY0004');
@@ -187,17 +136,22 @@ describe('compareAtomic', () => {
     expect(compareAtomic(XdmAtomicValue.string('b'), XdmAtomicValue.string('a'), true)).toBe(1);
     expect(compareAtomic(XdmAtomicValue.double(Number.NaN), XdmAtomicValue.double(1), true)).toBeNaN();
   });
-});
 
-describe('compareAtomic, found in review', () => {
-  const date = (text: string): XdmAtomicValue => castAs(XdmAtomicValue.string(text), XS.date);
-
-  it('raises a RangeError for an implicit timezone that is not one', () => {
+  it('raises an InvalidArgumentError for an implicit timezone that is not one', () => {
+    const date = (text: string): XdmAtomicValue => value(XS.date, text);
     expect(() => compareAtomic(date('2024-01-01'), date('2024-01-01'), false, { implicitTimezone: 0.5 })).toThrow(
-      RangeError
+      InvalidArgumentError
     );
     expect(() => compareAtomic(date('2024-01-01'), date('2024-01-01'), false, { implicitTimezone: 5000 })).toThrow(
-      RangeError
+      InvalidArgumentError
     );
+  });
+});
+
+describe('the comparison of two doubles', () => {
+  it('follows each operator, NaN equal to nothing', () => {
+    const results = OPERATORS.map((operator) => numbersCompare(1, 2, operator));
+    expect(results).toEqual([false, true, true, true, false, false]);
+    expect(numbersCompare(Number.NaN, Number.NaN, 'eq')).toBe(false);
   });
 });

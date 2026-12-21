@@ -1,3 +1,5 @@
+import { computeIfAbsent } from '@exemplarjs/xml/internal';
+
 /** One kind of state a compiler keeps for the expressions it compiles, and how it is first made. */
 export interface CompilerStateKey<State> {
   readonly make: () => State;
@@ -9,7 +11,7 @@ export interface CompilerStateKey<State> {
  *
  * ```ts
  * const COLLATIONS: CompilerStateKey<Collations> = { make: () => new Collations() };
- * staticContext.compilerState.get(COLLATIONS).resolve(uri, staticContext.baseURI);
+ * staticContext.compilerState.get(COLLATIONS).resolve(uri, staticContext.evaluationContext.baseURI);
  * ```
  */
 export class CompilerState {
@@ -17,11 +19,6 @@ export class CompilerState {
 
   /** The compiler's state of one kind, made the first time it is asked for. */
   get<State>(key: CompilerStateKey<State>): State {
-    let state = this.#states.get(key);
-    if (state === undefined) {
-      state = key.make();
-      this.#states.set(key, state);
-    }
-    return state as State;
+    return computeIfAbsent(this.#states, key, key.make) as State;
   }
 }

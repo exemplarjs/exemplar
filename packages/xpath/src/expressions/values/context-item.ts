@@ -1,25 +1,21 @@
 import { isNode, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
 import { Expression } from '@/expressions/expression';
 import { type DynamicContext, READS_ITEM } from '@/runtime/dynamic-context';
-import { ANY_ITEMS, type StaticType, withCardinality } from '@/types/static-type';
+import { type StaticType, StaticTypes, withCardinality } from '@/types/static-type';
 
 /** `.`: the context item, which must exist. Its type is that of the focus it is built in. */
 export class ContextItem extends Expression {
   constructor(focusType: StaticType | undefined) {
-    super(withCardinality(focusType ?? ANY_ITEMS, 'one'), READS_ITEM);
+    super(withCardinality(focusType ?? StaticTypes.ANY_ITEMS, 'one'), READS_ITEM);
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    return [context.contextItem()];
+    return new SingletonSequence(context.contextItem());
   }
 
   override evaluateItem(context: DynamicContext): XdmItem {
     return context.contextItem();
-  }
-
-  override count(context: DynamicContext): number {
-    context.contextItem();
-    return 1;
   }
 
   /** A node as the focus is true, as one node is. */

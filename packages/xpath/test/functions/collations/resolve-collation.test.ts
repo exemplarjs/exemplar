@@ -35,6 +35,17 @@ describe('Collations', () => {
     expect(primary.compare('A', 'a')).toBe(0);
   });
 
+  it('gives a relative UCA URI the collation its absolute form names', () => {
+    const primary = collations.resolve(`${UCA_COLLATION}?strength=primary`, undefined);
+    expect(collations.resolve('UCA?strength=primary', 'http://www.w3.org/2013/collation/')).toBe(primary);
+  });
+
+  it('names a UCA collation by its URI in normal form, however it is written, so that its keys are made in one table', () => {
+    const absolute = collations.resolve(`${UCA_COLLATION}?lang=en; strength=primary`, undefined);
+    const relative = collations.resolve('UCA?lang=en; strength=primary', 'http://www.w3.org/2013/collation/');
+    expect(absolute.uri).toBe(relative.uri);
+  });
+
   it('refuses any other collation with FOCH0002', () => {
     expect(() => collations.resolve('http://example.com/collation', undefined)).toThrow(XPathException);
     expect(() => collations.resolve(`${UCA_COLLATION}x`, undefined)).toThrow(/FOCH0002/);

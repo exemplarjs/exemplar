@@ -38,7 +38,7 @@ function readMixedContent(input: DtdInput, openFrame: Frame): string {
 
 /** A choice or sequence after its opening parenthesis (§3.2.1 [49], [50]). */
 function readGroup(input: DtdInput, openFrame: Frame): string {
-  const parts = [readParticle(input)];
+  const particles = [readParticle(input)];
   let separator = '';
   for (;;) {
     input.optionalWhitespace();
@@ -51,11 +51,11 @@ function readGroup(input: DtdInput, openFrame: Frame): string {
     separator = sign;
     input.advance();
     input.optionalWhitespace();
-    parts.push(readParticle(input));
+    particles.push(readParticle(input));
   }
   input.checkSameEntity(openFrame, 'A group');
   input.advance();
-  return `(${parts.join(separator)})`;
+  return `(${particles.join(separator)})`;
 }
 
 /** One content particle: a name or a nested group, with its repetition (§3.2.1 [48]). */

@@ -2,6 +2,7 @@ import { ErrorFactory } from '@exemplarjs/xml/internal';
 import { XPathErrorCode, xdmError } from '@/errors';
 import { Decimal } from '@/numeric/decimal';
 import { type AtomicType, type CalendarKind, isCalendarType, XS } from '@/types/built-in-types';
+import { timelineSeconds } from './date-time-comparison.ts';
 import {
   type CalendarFields,
   formatCalendar,
@@ -11,18 +12,13 @@ import {
   timezoneFromOption,
 } from './date-time-lexical.ts';
 import {
-  dayNumber,
   daysInMonth,
+  inRange,
+  isClockTime,
   isTimezone,
-  LAST_HOUR,
-  LAST_MINUTE,
-  LAST_SECOND,
   MAX_YEAR,
   MILLISECONDS_PER_SECOND,
-  MINUTES_PER_HOUR,
   MONTHS_PER_YEAR,
-  SECONDS_PER_DAY,
-  SECONDS_PER_MINUTE,
 } from './gregorian.ts';
 
 /** The kinds with each field. */
@@ -41,15 +37,9 @@ type Field<K extends CalendarKind, Having extends CalendarKind, T> = [K] extends
     ? undefined
     : T | undefined;
 
-/** The milliseconds in a minute and a day, and the decimal places of a millisecond. */
-const MILLISECONDS_PER_MINUTE = SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND;
-const MILLISECONDS_PER_DAY = SECONDS_PER_DAY * MILLISECONDS_PER_SECOND;
+/** The milliseconds in a second, exact, and the decimal places of a millisecond. */
+const SECOND_IN_MILLISECONDS = Decimal.of(BigInt(MILLISECONDS_PER_SECOND));
 const MILLISECOND_PLACES = 3;
-
-/** Whether a field is a whole number from `low` to `high`. */
-function inRange(value: number | undefined, low: number, high: number): boolean {
-  return value !== undefined && Number.isInteger(value) && value >= low && value <= high;
-}
 
 /** Checks that fields are those the kind has, each in range, and that the day exists in its month. */
 function checkFields(kind: CalendarKind, fields: CalendarFields): void {
@@ -73,11 +63,7 @@ function checkFields(kind: CalendarKind, fields: CalendarFields): void {
 
 /** Checks a time of day's fields. */
 function checkTime(kind: CalendarKind, fields: CalendarFields): void {
-  if (
-    !inRange(fields.hour, 0, LAST_HOUR) ||
-    !inRange(fields.minute, 0, LAST_MINUTE) ||
-    !inRange(fields.second, 0, LAST_SECOND)
-  )
+  if (!isClockTime(fields.hour, fields.minute, fields.second))
     invalidValue(kind, 'needs a time from 00:00:00 to 23:59:59');
   const fraction = fields.fractionalSecond ?? Decimal.ZERO;
   if (fraction.sign() < 0 || fraction.compare(Decimal.of(1n)) >= 0)
@@ -140,10 +126,9 @@ export class XMLGregorianCalendar<K extends CalendarKind = CalendarKind> {
 
   /** The value a lexical form names, such as `'2024-02-29T12:00:00Z'` as `XS.dateTime`; FORG0001 when it is not one. */
   static parse<K extends CalendarKind>(text: string, type: AtomicType<K>): XMLGregorianCalendar<K> {
-    const kind = type.name.localName as K;
-    const fields = parseCalendarFields(text, kind);
-    if (fields === undefined) return invalidValue(kind, `cannot be read from ${JSON.stringify(text)}`);
-    return new XMLGregorianCalendar(type, fields);
+    return (
+      parseCalendar(text, type) ?? invalidValue(type.name.localName, `cannot be read from ${JSON.stringify(text)}`)
+    );
   }
 
   /** The instant a JavaScript `Date` holds, as a `xs:dateTime` in UTC, as a `Date` counts milliseconds from the epoch in UTC. */
@@ -168,7 +153,7 @@ export class XMLGregorianCalendar<K extends CalendarKind = CalendarKind> {
 
   /** The canonical lexical form, as XPath casts the value to a string: `2024-02-29+01:00`. */
   toString(): string {
-    return formatCalendar(this.kind, this);
+    return formatCalendar(this);
   }
 
   /**
@@ -180,27 +165,31 @@ export class XMLGregorianCalendar<K extends CalendarKind = CalendarKind> {
   toDate(this: XMLGregorianCalendar<DateKind>, zone?: number | string): Date {
     const { year, month, day } = this;
     if (day === undefined) throw ErrorFactory.create(RangeError, `${this.toString()} names no day, so has no Date`);
-    const hour = this.hour ?? 0;
-    const minute = this.minute ?? 0;
-    const millisecond =
-      (this.second ?? 0) * MILLISECONDS_PER_SECOND +
-      Math.trunc((this.fractionalSecond?.toNumber() ?? 0) * MILLISECONDS_PER_SECOND);
     const offset = this.timezone ?? (zone === undefined ? undefined : timezoneFromOption(zone));
     let date: Date;
     if (offset === undefined) {
+      const millisecond = (this.fractionalSecond ?? Decimal.ZERO).multiply(SECOND_IN_MILLISECONDS).round(0, 'floor');
       date = new Date(0);
       date.setFullYear(year, month - 1, day);
-      date.setHours(hour, minute, 0, millisecond);
+      date.setHours(this.hour ?? 0, this.minute ?? 0, this.second ?? 0, millisecond.toNumber());
     } else {
       // Counted from the epoch, so an instant near the end of a Date's range is not lost to its local time.
-      const sinceMidnight = (hour * MINUTES_PER_HOUR + minute - offset) * MILLISECONDS_PER_MINUTE + millisecond;
-      const days = Number(dayNumber(year, month, day));
-      date = new Date(days * MILLISECONDS_PER_DAY + sinceMidnight);
+      const milliseconds = timelineSeconds(this, offset).multiply(SECOND_IN_MILLISECONDS);
+      date = new Date(milliseconds.round(0, 'floor').toNumber());
     }
     if (Number.isNaN(date.getTime()))
       throw ErrorFactory.create(RangeError, `${this.toString()} is beyond the range of a Date`);
     return date;
   }
+}
+
+/** The value of a date or time type a lexical form names, or undefined when it is not one of the type. */
+export function parseCalendar<K extends CalendarKind>(
+  text: string,
+  type: AtomicType<K>
+): XMLGregorianCalendar<K> | undefined {
+  const fields = parseCalendarFields(text, type.name.localName as K);
+  return fields === undefined ? undefined : new XMLGregorianCalendar(type, fields);
 }
 
 /** A value's fields as a kind has them, for making another value: the fields the kind lacks dropped, a missing time at midnight. */

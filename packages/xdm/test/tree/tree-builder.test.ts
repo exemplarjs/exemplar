@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AttributeFlag, NameTable, NO_NAME, NO_NODE, NodeKind, TreeBuilder } from '@/index';
+import { AttributeFlag, NameTable, NO_NAME, NO_NODE, NodeKind, type Tree, TreeBuilder } from '@/index';
 
 describe('TreeBuilder', () => {
   it('numbers nodes in document order, with their parents and ends', () => {
@@ -136,6 +136,24 @@ describe('TreeBuilder', () => {
     expect(tree.unparsedEntities.get('e')?.systemId).toBe('urn:one');
   });
 
+  it('keeps every attribute value as given, whatever its length or characters, across the groups it copies them in', () => {
+    const builder = new TreeBuilder();
+    const names = builder.names;
+    // More values than the builder copies in one group: empty, short, long, and beyond Latin-1.
+    const values = Array.from(
+      { length: 10_000 },
+      (_, i) => ['', 'x', `value ${i}`, `\u03A9\u{1F600} ${i}`][i % 4] ?? ''
+    );
+    builder.startDocument(null);
+    for (const value of values) {
+      builder.startElement(names.code('e', ''));
+      builder.attribute(names.code('a', ''), value, 0);
+      builder.endElement();
+    }
+    builder.endDocument();
+    expect(builder.finish().attributeValues).toEqual(values);
+  });
+
   it('refuses a second root, as a tree holds one document or element', () => {
     const builder = new TreeBuilder();
     builder.startElement(builder.names.code('r', ''));
@@ -161,5 +179,88 @@ describe('TreeBuilder', () => {
     expect(text.textLength).toBe(5);
     const tree = text.finish();
     expect([tree.size, tree.stringValue(1)]).toEqual([2, 'abcde']);
+  });
+
+  it('shares the structure of a document, a document holding one text node, and a lone text node, as skeletons, with trees of their kind', () => {
+    /** A tree built by `build`. */
+    const buildTree = (build: (builder: TreeBuilder) => void): Tree => {
+      const builder = new TreeBuilder();
+      build(builder);
+      return builder.finish();
+    };
+    const buildDocument = (text?: string) =>
+      buildTree((builder) => {
+        builder.startDocument(null);
+        if (text !== undefined) builder.text(text);
+        builder.endDocument();
+      });
+    const [empty, alsoEmpty, one, two] = [buildDocument(), buildDocument(), buildDocument('one'), buildDocument('two')];
+    expect(empty.kinds).toBe(alsoEmpty.kinds);
+    expect(one.kinds).toBe(two.kinds);
+    // Text of the same short length shares its offsets too; a long text has offsets of its own.
+    expect(one.textOffsets).toBe(two.textOffsets);
+    const long = buildDocument('x'.repeat(1000));
+    expect([[...long.textOffsets.subarray(0, 3)], long.stringValue(1).length]).toEqual([[0, 0, 1000], 1000]);
+    expect([one.size, one.kind(1), one.parent(1), one.stringValue(0), two.stringValue(1)]).toEqual([
+      2,
+      NodeKind.TEXT,
+      0,
+      'one',
+      'two',
+    ]);
+    expect([empty.size, empty.stringValue(0), empty.ends[0]]).toEqual([1, '', 1]);
+    const lone = buildTree((builder) => builder.text('alone'));
+    const otherLone = buildTree((builder) => builder.emptyText());
+    expect(lone.kinds).toBe(otherLone.kinds);
+    expect([lone.size, lone.kind(0), lone.parent(0), lone.stringValue(0), otherLone.stringValue(0)]).toEqual([
+      1,
+      NodeKind.TEXT,
+      NO_NODE,
+      'alone',
+      '',
+    ]);
+  });
+
+  it('finishes a tree with no nodes', () => {
+    const tree = new TreeBuilder().finish();
+    expect([tree.size, [...tree.textOffsets], [...tree.attributeOffsets]]).toEqual([0, [0], [0]]);
+  });
+
+  it('keeps the document and its text node when a tree grows past them', () => {
+    const builder = new TreeBuilder();
+    const names = builder.names;
+    builder.startDocument(null);
+    builder.text('one');
+    builder.startElement(names.code('e', ''));
+    builder.text('two');
+    builder.endElement();
+    builder.endDocument();
+    const tree = builder.finish();
+    const firstEntries = (column: Int32Array | Uint8Array, length = 4) => [...column.subarray(0, length)];
+    expect({
+      kinds: firstEntries(tree.kinds),
+      parents: firstEntries(tree.parents),
+      ends: firstEntries(tree.ends),
+      nameCodes: firstEntries(tree.nameCodes),
+      textOffsets: firstEntries(tree.textOffsets, 5),
+    }).toEqual({
+      kinds: [NodeKind.DOCUMENT, NodeKind.TEXT, NodeKind.ELEMENT, NodeKind.TEXT],
+      parents: [NO_NODE, 0, 0, 2],
+      ends: [4, 2, 4, 4],
+      nameCodes: [NO_NAME, NO_NAME, names.code('e', ''), NO_NAME],
+      textOffsets: [0, 0, 3, 3, 6],
+    });
+    const commented = new TreeBuilder();
+    commented.startDocument(null);
+    commented.emptyText();
+    commented.comment('c');
+    commented.endDocument();
+    const withComment = commented.finish();
+    expect([
+      withComment.size,
+      firstEntries(withComment.kinds, 3),
+      firstEntries(withComment.ends, 3),
+      withComment.stringValue(2),
+    ]).toEqual([3, [NodeKind.DOCUMENT, NodeKind.TEXT, NodeKind.COMMENT], [3, 2, 3], 'c']);
   });
 });

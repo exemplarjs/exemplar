@@ -57,7 +57,7 @@ export class ErrorReporter {
   /** Throws a fatal error at a location, inside the entities given too, telling the error handler first. */
   fatal(code: ErrorCode, message: string, location: Location, entities: readonly string[]): never {
     const error = this.#xmlError(code, message, location, entities);
-    this.releaseHeldErrors();
+    this.flushDeferredErrors();
     this.endedBy = error;
     this.#handler.fatalError?.(error);
     throw error;
@@ -70,19 +70,19 @@ export class ErrorReporter {
   }
 
   /** Holds recoverable errors back until they are released or discarded, while the DTD may be read again. */
-  holdErrors(): void {
+  deferErrors(): void {
     this.#deferred = [];
   }
 
   /** Reports the errors held back, and stops holding them. */
-  releaseHeldErrors(): void {
+  flushDeferredErrors(): void {
     const errors = this.#deferred;
     this.#deferred = undefined;
     for (const report of errors ?? []) report();
   }
 
   /** Drops the errors held back, which reading the DTD again will find again. */
-  discardHeldErrors(): void {
+  discardDeferredErrors(): void {
     this.#deferred = undefined;
   }
 

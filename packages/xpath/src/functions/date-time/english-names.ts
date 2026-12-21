@@ -1,11 +1,12 @@
 /** The English month names, January first. */
-export const ENGLISH_MONTHS: readonly string[] =
-  'January February March April May June July August September October November December'.split(' ');
+// oxfmt-ignore
+export const ENGLISH_MONTHS: readonly string[] = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'];
 
 /** The English weekday names, Monday first. */
-export const ENGLISH_WEEKDAYS: readonly string[] = 'Monday Tuesday Wednesday Thursday Friday Saturday Sunday'.split(
-  ' '
-);
+// oxfmt-ignore
+export const ENGLISH_WEEKDAYS: readonly string[] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+  'Sunday'];
 
 /** The length of the usual English abbreviations of months and weekdays, such as `Jan` and `Mon`. */
 export const ABBREVIATION_LENGTH = 3;

@@ -16,12 +16,7 @@ describe('Tree', () => {
   it('finds children and siblings by arithmetic', () => {
     const tree = sample();
     expect([tree.firstChild(1), tree.lastChild(1)]).toEqual([2, 7]);
-    expect([tree.nextSibling(2), tree.nextSibling(4), tree.nextSibling(5), tree.nextSibling(7)]).toEqual([
-      4,
-      5,
-      7,
-      NO_NODE,
-    ]);
+    expect([2, 4, 5, 7].map((node) => tree.nextSibling(node))).toEqual([4, 5, 7, NO_NODE]);
     expect([tree.previousSibling(7), tree.previousSibling(5), tree.previousSibling(2)]).toEqual([5, 4, NO_NODE]);
     expect([tree.firstChild(3), tree.lastChild(6), tree.nextSibling(0), tree.previousSibling(0)]).toEqual([
       NO_NODE,
@@ -92,7 +87,6 @@ describe('Tree', () => {
       '<!DOCTYPE a [<!ATTLIST b id ID #IMPLIED>]><a><b id="x"/><c xml:id="y"/><b id="x"/><d id="z"/></a>'
     ).tree;
     expect([tree.elementById('x'), tree.elementById('y'), tree.elementById('z')]).toEqual([2, 3, NO_NODE]);
-    expect(tree.elementById('x')).toBe(2);
   });
 
   it('may be a single parentless element', () => {
@@ -111,12 +105,7 @@ describe('Tree', () => {
 
   it('finds a last child from the end of the subtree, none for a node without children, and no elements for a name it does not hold', () => {
     const tree = sample();
-    expect([tree.lastChild(2), tree.lastChild(6), tree.lastChild(7), tree.lastChild(5)]).toEqual([
-      3,
-      NO_NODE,
-      NO_NODE,
-      6,
-    ]);
+    expect([2, 6, 7, 5].map((node) => tree.lastChild(node))).toEqual([3, NO_NODE, NO_NODE, 6]);
     // The last node of the document's subtree lies two levels down; its last child is the ancestor of that node that is its child.
     expect(tree.lastChild(0)).toBe(1);
     expect([...tree.findElementsByName(tree.names.code('absent', ''))]).toEqual([]);

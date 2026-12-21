@@ -139,7 +139,7 @@ describe('events', () => {
     expect(events('<a x="1" x="2"></b>', { checkWellFormedness: false })).toEqual([1, 2]);
   });
 
-  it('close() releases nothing, as in StAX', () => {
+  it('close() changes nothing a caller sees, as in StAX', () => {
     const r = reader('<a/>');
     while (r.next() !== EventType.END_DOCUMENT);
     expect(() => r.close()).not.toThrow();

@@ -47,18 +47,13 @@ export function throwUnexpected(tokenizer: Tokenizer, pos: number, errorCode: Er
 
 /**
  * Scans a name that must be at `start`, such as an element or entity name. Throws `errorCode`
- * ("Expected <description>") if there is none, or `LIMIT_NAME_LENGTH` if it is too long.
+ * ("Expected ${expected}") if there is none, or `LIMIT_NAME_LENGTH` if it is too long.
  * Returns the index after it, or MORE.
  */
-export function scanRequiredName(
-  tokenizer: Tokenizer,
-  start: number,
-  errorCode: ErrorCode,
-  description: string
-): number {
+export function scanRequiredName(tokenizer: Tokenizer, start: number, errorCode: ErrorCode, expected: string): number {
   const end = scanName(tokenizer, start);
   if (end === MORE) return MORE;
-  if (end === start) throw scanError(errorCode, start, `Expected ${description}`);
+  if (end === start) throw scanError(errorCode, start, `Expected ${expected}`);
   if (end - start > tokenizer.maxNameLength) nameTooLong(tokenizer, start);
   return end;
 }
@@ -87,7 +82,7 @@ export function skipWhitespace(tokenizer: Tokenizer, start: number): number {
  * text arrives: `SYS` at the end of the buffer could become `SYSTEM`. Always false once the
  * input is final.
  */
-export function couldBecomeWord(tokenizer: Tokenizer, pos: number, words: readonly string[]): boolean {
+export function isWordPrefix(tokenizer: Tokenizer, pos: number, words: readonly string[]): boolean {
   if (tokenizer.final) return false;
   const rest = tokenizer.buffer.slice(pos);
   return words.some((word) => word.startsWith(rest));

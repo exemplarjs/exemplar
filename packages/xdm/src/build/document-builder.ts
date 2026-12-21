@@ -42,9 +42,7 @@ const READER_NEEDS = { namespaceAware: true, namespacePrefixes: false, replaceEn
 
 /** The reader options XDM needs, whatever the factory's: namespaces, and entities expanded; the loader joins text itself. */
 const READER_OVERRIDES = {
-  namespaceAware: true,
-  namespacePrefixes: false,
-  replaceEntityReferences: true,
+  ...READER_NEEDS,
   coalescing: false,
   reportPrologWhitespace: false,
   reportEntityBoundaries: false,

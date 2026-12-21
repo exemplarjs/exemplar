@@ -17,13 +17,13 @@ export interface AddedAttribute {
 }
 
 /**
- * How the current start or end tag differs from the one read: attributes kept and added, declarations
+ * How the current start or end tag differs from the one read: attributes read that stay, and those added, declarations
  * added. An included `<p xml:base="a/">` moved into a document whose base differs might be given as
- * `kept: []` (its own xml:base dropped) and `added: [xml:base="sub/a/"]`.
+ * `retained: []` (its own xml:base dropped) and `added: [xml:base="sub/a/"]`.
  */
 export interface Overlay {
-  /** The indices of the attributes read that are kept, in order. */
-  readonly kept: readonly number[];
+  /** The indices of the attributes read that stay, in order. */
+  readonly retained: readonly number[];
   /** The attributes added after them. */
   readonly added: readonly AddedAttribute[];
   /** The namespace declarations added after the tag's own. */
@@ -38,7 +38,7 @@ const NO_ATTRIBUTES: readonly number[] = [];
 
 /** The overlay for an end tag: no attributes, and the declarations added to its start tag. */
 export function endTagOverlay(declarations: readonly NamespaceDeclaration[]): Overlay {
-  return { kept: NO_ATTRIBUTES, added: [], declarations };
+  return { retained: NO_ATTRIBUTES, added: [], declarations };
 }
 
 /** The overlay for a start tag at the top of what replaces an xi:include: its fix-ups and the declarations it needs. */
@@ -56,13 +56,13 @@ export function topOverlay(
   if (base === undefined && lang === undefined && declarations.length === 0) return undefined;
   const allIndices = indicesBelow(tag.attributeCount());
   // An added xml:base replaces the element's own.
-  const kept = base === undefined ? allIndices : allIndices.filter((index) => !isXmlBase(tag, index));
+  const retained = base === undefined ? allIndices : allIndices.filter((index) => !isXmlBase(tag, index));
   const added: AddedAttribute[] = [];
   if (base !== undefined) added.push(base);
   if (lang !== undefined) added.push(lang);
   // With namespacePrefixes on, the declarations are attributes too.
   if (namespacePrefixes) for (const [prefix, uri] of declarations) added.unshift(xmlnsAttribute(prefix, uri));
-  return { kept, added, declarations };
+  return { retained, added, declarations };
 }
 
 /** The xml:lang an element lacking one is given when its language is not the parent's. */

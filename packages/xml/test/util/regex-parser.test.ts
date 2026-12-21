@@ -438,7 +438,7 @@ describe('translatePattern: the q flag (F&O 3.1 §5.6.2)', () => {
     expect(translatePattern('(a)', { ...XPATH, ...literal }).groupCount).toBe(0);
   });
 
-  it('still honours i', () => {
+  it('still honors i', () => {
     expect(matches('Mr. B. Obama', 'B. OBAMA', { ...literal, caseInsensitive: true })).toBe(true);
   });
 });

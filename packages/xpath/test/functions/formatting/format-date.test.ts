@@ -80,6 +80,12 @@ describe('format-date, found in review', () => {
     expect(strings("format-date(xs:date('2024-11-06'), '[D1o(-e)] [D1ot]')")).toEqual(['6th 6th']);
   });
 
+  it('writes letters in place of roman numerals with the a modifier, as format-integer does', () => {
+    expect(strings("format-date(xs:date('2026-04-02'), '[Dia] [Dit] [Di] [MIa] [Mia] [Dxa] [Dx]')")).toEqual([
+      'j ii ii L l y 2',
+    ]);
+  });
+
   it('raises FOFD1340 for a calendar name that is empty', () => {
     expect(errorCode("format-date(xs:date('2024-11-06'), '[D]', (), '', ())")).toBe('FOFD1340');
   });

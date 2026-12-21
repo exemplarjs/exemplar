@@ -1,4 +1,5 @@
 import type { XdmValue } from '@exemplarjs/xdm';
+import { errorAt } from '@/api/xpath-exception';
 import { Expression, readsOfAll } from '@/expressions/expression';
 import type { FocusImplementation } from '@/functions/function-library';
 import type { Awaitable } from '@/runtime/awaitable';
@@ -9,7 +10,7 @@ import type { StaticType } from '@/types/static-type';
 export type ArgumentConverter = ((value: XdmValue) => XdmValue) | undefined;
 
 /** What a call of a function is made of. */
-export interface FunctionCallParts {
+export interface FunctionCallConfig {
   /** What the function does at this call; one that reads no focus is given the whole context all the same. */
   readonly implementation: FocusImplementation;
   readonly arguments: readonly Expression[];
@@ -30,11 +31,11 @@ export class FunctionCall extends Expression {
   readonly #arguments: readonly Expression[];
   readonly #converters: readonly ArgumentConverter[];
 
-  constructor(parts: FunctionCallParts) {
-    super(parts.type, readsOfAll(parts.arguments, parts.reads));
-    this.#implementation = parts.implementation;
-    this.#arguments = parts.arguments;
-    this.#converters = parts.converters;
+  constructor(cfg: FunctionCallConfig) {
+    super(cfg.type, readsOfAll(cfg.arguments, cfg.reads));
+    this.#implementation = cfg.implementation;
+    this.#arguments = cfg.arguments;
+    this.#converters = cfg.converters;
   }
 
   evaluate(context: DynamicContext): XdmValue {
@@ -43,17 +44,22 @@ export class FunctionCall extends Expression {
 
   /** What the function gives for the arguments: a promise only from a function that may wait, in an evaluation that waits. */
   protected call(context: DynamicContext): Awaitable<XdmValue> {
-    return this.#implementation(this.argumentValues(context), context);
+    try {
+      return this.#implementation(this.argumentValues(context), context);
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 
   /** The arguments, each evaluated and converted to its parameter's type. */
   protected argumentValues(context: DynamicContext): XdmValue[] {
-    const values: XdmValue[] = [];
-    for (let index = 0; index < this.#arguments.length; index++) {
-      const value = (this.#arguments[index] as Expression).evaluate(context);
+    // A copy of the arguments has just the room their values take, and each value replaces its expression.
+    const values: (Expression | XdmValue)[] = this.#arguments.slice();
+    for (let index = 0; index < values.length; index++) {
+      const value = (values[index] as Expression).evaluate(context);
       const convert = this.#converters[index];
-      values.push(convert === undefined ? value : convert(value));
+      values[index] = convert === undefined ? value : convert(value);
     }
-    return values;
+    return values as XdmValue[];
   }
 }

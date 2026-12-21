@@ -1,6 +1,6 @@
 import { EventType } from '@/cursor/event-type';
 import type { Location } from '@/errors/xml-error';
-import { NOWHERE } from '@/util/structure';
+import { NO_LOCATION } from '@/util/structure';
 import {
   Attribute,
   type CharactersEvent,
@@ -52,11 +52,11 @@ const {
  * The events it makes are where `setLocation` last put them, or nowhere in particular.
  */
 export class XMLEventFactory {
-  #location: Location = NOWHERE;
+  #location: Location = NO_LOCATION;
 
   /** Places the events made from now on, as errors about them report; undefined for nowhere in particular. */
   setLocation(location: Location | undefined): void {
-    this.#location = location ?? NOWHERE;
+    this.#location = location ?? NO_LOCATION;
   }
 
   /** The start of a document, with what its XML declaration would say. */

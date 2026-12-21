@@ -13,7 +13,6 @@ export {
   LISTEN_ENTITIES,
   NAMESPACES_IN_SCOPE,
   READER_OPTIONS,
-  copyString,
   isIndex,
   outOfRange,
 } from './cursor/internal.ts';
@@ -22,7 +21,7 @@ export { StreamReader, isReader } from './cursor/stream-reader.ts';
 export { cursorOf } from './filters/delegate.ts';
 export { ReaderInput } from './cursor/reader-input.ts';
 export {
-  NOWHERE,
+  NO_LOCATION,
   type SAXAttributes,
   type SAXLocator,
   StructureCheck,
@@ -68,19 +67,18 @@ export {
   byCodePoint,
   byCodeUnit,
   codePointLabel,
-  codePointOf,
-  holdsNonChar,
+  containsNonChar,
   isAsciiDigit,
   isChar,
-  isHighSurrogate,
-  isLowSurrogate,
   isRestrictedChar,
 } from './util/chars.ts';
 export { Radix, upperHex } from './util/numbers.ts';
 export { abandon } from './util/promises.ts';
-export { GROWTH_FACTOR, grown } from './util/arrays.ts';
+export { GROWTH_FACTOR, grown, lastIndexAtOrBefore } from './util/arrays.ts';
 export { LruCache } from './util/lru-cache.ts';
-export { NameCache } from './util/name-cache.ts';
+export { computeIfAbsent } from './util/maps.ts';
+export { copyString, copyStringsInGroups } from './util/strings.ts';
+export { NAME_SLOTS, NameCache, slotOf } from './util/name-cache.ts';
 export { NameCheck } from './util/name-check.ts';
 export { startsWithDeclaration } from './tokenizer/declaration.ts';
 export {
@@ -89,7 +87,7 @@ export {
   isNcName,
   isNmtoken,
   isXmlName,
-  lexicalQNameParts,
+  splitLexicalQName,
   localPartOf,
   prefixOf,
   splitQName,
@@ -104,16 +102,20 @@ export {
   namespacesInScope,
 } from './util/namespaces.ts';
 export { type NodeLike, NodeType, attributesOf, prefixDeclaredBy } from './util/nodes.ts';
-export { checkRegexFlags, type TranslatedRegex, translateRegex } from './util/regex.ts';
+export { checkRegexFlags, releaseMatchedText, type TranslatedRegex, translateRegex } from './util/regex.ts';
 export { RegexError } from './util/regex-error.ts';
+export { absoluteURI, parseURI } from './util/uri-resolution.ts';
 export {
   escapeAndResolveURI,
   resolveEscapedTargetURI,
   escapeURI,
+  fragmentId,
   hasScheme,
+  isURIReference,
   percentEscape,
   resolveTargetURI,
   resolveURI,
+  splitFragment,
 } from './util/uri.ts';
 export {
   collapseWhitespace,
@@ -122,6 +124,7 @@ export {
   isWhitespaceChar,
   normalizePublicId,
   splitWhitespace,
+  trimLeadingWhitespace,
   trimWhitespace,
   WHITESPACE_CLASS,
 } from './util/whitespace.ts';

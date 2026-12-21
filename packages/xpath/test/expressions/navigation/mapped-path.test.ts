@@ -1,6 +1,10 @@
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { sequenceOf } from '@exemplarjs/xdm/internal';
+import { XPathCompilerBase } from '@/api/xpath-compiler-base';
+import { coreLibrary } from '@/functions/core/index';
+import { defineFunction } from '@/functions/signatures';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r><x n="1"><y/></x><x n="2"/></r>');
 const SETTING = { contextItem: TREE, variables: { step: 'x', nodes: [TREE] } };
@@ -78,6 +82,17 @@ describe('a path whose last step is not an axis step', () => {
     );
   });
 
+  it("evaluates the nodes before an ordered step once where the path is counted (exemplar's choice)", () => {
+    let calls = 0;
+    // Counts its calls, giving two trees each time.
+    const trees = defineFunction('fn:trees() as node()*', () => {
+      calls++;
+      return sequenceOf([TREE, parse('<r><x/></r>')]);
+    });
+    const compiled = new XPathCompilerBase({}, coreLibrary().add(trees)).compile('count(trees()//x[1])');
+    expect([compiled.evaluateNumber(), calls]).toEqual([2, 1]);
+  });
+
   it('goes on to further steps', () => {
     expectOutcomes(
       [
@@ -99,8 +114,8 @@ describe('a path whose last step is not an axis step', () => {
     );
   });
 
-  it('waits for its nodes, and for its step for each node', async () => {
-    await expectOutcomesWaiting([
+  it('awaits its nodes, and its step for each node', async () => {
+    await expectResourceOutcomes([
       ['doc("u:" || "a.xml")/a/n/doc("u:" || . || ".xml")/x/string()', '1, 2', '1, 2'],
       ['doc("u:" || "a.xml")/a/n/doc("u:" || . || ".xml")/string(x)', '1, 2', '1, 2'],
       ['doc("u:" || "a.xml")/a/n/(doc("u:" || . || ".xml")/x, 1)', 'error XPTY0018', 'error XPTY0018'],

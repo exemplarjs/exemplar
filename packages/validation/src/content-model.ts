@@ -237,7 +237,7 @@ function throughNullable(
 ): number[] {
   const positions: number[] = [];
   for (const child of children) {
-    positions.push(...positionsOf(child));
+    for (const position of positionsOf(child)) positions.push(position);
     if (!child.nullable) break;
   }
   return positions;

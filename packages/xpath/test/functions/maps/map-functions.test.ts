@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { errorCode, evaluate, strings } from '../../helpers/evaluate.ts';
-import { stringsBothWays } from '../../helpers/resources.ts';
+import { expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const TWO_FOOS = '(map:entry("foo", 3), map:entry("foo", 4), map{"bar": 5})';
 
@@ -109,12 +109,9 @@ describe('map:for-each', () => {
   });
 });
 
-describe('map:for-each with a function that pauses for a resource', () => {
-  it('calls it for each entry in turn, waiting for each', async () => {
+describe('map:for-each with an async function', () => {
+  it('calls it for each entry in turn, awaiting each result', async () => {
     const each = 'map:for-each(map { 1: "a", 2: "b" }, function($k, $v) { doc("u:" || $k || ".xml") || $v })';
-    expect(await stringsBothWays(each)).toEqual([
-      ['1a', '2b'],
-      ['1a', '2b'],
-    ]);
+    await expectResourceOutcomes([[each, '1a, 2b', '1a, 2b']]);
   });
 });

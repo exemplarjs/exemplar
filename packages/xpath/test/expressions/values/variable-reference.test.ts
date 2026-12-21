@@ -6,14 +6,14 @@ describe('a variable reference', () => {
     const variables = { a: [1, 2, 3], b: 'text' };
     expectOutcomes(
       [
-        ['$a', 'xs:double 1, xs:double 2, xs:double 3'],
+        ['$a', 'xs:integer 1, xs:integer 2, xs:integer 3'],
         ['$b', 'xs:string text'],
         ['count($a)', 'xs:integer 3'],
-        ['$a[2]', 'xs:double 2'],
+        ['$a[2]', 'xs:integer 2'],
         ['for $a in (7, 8) return $a', 'xs:integer 7, xs:integer 8'],
         [
           'for $c in $a return ($c, $b)',
-          'xs:double 1, xs:string text, xs:double 2, xs:string text, xs:double 3, xs:string text',
+          'xs:integer 1, xs:string text, xs:integer 2, xs:string text, xs:integer 3, xs:string text',
         ],
       ],
       { variables }

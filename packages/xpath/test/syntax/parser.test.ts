@@ -19,16 +19,15 @@ describe('parseXPath', () => {
 
   it('reports the line and column of an error, counting CR LF as one line end', () => {
     const error = parseErrorOf('1 +\r\n  2 +\n  )');
-    expect(error?.position).toEqual({ line: 3, column: 3 });
-    expect(error?.offset).toEqual({ start: 13, end: 14 });
+    expect(error?.location).toEqual({ line: 3, column: 3, offset: 13, endOffset: 14 });
   });
 
   it('gives the span of the token an error was found at, empty at the end of the expression', () => {
-    expect(parseErrorOf('if (1) then 2 else')?.offset).toEqual({ start: 18, end: 18 });
-    expect(parseErrorOf('(1, 2]')?.offset).toEqual({ start: 5, end: 6 });
-    expect(parseErrorOf('(1, 2) return')?.offset).toEqual({ start: 7, end: 13 });
-    expect(parseErrorOf('1 + \u{F0000}')?.offset).toEqual({ start: 4, end: 6 });
-    expect(parseErrorOf('1 + "abc')?.offset).toEqual({ start: 4, end: 8 });
-    expect(parseErrorOf('1 + Q{x}')?.offset).toEqual({ start: 8, end: 8 });
+    expect(parseErrorOf('if (1) then 2 else')?.location).toMatchObject({ offset: 18, endOffset: 18 });
+    expect(parseErrorOf('(1, 2]')?.location).toMatchObject({ offset: 5, endOffset: 6 });
+    expect(parseErrorOf('(1, 2) return')?.location).toMatchObject({ offset: 7, endOffset: 13 });
+    expect(parseErrorOf('1 + \u{F0000}')?.location).toMatchObject({ offset: 4, endOffset: 6 });
+    expect(parseErrorOf('1 + "abc')?.location).toMatchObject({ offset: 4, endOffset: 8 });
+    expect(parseErrorOf('1 + Q{x}')?.location).toMatchObject({ offset: 8, endOffset: 8 });
   });
 });

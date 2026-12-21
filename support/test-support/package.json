@@ -11,6 +11,16 @@
       "exemplar-source": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./documented-examples": {
+      "exemplar-source": "./src/documented-examples.ts",
+      "types": "./src/documented-examples.ts",
+      "default": "./src/documented-examples.ts"
+    },
+    "./memory": {
+      "exemplar-source": "./src/memory.ts",
+      "types": "./src/memory.ts",
+      "default": "./src/memory.ts"
     }
   },
   "scripts": {

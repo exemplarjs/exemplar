@@ -1,5 +1,5 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
 describe('arithmetic in XPath 1.0 compatibility mode', () => {
   it('takes the first value of each operand as a double, and gives NaN for an empty one', () => {
@@ -24,7 +24,7 @@ describe('arithmetic in XPath 1.0 compatibility mode', () => {
         ['xs:float(1) + 1', 'xs:double 2'],
         ['1e0 + 1e0', 'xs:double 2'],
       ],
-      { options: { xpath10Compatible: true }, variables: { numbers: [5, 6], text: 'b' } }
+      { options: { xpath10Compatible: true }, variables: { numbers: doubles(5, 6), text: 'b' } }
     );
   });
 });

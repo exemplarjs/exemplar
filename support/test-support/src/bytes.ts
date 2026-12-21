@@ -23,12 +23,12 @@ export function* chunks(bytes: Uint8Array, size: number): Generator<Uint8Array> 
 
 /** A web stream giving bytes in chunks of one size. */
 export function streamOf(bytes: Uint8Array, size: number): ReadableStream<Uint8Array> {
-  const parts = chunks(bytes, size);
+  const slices = chunks(bytes, size);
   return new ReadableStream<Uint8Array>({
     pull(controller) {
-      const part = parts.next();
-      if (part.done === true) controller.close();
-      else controller.enqueue(part.value.slice());
+      const result = slices.next();
+      if (result.done === true) controller.close();
+      else controller.enqueue(result.value.slice());
     },
   });
 }

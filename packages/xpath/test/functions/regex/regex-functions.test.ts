@@ -44,6 +44,10 @@ describe('replace', () => {
     expect(strings('replace("ab", "(a)(b)", "$12")')).toEqual(['a2']);
   });
 
+  it('reads a reference to a group the pattern does not have as empty', () => {
+    expect(strings('replace("xay", "a", "[$1]"), replace("xay", "(a)", "[$2]")')).toEqual(['x[]y', 'x[]y']);
+  });
+
   it('reads escaped backslashes and dollars as themselves, and the whole replacement as text with the q flag', () => {
     expect(strings(String.raw`replace("a", "a", "\$\\"), replace("a", "a", "$1\", "q")`)).toEqual(['$\\', '$1\\']);
   });
@@ -64,6 +68,20 @@ describe('tokenize', () => {
   it('splits on a pattern, a separator at the start giving an empty first token', () => {
     expect(strings(String.raw`tokenize("The cat sat", "\s+")`)).toEqual(['The', 'cat', 'sat']);
     expect(strings('tokenize(",a,,b", ","), tokenize("ABC", "b", "i")')).toEqual(['', 'a', '', 'b', 'A', 'C']);
+  });
+
+  it('splits on plain text as on a pattern: separators side by side or at the end give empty tokens', () => {
+    expect(strings('tokenize("a//b/", "/")')).toEqual(['a', '', 'b', '']);
+    expect(strings('tokenize("1.5.2", ".", "q")')).toEqual(['1', '5', '2']);
+    expect(strings(String.raw`tokenize("1.5", "\.")`)).toEqual(['1', '5']);
+    expect(strings('tokenize("x.y", ".", "s")')).toEqual(['', '', '', '']);
+    expect(strings('tokenize("aXbxc", "x")')).toEqual(['aXb', 'c']);
+    expect(strings('tokenize("aXbxc", "x", "qi")')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('splits on a pattern the same with groups as without, leaving out what the groups matched', () => {
+    for (const pattern of ['[,;]', '([,;])', '(,)|(;)'])
+      expect(strings(`tokenize(",a;b,", "${pattern}")`), pattern).toEqual(['', 'a', 'b', '']);
   });
 
   it('gives nothing for empty input, and FORX0003 for a pattern matching the empty string', () => {

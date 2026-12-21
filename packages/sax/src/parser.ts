@@ -219,16 +219,16 @@ class ErrorReporting {
 }
 
 /** Whether a handler does something with one kind of error, looking past filters that would only pass it on. */
-function hears(handler: SAXHandler, name: keyof ErrorHandler): boolean {
+function handlesError(handler: SAXHandler, name: keyof ErrorHandler): boolean {
   const passesOn = handler instanceof XMLFilterImpl && handler[name] === XMLFilterImpl.prototype[name];
-  return passesOn ? hears(handler.handler, name) : handler[name] !== undefined;
+  return passesOn ? handlesError(handler.handler, name) : handler[name] !== undefined;
 }
 
 /** The handler's error methods, each falling back on the factory's, with the error noted while each runs. */
 function errorHandlerFor(handler: SAXHandler, fallback: ErrorHandler, reporting: ErrorReporting): ErrorHandler {
   const combined: { -readonly [K in keyof ErrorHandler]: ErrorHandler[K] } = {};
   for (const name of ['warning', 'error', 'fatalError'] as const) {
-    const from = hears(handler, name) ? handler : fallback;
+    const from = handlesError(handler, name) ? handler : fallback;
     if (from[name] === undefined) continue;
     combined[name] = (error: XMLError) => {
       reporting.error = error;

@@ -3,10 +3,11 @@ import { NodeKind, type XdmNode } from '@exemplarjs/xdm';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes, expectOutcomesWaiting, outcomeOf } from '../../helpers/outcomes.ts';
+import { expectOutcomes, expectResourceOutcomes, outcomeOf } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r a="1" b="2"><x n="1"><y/><y k="1"/></x><x n="2"/>text<x n="3"><y/></x><!--c--></r>');
 const FROM_R = { contextItem: TREE.children()[0] ?? null };
+const FROM_LAST_X = { contextItem: TREE.children()[0]?.children().at(-2) ?? null };
 
 describe('an axis step', () => {
   it('selects the nodes on each axis in document order', () => {
@@ -26,6 +27,7 @@ describe('an axis step', () => {
         ['self::x', ''],
         ['attribute::*', 'attribute a #0, attribute b #1'],
         ['@a', 'attribute a #0'],
+        ['@b', 'attribute b #1'],
         ['@none', ''],
         ['parent::node()', 'document #0'],
         ['ancestor::*', ''],
@@ -38,7 +40,6 @@ describe('an axis step', () => {
       ],
       FROM_R
     );
-    const last = { contextItem: TREE.children()[0]?.children().at(-2) ?? null };
     expectOutcomes(
       [
         ['preceding-sibling::*', 'element x #2, element x #5'],
@@ -48,7 +49,7 @@ describe('an axis step', () => {
         ['parent::*', 'element r #1'],
         ['..', 'element r #1'],
       ],
-      last
+      FROM_LAST_X
     );
   });
 
@@ -86,6 +87,7 @@ describe('an axis step', () => {
         ['count(x[y])', 'xs:integer 2'],
         ['string-length(@a)', 'xs:integer 1'],
         ['string-length(@none)', 'xs:integer 0'],
+        ['string-length(attribute::element(a))', 'xs:integer 0'],
         ['string-length(x[1])', 'xs:integer 0'],
         ['string-length(x[9])', 'xs:integer 0'],
         ['string-length(..)', 'xs:integer 4'],
@@ -139,7 +141,6 @@ describe('an axis step', () => {
       ],
       FROM_R
     );
-    const last = { contextItem: TREE.children()[0]?.children().at(-2) ?? null };
     expectOutcomes(
       [
         ['preceding-sibling::*[1]', 'element x #5'],
@@ -147,7 +148,18 @@ describe('an axis step', () => {
         ['ancestor::*[1]', 'element r #1'],
         ['preceding-sibling::*[0]', ''],
       ],
-      last
+      FROM_LAST_X
+    );
+  });
+
+  it('tests no condition before a position that selects nothing', () => {
+    expectOutcomes(
+      [
+        ['x[@n = 1 or error()][0]', ''],
+        ['@*[. = 3 or error()][0]', ''],
+        ['exists(//y[@k = 2 or error()][0])', 'xs:boolean false'],
+      ],
+      FROM_R
     );
   });
 
@@ -163,13 +175,12 @@ describe('an axis step', () => {
       ],
       FROM_R
     );
-    const last = { contextItem: TREE.children()[0]?.children().at(-2) ?? null };
     expectOutcomes(
       [
         ['preceding-sibling::*[last()]', 'element x #2'],
         ['preceding-sibling::*[position() < 3]', 'element x #2, element x #5'],
       ],
-      last
+      FROM_LAST_X
     );
   });
 
@@ -186,9 +197,6 @@ describe('an axis step', () => {
         ['boolean(@*[2])', 'xs:boolean true'],
         ['boolean(@*[9])', 'xs:boolean false'],
         ['boolean(x[@n = 3])', 'xs:boolean true'],
-        ['count(x)', 'xs:integer 3'],
-        ['count(x[y])', 'xs:integer 2'],
-        ['count(@*)', 'xs:integer 2'],
         ['count(x[1])', 'xs:integer 1'],
         ['exists(x)', 'xs:boolean true'],
         ['exists(x[y])', 'xs:boolean true'],
@@ -231,8 +239,8 @@ describe('an axis step', () => {
     );
   });
 
-  it('waits for a condition or a predicate that reads a resource, asked of each node in turn', async () => {
-    await expectOutcomesWaiting([
+  it('awaits a condition or a predicate that reads a resource, asked of each node in turn', async () => {
+    await expectResourceOutcomes([
       ['doc("u:" || "a.xml")/a/n[exists(doc("u:" || . || ".xml"))]/string()', '1, 2', '1, 2'],
       ['doc("u:" || "a.xml")/a/n[doc("u:" || . || ".xml")/x = 2][1]/string()', '2', '2'],
       ['doc("u:" || "a.xml")/a/n[1][exists(doc("u:" || . || ".xml"))]/string()', '1', '1'],
@@ -295,7 +303,7 @@ describe('an axis step', () => {
   });
 
   it('lists the nodes of an axis that is not walked by node index', async () => {
-    await expectOutcomesWaiting([
+    await expectResourceOutcomes([
       ['doc("u:" || "a.xml")/a ! n[exists(doc("u:" || . || ".xml"))]/string()', '1, 2', '1, 2'],
       ['count(doc("u:" || "a.xml")/a ! n[exists(doc("u:" || . || ".xml"))])', '2', '2'],
       [

@@ -170,7 +170,7 @@ describe('entity boundaries (reportEntityBoundaries)', () => {
   };
 
   /** One event as text: its kind, then the name or text it carries. */
-  function describe1(r: AsyncStreamReader, event: EventType): string {
+  function describeEvent(r: AsyncStreamReader, event: EventType): string {
     const kind = NAMES[event] ?? String(event);
     return event === EventType.CHARACTERS ? `${kind} ${r.text()}` : `${kind} ${r.name()}`;
   }
@@ -187,7 +187,7 @@ describe('entity boundaries (reportEntityBoundaries)', () => {
         if (at < bytes.length) r.feed(bytes.subarray(at, ++at));
         else r.endOfInput();
       } else if (event !== EventType.START_DOCUMENT && event !== EventType.DTD) {
-        out.push(describe1(r, event));
+        out.push(describeEvent(r, event));
       }
     }
     return out;

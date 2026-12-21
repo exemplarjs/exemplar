@@ -69,7 +69,7 @@ export class EventProcessing {
   /** The error met where the queued boundaries end, thrown once they are reported; undefined when none waits. */
   #errorAfterBoundaries: unknown;
   /** With coalescing, the event read past the merged text, reported next; 0 when none is held. */
-  #heldEvent: EventType | 0 = 0;
+  #pendingEvent: EventType | 0 = 0;
   /** Where the merged text that is the current event started, which the reader reports as its location. */
   textLocation: Location | undefined;
   /** With coalescing, while an asynchronous reader waits in the middle of a run of text, the text so far. */
@@ -102,8 +102,8 @@ export class EventProcessing {
     );
   }
 
-  /** Whether anything hears where entities start and end. */
-  get hearsEntities(): boolean {
+  /** Whether a listener or the boundary queue reports where entities start and end. */
+  get reportsEntityBoundaries(): boolean {
     return this.listener !== undefined || this.#boundaries !== undefined;
   }
 
@@ -217,7 +217,7 @@ export class EventProcessing {
 
   /** The next event with coalescing on: a run of text, CDATA and entity text becomes one CHARACTERS event, and the event after it is held back. */
   #nextCoalesced(): EventType {
-    if (this.#heldEvent !== 0) return this.#releaseHeldEvent();
+    if (this.#pendingEvent !== 0) return this.#releasePendingEvent();
     const reader = this.#reader;
     const core = this.#core;
     let event = this.#nextForCaller();
@@ -244,7 +244,7 @@ export class EventProcessing {
     }
     this.#pendingText = undefined;
     this.mergedTextHasReferences = hasReferences;
-    this.#heldEvent = event;
+    this.#pendingEvent = event;
     core.literalText = text;
     this.textLocation = this.#pendingLocation;
     return CHARACTERS;
@@ -257,9 +257,9 @@ export class EventProcessing {
   }
 
   /** Reports the event held back behind merged text. */
-  #releaseHeldEvent(): EventType {
-    const event = this.#heldEvent as EventType;
-    this.#heldEvent = 0;
+  #releasePendingEvent(): EventType {
+    const event = this.#pendingEvent as EventType;
+    this.#pendingEvent = 0;
     this.#core.literalText = undefined;
     this.textLocation = undefined;
     return event;

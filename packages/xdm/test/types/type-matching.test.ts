@@ -13,6 +13,8 @@ import {
   XdmMap,
   XdmNode,
   XS,
+  EMPTY_SEQUENCE,
+  XdmValue,
 } from '@/index';
 
 const document = parse('<r xmlns:p="urn:p"><p:a x="1"/><?go now?>text</r>');
@@ -80,39 +82,25 @@ describe('itemMatches with document-node(element(name))', () => {
 describe('matchesSequenceType', () => {
   const integers = (occurrence: Occurrence): ReturnType<typeof sequenceType> =>
     sequenceType({ kind: 'atomic', type: XS.integer }, occurrence);
-  const one = [XdmAtomicValue.integer(1n)];
-  const two = [XdmAtomicValue.integer(1n), XdmAtomicValue.integer(2n)];
+  const one = XdmValue.of(XdmAtomicValue.integer(1n));
+  const two = XdmValue.of(XdmAtomicValue.integer(1n), XdmAtomicValue.integer(2n));
 
   it('checks how many items there are', () => {
-    expect([[], one, two].map((value) => matchesSequenceType(value, integers(Occurrence.EXACTLY_ONE)))).toEqual([
-      false,
-      true,
-      false,
-    ]);
-    expect([[], one, two].map((value) => matchesSequenceType(value, integers(Occurrence.ZERO_OR_ONE)))).toEqual([
-      true,
-      true,
-      false,
-    ]);
-    expect([[], one, two].map((value) => matchesSequenceType(value, integers(Occurrence.ZERO_OR_MORE)))).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect([[], one, two].map((value) => matchesSequenceType(value, integers(Occurrence.ONE_OR_MORE)))).toEqual([
-      false,
-      true,
-      true,
-    ]);
+    /** Whether no items, one and two match integers with an occurrence. */
+    const matches = (occurrence: Occurrence): boolean[] =>
+      [EMPTY_SEQUENCE, one, two].map((value) => matchesSequenceType(value, integers(occurrence)));
+    expect(matches(Occurrence.EXACTLY_ONE)).toEqual([false, true, false]);
+    expect(matches(Occurrence.ZERO_OR_ONE)).toEqual([true, true, false]);
+    expect(matches(Occurrence.ZERO_OR_MORE)).toEqual([true, true, true]);
+    expect(matches(Occurrence.ONE_OR_MORE)).toEqual([false, true, true]);
   });
 
   it('checks every item, and matches empty-sequence() to the empty sequence only', () => {
-    expect(
-      matchesSequenceType([XdmAtomicValue.integer(1n), XdmAtomicValue.string('2')], integers(Occurrence.ZERO_OR_MORE))
-    ).toBe(false);
-    expect([matchesSequenceType([], { kind: 'empty' }), matchesSequenceType(one, { kind: 'empty' })]).toEqual([
-      true,
-      false,
-    ]);
+    const mixed = XdmValue.of(XdmAtomicValue.integer(1n), XdmAtomicValue.string('2'));
+    expect(matchesSequenceType(mixed, integers(Occurrence.ZERO_OR_MORE))).toBe(false);
+    expect([
+      matchesSequenceType(XdmValue.of(), { kind: 'empty' }),
+      matchesSequenceType(one, { kind: 'empty' }),
+    ]).toEqual([true, false]);
   });
 });

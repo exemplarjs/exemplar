@@ -1,21 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { XPathCompiler } from '@/index';
-import { describeItem, errorCode, evaluate, LIBRARY } from '../../helpers/evaluate.ts';
+import { describeItem, errorCode, evaluate } from '../../helpers/evaluate.ts';
+import { expectOutcomes } from '../../helpers/outcomes.ts';
 
 const COLLATION = '"http://www.w3.org/2005/xpath-functions/collation/codepoint"';
 
 describe('aggregate functions', () => {
   it('sum numbers, promoting as they meet, with 0 or a given zero for none', () => {
-    expect(evaluate('sum((1, 2)), sum((1, 2.5)), sum((1, 2e0)), sum(()), sum((), ()), sum((), 0.0)')).toEqual([
-      'xs:integer 3',
-      'xs:decimal 3.5',
-      'xs:double 3',
-      'xs:integer 0',
-      'xs:decimal 0',
+    expectOutcomes([
+      ['sum((1, 2))', 'xs:integer 3'],
+      ['sum((1, 2.5))', 'xs:decimal 3.5'],
+      ['sum((1, 2e0))', 'xs:double 3'],
+      ['sum(())', 'xs:integer 0'],
+      ['sum((), ())', ''],
+      ['sum((), 0.0)', 'xs:decimal 0'],
+      ['sum(//price)', 'xs:double 20.5'],
+      ['sum((1, 2), 0)', 'xs:integer 3'],
+      ['sum(("a", "b"))', 'error FORG0006'],
     ]);
-    expect(evaluate('sum(//price)', LIBRARY)).toEqual(['xs:double 20.5']);
-    expect(evaluate('sum((1, 2), 0)')).toEqual(['xs:integer 3']);
-    expect(errorCode('sum(("a", "b"))')).toBe('FORG0006');
   });
 
   it('average numbers', () => {
@@ -23,33 +25,31 @@ describe('aggregate functions', () => {
   });
 
   it('find the greatest and least values, each keeping its own type within one primitive type', () => {
-    expect(evaluate('max((1, 3, 2)), min((1, 3, 2)), max(()), max((1, 2.5)), max((3, 2.5)), max((1, 2e0))')).toEqual([
-      'xs:integer 3',
-      'xs:integer 1',
-      'xs:decimal 2.5',
-      'xs:integer 3',
-      'xs:double 2',
+    expectOutcomes([
+      ['max((1, 3, 2))', 'xs:integer 3'],
+      ['min((1, 3, 2))', 'xs:integer 1'],
+      ['max(())', ''],
+      ['max((1, 2.5))', 'xs:decimal 2.5'],
+      ['max((3, 2.5))', 'xs:integer 3'],
+      ['max((1, 2e0))', 'xs:double 2'],
+      ['max((xs:short(1), xs:short(2)))', 'xs:short 2'],
+      ['max((xs:positiveInteger(123), xs:unsignedShort(124)))', 'xs:unsignedShort 124'],
+      ['min((xs:positiveInteger(123), xs:unsignedShort(124)))', 'xs:positiveInteger 123'],
+      ['max((1, xs:float(0.5)))', 'xs:float 1'],
+      ['min((xs:float(3), 2.5))', 'xs:float 2.5'],
+      ['max((xs:float(1), 2e0))', 'xs:double 2'],
+      ['max(("a", "b"))', 'xs:string b'],
+      [`min(("a", xs:anyURI("b")), ${COLLATION})`, 'xs:string a'],
+      ['max(xs:NCName("n"))', 'xs:NCName n'],
+      ['max((xs:NCName("a"), xs:anyURI("b")))', 'xs:string b'],
+      ['max((xs:token("z"), xs:anyURI("b")))', 'xs:token z'],
+      ['max((true(), false()))', 'xs:boolean true'],
+      ['max(//price)', 'xs:double 12'],
     ]);
-    expect(
-      evaluate(
-        'max((xs:short(1), xs:short(2))), max((xs:positiveInteger(123), xs:unsignedShort(124))), min((xs:positiveInteger(123), xs:unsignedShort(124)))'
-      )
-    ).toEqual(['xs:short 2', 'xs:unsignedShort 124', 'xs:positiveInteger 123']);
-    expect(evaluate('max((1, xs:float(0.5))), min((xs:float(3), 2.5)), max((xs:float(1), 2e0))')).toEqual([
-      'xs:float 1',
-      'xs:float 2.5',
-      'xs:double 2',
-    ]);
-    expect(evaluate(`max(("a", "b")), min(("a", xs:anyURI("b")), ${COLLATION}), max(xs:NCName("n"))`)).toEqual([
-      'xs:string b',
-      'xs:string a',
-      'xs:NCName n',
-    ]);
-    expect(evaluate('max((xs:NCName("a"), xs:anyURI("b"))), max((xs:token("z"), xs:anyURI("b")))')).toEqual([
-      'xs:string b',
-      'xs:token z',
-    ]);
-    expect(evaluate('max((true(), false())), max(//price)', LIBRARY)).toEqual(['xs:boolean true', 'xs:double 12']);
+  });
+
+  it('promote any number of values', () => {
+    expect(evaluate('max((1 to 200000, 1e0)), min((1e0, 1 to 200000))')).toEqual(['xs:double 200000', 'xs:double 1']);
   });
 
   it('give NaN when a value is NaN, once all values compare', () => {
@@ -78,21 +78,16 @@ describe('aggregate functions on dates, times and durations', () => {
     compiler
       .compile(expression)
       .evaluate(null, { temporal: { implicitTimezone } })
+      .toArray()
       .map((item) => describeItem(item));
 
   it('sum and average durations of one ordered subtype (F&O §14.4 examples)', () => {
-    expect(evaluate('sum((xs:yearMonthDuration("P20Y"), xs:yearMonthDuration("P10M")))')).toEqual([
-      'xs:yearMonthDuration P20Y10M',
-    ]);
-    expect(evaluate('avg((xs:yearMonthDuration("P20Y"), xs:yearMonthDuration("P10M")))')).toEqual([
-      'xs:yearMonthDuration P10Y5M',
-    ]);
-    expect(evaluate('avg((xs:dayTimeDuration("PT1H"), xs:dayTimeDuration("PT2H")))')).toEqual([
-      'xs:dayTimeDuration PT1H30M',
-    ]);
-    expect(evaluate('sum((), xs:dayTimeDuration("PT0S")), sum(xs:dayTimeDuration("P1D"), ())')).toEqual([
-      'xs:dayTimeDuration PT0S',
-      'xs:dayTimeDuration P1D',
+    expectOutcomes([
+      ['sum((xs:yearMonthDuration("P20Y"), xs:yearMonthDuration("P10M")))', 'xs:yearMonthDuration P20Y10M'],
+      ['avg((xs:yearMonthDuration("P20Y"), xs:yearMonthDuration("P10M")))', 'xs:yearMonthDuration P10Y5M'],
+      ['avg((xs:dayTimeDuration("PT1H"), xs:dayTimeDuration("PT2H")))', 'xs:dayTimeDuration PT1H30M'],
+      ['sum((), xs:dayTimeDuration("PT0S"))', 'xs:dayTimeDuration PT0S'],
+      ['sum(xs:dayTimeDuration("P1D"), ())', 'xs:dayTimeDuration P1D'],
     ]);
   });
 

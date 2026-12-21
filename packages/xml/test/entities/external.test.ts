@@ -173,7 +173,7 @@ describe('ExternalReader.resolve in an asynchronous reader', () => {
     expect(asked).toHaveLength(1);
   });
 
-  it('waits for a promise, then gives its answer', async () => {
+  it('raises ResolutionPendingError for a promise, then gives its answer once it settles', async () => {
     const { asked, resolver } = recording(() => Promise.resolve({ text: 'later' }));
     const reader = readerOf({ entityResolver: resolver }, true);
     const request = { name: 'e', systemId: 'urn:e' };
@@ -217,7 +217,7 @@ describe('ExternalReader.resolve in an asynchronous reader', () => {
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(failure);
   });
 
-  it('waits for a catalog read through a promise', async () => {
+  it('raises ResolutionPendingError for a catalog read through a promise, then gives its answer', async () => {
     const resolver = {
       resolveEntity: (request: ResolveRequest) =>
         Promise.resolve(request.systemId === 'file:///l' ? { text: 'l' } : undefined),
@@ -360,7 +360,7 @@ describe('ExternalReader.open and readText', () => {
     expect(() => readText({ bytes: encoder.encode('<?xml encoding="x-unknown"?>') })).toThrow(UnsupportedEncodingError);
   });
 
-  it('refuses a source that would have to wait for input', () => {
+  it('refuses a source whose text is pending', () => {
     const waiting: OpenedSource = { text: { read: (): typeof PENDING => PENDING, detection: undefined } };
     expect(() => readerOf({}).readText(waiting, 'urn:e', false, fail)).toThrow(InvalidArgumentError);
   });

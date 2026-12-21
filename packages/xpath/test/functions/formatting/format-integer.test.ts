@@ -19,13 +19,22 @@ describe('fn:format-integer', () => {
     ]);
   });
 
-  it('writes ordinals with o and its variants, and ignores the other modifiers', () => {
+  it('writes ordinals with o and its variants, and passes over a and t where they choose nothing', () => {
     expect(
       strings(
         "format-integer(2, 'W;o'), format-integer(1, '1;o(-en)'), format-integer(1, 'Ww;t'), " +
           "format-integer(3, 'w;ca'), format-integer(1234, '()Ww;o')"
       )
     ).toEqual(['SECOND', '1st', 'One', 'three', '1234th']);
+  });
+
+  it('writes letters in place of roman numerals with a, and roman numerals with t or no modifier', () => {
+    expect(
+      strings(
+        "format-integer(4, 'i;a'), format-integer(4, 'I;a'), format-integer(4, 'i;t'), format-integer(4, 'i'), " +
+          "format-integer(4, 'i;oa'), format-integer(4, 'i;o(-e)a'), format-integer(2, 'b;a'), format-integer(2, 'b')"
+      )
+    ).toEqual(['l', 'L', 'iv', 'iv', 'l', 'l', 'c', '2']);
   });
 
   it('writes English whatever the language', () => {

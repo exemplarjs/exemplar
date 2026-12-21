@@ -1,6 +1,7 @@
 import { fc, test } from '@fast-check/vitest';
 import { codeOf } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
+import { parseDuration } from '@/date-time/duration';
 import { type AtomicType, Decimal, Duration, type DurationKind, XS } from '@/index';
 
 const ZERO = Decimal.of(0n);
@@ -44,6 +45,56 @@ describe('Duration', () => {
     expect(codeOf(() => Duration.parse('P1D', XS.yearMonthDuration))).toBe('FORG0001');
     expect(codeOf(() => Duration.parse('P', XS.duration))).toBe('FORG0001');
   });
+
+  it('raises FODT0002 for more days than its getters can count exactly', () => {
+    expect(codeOf(() => Duration.parse('PT9999999999999999999999H', XS.dayTimeDuration))).toBe('FODT0002');
+  });
+});
+
+describe('parseDuration', () => {
+  it('reads months and seconds, both with the sign', () => {
+    expect(parseDuration('P1Y2M3DT4H5M6.5S', XS.duration)).toMatchObject({
+      totalMonths: 14,
+      totalSeconds: Decimal.parse('273906.5'),
+    });
+    expect(parseDuration('-P1Y2M3DT4H5M6.5S', XS.duration)).toMatchObject({
+      totalMonths: -14,
+      totalSeconds: Decimal.parse('-273906.5'),
+    });
+    expect(parseDuration('-PT1S', XS.duration)).toMatchObject({ totalMonths: 0, totalSeconds: Decimal.of(-1n) });
+    expect(parseDuration('-P1M', XS.duration)).toMatchObject({ totalMonths: -1, totalSeconds: ZERO });
+  });
+
+  it('reads seconds only with digits on both sides of a point, as times do', () => {
+    expect(parseDuration('PT1.5S', XS.dayTimeDuration)?.totalSeconds).toEqual(Decimal.parse('1.5'));
+    expect(parseDuration('PT.5S', XS.dayTimeDuration)).toBeUndefined();
+    expect(parseDuration('PT1.S', XS.dayTimeDuration)).toBeUndefined();
+    expect(parseDuration('PT10M30.S', XS.duration)).toBeUndefined();
+  });
+
+  it('gives a zero duration no sign', () => {
+    const zero = parseDuration('-P0D', XS.duration);
+    expect(Object.is(zero?.totalMonths, 0)).toBe(true);
+    expect(zero?.totalSeconds.sign()).toBe(0);
+    expect(Object.is(parseDuration('-P0M', XS.yearMonthDuration)?.totalMonths, 0)).toBe(true);
+  });
+
+  it('needs at least one part, and a T only before a time part', () => {
+    for (const text of ['P', '-P', 'PT', 'P1DT', 'P1YT', 'P1H', 'PT1D', '1Y', 'P-1Y', 'P1.5Y', 'PT1HS']) {
+      expect(parseDuration(text, XS.duration)).toBeUndefined();
+    }
+  });
+
+  it('keeps each subtype to its own parts', () => {
+    expect(parseDuration('P1Y2M', XS.yearMonthDuration)?.totalMonths).toBe(14);
+    expect(parseDuration('P1D', XS.yearMonthDuration)).toBeUndefined();
+    expect(parseDuration('P1Y', XS.dayTimeDuration)).toBeUndefined();
+    expect(parseDuration('P1DT1H', XS.dayTimeDuration)?.totalSeconds).toEqual(Decimal.of(90_000n));
+  });
+
+  it('raises FODT0002 for more months than the safe integers hold', () => {
+    expect(codeOf(() => parseDuration('P900719925474100Y', XS.yearMonthDuration))).toBe('FODT0002');
+  });
 });
 
 describe('the Duration constructor', () => {
@@ -63,6 +114,10 @@ describe('the Duration constructor', () => {
     expect(codeOf(() => new Duration(XS.yearMonthDuration, 0, Decimal.of(1n)))).toBe('FORG0001');
     expect(codeOf(() => new Duration(XS.dayTimeDuration, 1, ZERO))).toBe('FORG0001');
     expect(new Duration(XS.dayTimeDuration, 0, decimal('-0.5')).toString()).toBe('-PT0.5S');
+  });
+
+  it('raises XPTY0004 for a type that is not a duration type', () => {
+    expect(codeOf(() => new Duration(XS.date as never, 1, ZERO))).toBe('XPTY0004');
   });
 });
 
@@ -100,16 +155,6 @@ test.prop([anyDuration])('rebuilds its seconds from days, hours, minutes and sec
   const signed = duration.sign < 0 ? magnitude.negate() : magnitude;
   expect(signed.compare(duration.totalSeconds)).toBe(0);
   expect(duration.years * MONTHS_PER_YEAR + duration.months).toBe(Math.abs(duration.totalMonths));
-});
-
-describe('Duration, found in review', () => {
-  it('raises XPTY0004 for a type that is not a duration type', () => {
-    expect(codeOf(() => new Duration(XS.date as never, 1, ZERO))).toBe('XPTY0004');
-  });
-
-  it('raises FODT0002 for more days than its getters can count exactly', () => {
-    expect(codeOf(() => Duration.parse('PT9999999999999999999999H', XS.dayTimeDuration))).toBe('FODT0002');
-  });
 });
 
 describe('Duration.toString', () => {

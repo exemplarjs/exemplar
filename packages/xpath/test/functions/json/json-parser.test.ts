@@ -1,27 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { parseJson } from '@/functions/json/json-parser';
-import { XPathException } from '@/index';
+import { codeOf } from '../../helpers/evaluate.ts';
 
 /** A decoder that keeps the raw text between the quotes. */
 const raw = (text: string): string => text;
 
 /** The code of the error parsing some text raises. */
-function failure(text: string): string | undefined {
-  try {
-    parseJson(text, raw);
-    return undefined;
-  } catch (error) {
-    if (error instanceof XPathException) return error.code;
-    throw error;
-  }
-}
+const failure = (text: string): string | undefined => codeOf(() => parseJson(text, raw));
+
+/** A string length past what a regular expression that backtracks per character can scan. */
+const STRING_LENGTH = 12_000_000;
 
 describe('the JSON parser', () => {
   it('reads each kind of value at the top', () => {
     expect(parseJson('"a"', raw)).toEqual({ kind: 'string', text: 'a' });
     expect(parseJson('-1.5e+3', raw)).toEqual({ kind: 'number', text: '-1.5e+3' });
-    expect(parseJson('true', raw)).toEqual({ kind: 'boolean', value: true });
-    expect(parseJson('false', raw)).toEqual({ kind: 'boolean', value: false });
+    expect(parseJson('true', raw)).toEqual({ kind: 'boolean', text: 'true' });
+    expect(parseJson('false', raw)).toEqual({ kind: 'boolean', text: 'false' });
     expect(parseJson('null', raw)).toEqual({ kind: 'null' });
   });
 
@@ -44,6 +39,14 @@ describe('the JSON parser', () => {
       return text.toUpperCase();
     });
     expect(seen).toEqual([String.raw`k\n`, String.raw`vA`]);
+  });
+
+  it('reads a string of many millions of characters, with and without escapes', () => {
+    const plain = 'c'.repeat(STRING_LENGTH);
+    expect(parseJson(`"${plain}"`, raw)).toEqual({ kind: 'string', text: plain });
+    const unit = String.raw`c\n`;
+    const escaped = unit.repeat(STRING_LENGTH / unit.length);
+    expect(parseJson(`["${escaped}"]`, raw)).toEqual({ kind: 'array', members: [{ kind: 'string', text: escaped }] });
   });
 
   it('rejects text that is not JSON', () => {

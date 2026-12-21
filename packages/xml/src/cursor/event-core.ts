@@ -6,6 +6,7 @@ import type { OpenedSource } from '@/input/source';
 import { scanError, ScanFlag } from '@/scan/scanner';
 import { Token, type Tokenizer } from '@/tokenizer/tokenizer';
 import { ErrorFactory, IllegalStateError } from '@/util/errors';
+import { releaseMatchedText } from '@/util/regex';
 import { isWhitespaceSpan } from '@/util/whitespace';
 import type { AsyncInput } from './async-input.ts';
 import type { AttributeCollector } from './attribute-collector.ts';
@@ -82,7 +83,7 @@ const RESUME_START = -1;
 const RESUME_FAILED = -2;
 
 /** The other parts of the reader that the event core drives; the stream reader builds them and hands them over. */
-export interface CoreParts {
+export interface EventCoreDependencies {
   readonly entities: EntityStack;
   readonly errors: ErrorReporter;
   readonly input: AsyncInput;
@@ -154,21 +155,21 @@ export class EventCore {
   /** The error that ended the document, thrown again by every later call. */
   #endedBy: unknown;
 
-  constructor(options: ResolvedOptions, opened: OpenedSource, async: boolean, parts: CoreParts) {
+  constructor(options: ResolvedOptions, opened: OpenedSource, async: boolean, dependencies: EventCoreDependencies) {
     this.#options = options;
     this.#opened = opened;
     this.#async = async;
-    this.#entities = parts.entities;
-    this.#errors = parts.errors;
-    this.#input = parts.input;
-    this.#dtd = parts.dtd;
-    this.#elements = parts.elements;
-    this.#scopes = parts.scopes;
-    this.#attributes = parts.attributes;
-    this.#expander = parts.expander;
-    this.#validating = parts.validating;
-    this.#onDtdRead = parts.onDtdRead;
-    this.tokenizer = parts.entities.current;
+    this.#entities = dependencies.entities;
+    this.#errors = dependencies.errors;
+    this.#input = dependencies.input;
+    this.#dtd = dependencies.dtd;
+    this.#elements = dependencies.elements;
+    this.#scopes = dependencies.scopes;
+    this.#attributes = dependencies.attributes;
+    this.#expander = dependencies.expander;
+    this.#validating = dependencies.validating;
+    this.#onDtdRead = dependencies.onDtdRead;
+    this.tokenizer = dependencies.entities.current;
     if (async) {
       this.event = NEED_INPUT;
       this.#resumeToken = RESUME_START;
@@ -215,7 +216,7 @@ export class EventCore {
 
   /** As in StAX, a call that fails leaves the reader at its last event, so an element whose end it was comes back. */
   recover(): void {
-    if (this.event === END_ELEMENT && !this.#leavePending && this.#elements.justLeft) this[REENTER_ELEMENT]();
+    if (this.event === END_ELEMENT && !this.#leavePending && this.#elements.canReenter) this[REENTER_ELEMENT]();
   }
 
   /** Whether an error has ended the document. */
@@ -227,6 +228,7 @@ export class EventCore {
   stop(error: unknown): void {
     this.#endedBy = error;
     this.#resumeToken = RESUME_FAILED;
+    releaseMatchedText();
   }
 
   /** Points the location at the token the last call failed on, where the events reported before its error are. */
@@ -441,7 +443,7 @@ export class EventCore {
     }
     // Read again from the start, the DTD's expansions are counted again too.
     this.#expander.restartCounts();
-    return this.#dtd.loadAgain(tokenizer, store, this.#expander.external, this.#expander.counter);
+    return this.#dtd.tryLoad(tokenizer, store, this.#expander.external, this.#expander.counter);
   }
 
   /** What the end of the current text means: the end of an entity, or of the document if every element is closed. */
@@ -455,6 +457,7 @@ export class EventCore {
       );
     }
     this.#entities.document.lines.finish();
+    releaseMatchedText();
     return END_DOCUMENT;
   }
 

@@ -1,16 +1,8 @@
 import { XdmAtomicValue, XdmMap, type XdmValue } from '@exemplarjs/xdm';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import type { Awaitable } from '@/runtime/awaitable';
-import type { CallContext } from '@/runtime/dynamic-context';
-import type { SequenceTypeMatcher } from '@/static/matchers';
+import { type SequenceTypeMatcher, SequenceTypes } from '@/static/matchers';
 import { isTrue, onlyItem, stringArgument } from './core/values.ts';
 import { convertArgument } from './function-conversion.ts';
-import type { FunctionDefinition } from './function-library.ts';
-import { defineWithLast, sequenceTypeOf } from './signatures.ts';
-
-/** The types of the options most functions take. */
-const BOOLEAN = sequenceTypeOf('xs:boolean');
-const STRING = sequenceTypeOf('xs:string');
 
 /**
  * The value of an option in an options map, converted to the option's sequence type, such as
@@ -25,7 +17,7 @@ export function optionValue(options: XdmMap, name: string, type: SequenceTypeMat
 
 /** A boolean option, or its default when it is not given. */
 export function booleanOption(options: XdmMap, name: string, fallback: boolean): boolean {
-  const value = optionValue(options, name, BOOLEAN);
+  const value = optionValue(options, name, SequenceTypes.ONE_BOOLEAN);
   return value === undefined ? fallback : isTrue(value);
 }
 
@@ -36,7 +28,7 @@ export function choiceOption<const Choice extends string>(
   choices: readonly Choice[],
   fallback: Choice
 ): Choice {
-  const value = optionValue(options, name, STRING);
+  const value = optionValue(options, name, SequenceTypes.ONE_STRING);
   if (value === undefined) return fallback;
   const text = stringArgument(value);
   if (!(choices as readonly string[]).includes(text))
@@ -47,12 +39,7 @@ export function choiceOption<const Choice extends string>(
   return text as Choice;
 }
 
-/** What a function with options does: its arguments without the options, the options map, and the dynamic context. */
-type OptionsImplementation = (args: readonly XdmValue[], options: XdmMap, context: CallContext) => Awaitable<XdmValue>;
-
-/** A function defined twice: by its signature, with no options, and with a `$options as map(*)` argument after the others. */
-export function defineWithOptions(signature: string, implementation: OptionsImplementation): FunctionDefinition[] {
-  return defineWithLast(signature, '$options as map(*)', (args, options, context) =>
-    implementation(args, options === undefined ? XdmMap.EMPTY : onlyItem<XdmMap>(options), context)
-  );
+/** The options map of a function called with or without one: empty when it is not given. */
+export function optionsArgument(value: XdmValue | undefined): XdmMap {
+  return value === undefined ? XdmMap.EMPTY : onlyItem<XdmMap>(value);
 }

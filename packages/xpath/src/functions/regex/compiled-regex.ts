@@ -1,5 +1,6 @@
 import {
   checkRegexFlags,
+  copyString,
   ErrorFactory,
   LruCache,
   RegexError,
@@ -8,7 +9,7 @@ import {
 } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { CALL_CACHE_CAPACITY, type FunctionDefinition } from '@/functions/function-library';
-import { defineStatefulPlainFunction, readSignature, withLastParameter } from '@/functions/signatures';
+import { definePreparedPlainFunction } from '@/functions/signatures';
 
 /** The string arguments of a regex function before its flags: the input, the pattern, and any others. */
 type RegexArguments = readonly [input: string, pattern: string, ...rest: string[]];
@@ -16,33 +17,39 @@ type RegexArguments = readonly [input: string, pattern: string, ...rest: string[
 /** Whether a regex function's pattern may match the empty string, as `matches` allows and the functions that divide text do not. */
 type EmptyMatch = 'allowed' | 'refused';
 
-/** The last parameter of a regex function that takes flags. */
-const FLAGS_PARAMETER = '$flags as xs:string';
-
 /**
- * A regex function as two definitions, without and with a last `$flags as xs:string` argument.
- * Its implementation gets the other arguments as strings, the pattern translated, and the flags,
- * `''` when absent. Each place the function is called from keeps the patterns it has translated, so one
- * written in the expression is translated once however many times the call runs.
+ * A regex function, whose last parameter is `$flags? as xs:string`. Its implementation gets the other arguments as
+ * strings, the pattern translated, and the flags, `''` when absent. Each place the function is called from keeps the
+ * patterns it has translated, so one written in the expression is translated once however many times the call runs.
  */
 export function defineWithFlags(
   signature: string,
   emptyMatch: EmptyMatch,
   implementation: (strings: RegexArguments, regex: TranslatedRegex, flags: string) => unknown
-): FunctionDefinition[] {
-  const flagsAt = readSignature(signature).parameterTypes.length;
-  const make = () => {
-    const translated = new LruCache<string, TranslatedRegex>(CALL_CACHE_CAPACITY);
+): FunctionDefinition {
+  const definition = definePreparedPlainFunction(signature, () => {
+    const flagsAt = definition.parameterTypes.length - 1;
+    const cache = new LruCache<string, TranslatedRegex>(CALL_CACHE_CAPACITY);
+    // Most calls have the pattern of the call before, which is found without the cache.
+    let lastPattern = '';
+    let lastFlags = '';
+    let lastRegex: TranslatedRegex | undefined;
     return (_: unknown, ...texts: (string | undefined)[]) => {
       const flags = texts[flagsAt] ?? '';
-      const strings = texts.slice(0, flagsAt).map((text) => text ?? '') as [string, string];
-      return implementation(strings, translatedRegex(translated, strings[1], flags, emptyMatch), flags);
+      if (texts.length > flagsAt) texts.pop();
+      for (let index = 0; index < flagsAt; index++) texts[index] ??= '';
+      const strings = texts as [string, string];
+      if (lastRegex === undefined || strings[1] !== lastPattern || flags !== lastFlags) {
+        // A copy, as the pattern may be a slice that holds the whole text it was cut from.
+        const pattern = copyString(strings[1]);
+        lastRegex = translatedRegex(cache, pattern, flags, emptyMatch);
+        lastPattern = pattern;
+        lastFlags = flags;
+      }
+      return implementation(strings, lastRegex, flags);
     };
-  };
-  return [
-    defineStatefulPlainFunction(signature, make),
-    defineStatefulPlainFunction(withLastParameter(signature, FLAGS_PARAMETER), make),
-  ];
+  });
+  return definition;
 }
 
 /**
@@ -78,10 +85,10 @@ export interface Segment {
   readonly match: RegExpExecArray | undefined;
 }
 
-/** The segments of a text, in order: one per match, each match with its groups' positions, then the rest. */
-export function* segments(translated: TranslatedRegex, text: string): Generator<Segment> {
+/** The segments of a text an expression with the `g` flag divides, in order: one per match, then the rest. */
+export function* segments(regex: RegExp, text: string): Generator<Segment> {
   let from = 0;
-  for (const match of text.matchAll(translated.global)) {
+  for (const match of text.matchAll(regex)) {
     yield { from, match };
     from = match.index + match[0].length;
   }

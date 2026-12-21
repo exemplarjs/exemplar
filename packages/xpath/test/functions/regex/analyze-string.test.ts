@@ -5,7 +5,7 @@ import { errorCode, strings } from '../../helpers/evaluate.ts';
 const ANALYZED =
   'string-join(analyze-string($input, $pattern)//node() ! (if (self::text()) then "\'" || . || "\'" else local-name(.) || (@nr ! ("#" || .))), " ")';
 
-/** An expression that analyses an input with a pattern and describes the result. */
+/** An expression that analyzes an input with a pattern and describes the result. */
 function described(input: string, pattern: string, flags = ''): string[] {
   const call = flags === '' ? ANALYZED : ANALYZED.replace('$pattern)', `$pattern, "${flags}")`);
   return strings(`let $input := "${input}", $pattern := "${pattern}" return ${call}`);

@@ -1,0 +1,13 @@
+<out><all>
+      A detail
+         Leading and trailing spaces   
+      
+        alpha
+        beta
+        gamma
+      
+    </all><moded>
+        alpha
+        [beta]
+        gamma
+      </moded><attribute>s1s1.1s2</attribute></out>

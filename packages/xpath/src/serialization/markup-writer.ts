@@ -1,71 +1,123 @@
-import { type CharacterWriter, mapCharacters } from '@exemplarjs/writer';
-import { Char, declarationName, isAllWhitespace, trimWhitespace, XML_NAMESPACE } from '@exemplarjs/xml/internal';
+import { type CharacterWriter, encoderFor, mapCharacters } from '@exemplarjs/writer';
+import {
+  cdataSections,
+  cdataSectionsAround,
+  characterProblem,
+  quotedLiteral,
+  xmlDeclaration,
+  JOIN_GROUP_SIZE,
+} from '@exemplarjs/writer/internal';
+import {
+  Char,
+  codePointLabel,
+  declarationName,
+  isAllWhitespace,
+  isChar,
+  isRestrictedChar,
+  trimWhitespace,
+  XML_NAMESPACE,
+} from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { escapeHtmlUri } from '@/functions/core/strings';
+import { escapeURIAttribute } from '@/functions/core/strings';
 import { INDENT } from '@/functions/json/json-strings';
-import { expandedName, HTML5_VERSION, type SerializationParameters } from './serialization-parameters.ts';
-import { checkXMLVersion, declarationsNeeded, encoderOf } from './xml-output.ts';
+import { clarkNameOf, HTML5_VERSION, type SerializationParameters } from './serialization-parameters.ts';
+import {
+  checkEncodable,
+  checkEncoding,
+  checkXMLVersion,
+  createReferenceWriter,
+  declarationsNeeded,
+} from './xml-output.ts';
 
-const XHTML = 'http://www.w3.org/1999/xhtml';
+const { NEXT_LINE } = Char;
 
-const { C1_LAST, DELETE } = Char;
+/** The namespace of XHTML elements. */
+export const XHTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
 /** The namespaces whose elements HTML5 output writes without a prefix. */
-const UNPREFIXED_IN_HTML5 = new Set([XHTML, 'http://www.w3.org/2000/svg', 'http://www.w3.org/1998/Math/MathML']);
-
-/** A list of names written as one string, for tables that would otherwise take a line a name. */
-export const toNameSet = (list: string): ReadonlySet<string> => new Set(list.split(' '));
+const UNPREFIXED_IN_HTML5 = new Set([
+  XHTML_NAMESPACE,
+  'http://www.w3.org/2000/svg',
+  'http://www.w3.org/1998/Math/MathML',
+]);
 
 /** Elements written without an end tag (Serialization 3.1 §7.1): HTML5's void elements, and HTML 4's empty ones. */
-const VOID_HTML5 = toNameSet('area base br col embed hr img input keygen link meta param source track wbr');
-const EMPTY_HTML4 = toNameSet('area base basefont br col embed frame hr img input isindex link meta param');
+// oxfmt-ignore
+const VOID_HTML5: ReadonlySet<string> = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'keygen',
+  'link', 'meta', 'param', 'source', 'track', 'wbr']);
+// oxfmt-ignore
+const EMPTY_HTML4: ReadonlySet<string> = new Set(['area', 'base', 'basefont', 'br', 'col', 'embed', 'frame', 'hr',
+  'img', 'input', 'isindex', 'link', 'meta', 'param']);
 
 /** Attributes written by name alone when their value is their name: those HTML defines with one allowed value. */
-const BOOLEAN_ATTRIBUTES = toNameSet(
-  'allowfullscreen async autofocus autoplay checked compact controls declare default defer disabled formnovalidate hidden inert ismap itemscope loop multiple muted nohref noresize noshade novalidate nowrap open playsinline readonly required reversed selected'
-);
+// oxfmt-ignore
+const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set(['allowfullscreen', 'async', 'autofocus', 'autoplay', 'checked',
+  'compact', 'controls', 'declare', 'default', 'defer', 'disabled', 'formnovalidate', 'hidden', 'inert', 'ismap',
+  'itemscope', 'loop', 'multiple', 'muted', 'nohref', 'noresize', 'noshade', 'novalidate', 'nowrap', 'open',
+  'playsinline', 'readonly', 'required', 'reversed', 'selected']);
 
 /** The attributes `escape-uri-attributes` escapes, each with the elements it is a URI on (Serialization 3.1 Appendix D). */
 const URI_ATTRIBUTES: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   Object.entries({
-    action: 'form',
-    archive: 'object',
-    background: 'body',
-    cite: 'blockquote del ins q',
-    classid: 'object',
-    codebase: 'applet object',
-    data: 'object',
-    datasrc: 'button div input object select span table textarea',
-    for: 'script',
-    formaction: 'button input',
-    href: 'a area base link',
-    icon: 'command',
-    longdesc: 'frame iframe img',
-    manifest: 'html',
-    name: 'a',
-    poster: 'video',
-    profile: 'head',
-    src: 'audio embed frame iframe img input script source track video',
-    usemap: 'img input object',
-  }).map(([attribute, elements]) => [attribute, toNameSet(elements)])
+    action: ['form'],
+    archive: ['object'],
+    background: ['body'],
+    cite: ['blockquote', 'del', 'ins', 'q'],
+    classid: ['object'],
+    codebase: ['applet', 'object'],
+    data: ['object'],
+    datasrc: ['button', 'div', 'input', 'object', 'select', 'span', 'table', 'textarea'],
+    for: ['script'],
+    formaction: ['button', 'input'],
+    href: ['a', 'area', 'base', 'link'],
+    icon: ['command'],
+    longdesc: ['frame', 'iframe', 'img'],
+    manifest: ['html'],
+    name: ['a'],
+    poster: ['video'],
+    profile: ['head'],
+    src: ['audio', 'embed', 'frame', 'iframe', 'img', 'input', 'script', 'source', 'track', 'video'],
+    usemap: ['img', 'input', 'object'],
+  }).map(([attribute, elements]) => [attribute, new Set(elements)])
 );
 
 /** The entities the markup characters are written as; any other character escaped is a decimal reference. */
 const ENTITIES: Readonly<Record<string, string>> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 
-/** The characters escaped in each place: XML's in text and XML attributes, `>` too in XHTML's, and in HTML attributes only `&` and `"`. */
-const SPECIAL_CHARACTERS = {
-  text: /[&<>]/,
-  'html-attribute': /[&"]/,
-  'xml-attribute': /[&<"\t\n\r]/,
-  'xhtml-attribute': /[&<>"\t\n\r]/,
-} as const;
+/** DELETE and the C1 controls, which HTML before HTML5 cannot hold and XML writes as references. */
+const C1_CONTROLS = String.raw`\u007F-\u009F`;
+/** The control characters XML 1.0 does not allow, and XML 1.1 only as references. */
+const RESTRICTED_C0_CONTROLS = String.raw`\u0001-\u0008\u000B\u000C\u000E-\u001F`;
+/** What XHTML escapes or refuses beyond markup characters: the controls, LS, and NUL and the noncharacters no XML allows. */
+const XHTML_CONTROLS = String.raw`${C1_CONTROLS}${RESTRICTED_C0_CONTROLS}\u2028\u0000\uFFFE\uFFFF`;
 
 /** Where escaped text goes. */
-type EscapePlace = keyof typeof SPECIAL_CHARACTERS;
+type EscapePlace = 'text' | 'html-attribute' | 'xml-attribute' | 'xhtml-attribute';
 
-/** A control character from DELETE to the last C1 control, which HTML before HTML5 cannot hold. */
-const CONTROL_CHARACTER = /[\u007F-\u009F]/v;
+/**
+ * The characters each place escapes or refuses: `&`, `<` and `>` in text, `"` and whitespace but spaces in XML
+ * attributes, and in HTML attributes only `&` and `"`; in each, the control characters of a kind of output.
+ */
+function specialCharacters(controls: string, escapedInText = ''): Readonly<Record<EscapePlace, RegExp>> {
+  return {
+    text: new RegExp(`[&<>${escapedInText}${controls}]`),
+    'html-attribute': new RegExp(`[&"${controls}]`),
+    'xml-attribute': new RegExp(String.raw`[&<"\t\n\r${controls}]`),
+    'xhtml-attribute': new RegExp(String.raw`[&<>"\t\n\r${controls}]`),
+  };
+}
+
+/**
+ * What each kind of output escapes or refuses: HTML5 writes DELETE and the C1 controls as references, HTML before HTML5
+ * refuses every control character, and XHTML writes CR in text and the controls XML allows as references, refusing the
+ * rest (Serialization 3.1 §5, §6, §7.3).
+ */
+const SPECIAL_IN_HTML5 = specialCharacters(C1_CONTROLS);
+const SPECIAL_IN_HTML4 = specialCharacters(C1_CONTROLS + RESTRICTED_C0_CONTROLS);
+const SPECIAL_IN_XHTML = specialCharacters(XHTML_CONTROLS, String.raw`\r`);
+
+/** The control characters HTML before HTML5 cannot hold. */
+const DISALLOWED_IN_HTML4 = new RegExp(`[${C1_CONTROLS}${RESTRICTED_C0_CONTROLS}]`);
 
 /** No character map, for what character maps leave alone: URIs escaped and namespace declarations. */
 const NO_CHARACTER_MAP: ReadonlyMap<string, string> = new Map();
@@ -79,15 +131,8 @@ const ATTRIBUTE_LOCAL = 1;
 const ATTRIBUTE_URI = 2;
 const ATTRIBUTE_VALUE = 3;
 
-/** How many pieces of output are held before they are joined into one string, so that few live long. */
-const CHUNK_SIZE = 4096;
-
-/** Whether an element is written by HTML's rules rather than as XML (§6 recognized, §7.1 serialized as an HTML element). */
-export function isHtmlElement(namespaceURI: string, xhtml: boolean, html5: boolean): boolean {
-  // An element in no namespace is HTML to XHTML only in HTML5; any name will do, as the tables decide the rest.
-  if (xhtml) return namespaceURI === XHTML || (html5 && namespaceURI === '');
-  return namespaceURI === '' || (html5 && namespaceURI === XHTML);
-}
+/** How many pieces of output are joined at a time, while they are still in the processor's cache. */
+const CHUNK_SIZE = JOIN_GROUP_SIZE;
 
 /** A character's reference: an entity for a markup character, except a quote in XHTML, which older browsers read only as a number. */
 function characterReference(character: string, place: EscapePlace): string {
@@ -95,58 +140,26 @@ function characterReference(character: string, place: EscapePlace): string {
   return entity ?? `&#${character.codePointAt(0) as number};`;
 }
 
-/** A DOCTYPE identifier quoted, with single quotes when it holds a double quote. */
-function quoteLiteral(literal: string): string {
-  return literal.includes('"') ? `'${literal}'` : `"${literal}"`;
-}
-
-/** Text as one CDATA section, or two around each `]]>`; nothing for no text. */
-function toCDataSection(part: string): string {
-  return part === '' ? '' : `<![CDATA[${part.replaceAll(']]>', ']]]]><![CDATA[>')}]]>`;
-}
-
 /** A name as `prefix:local`, or the local name alone. */
 function qualifiedName(prefix: string, localName: string): string {
   return prefix === '' ? localName : `${prefix}:${localName}`;
 }
 
-/** The XML declaration XHTML writes unless it is omitted. */
-function formatXmlDeclaration({ version, encoding, standalone }: SerializationParameters): string {
-  let declared = '';
-  if (standalone !== undefined) declared = ` standalone="${standalone ? 'yes' : 'no'}"`;
-  return `<?xml version="${version}" encoding="${encoding}"${declared}?>`;
-}
-
 /** The namespaces in scope for an element: `xml`, then its own declarations, then those above it that it does not redeclare. */
 function inScopeOf(
-  above: ReadonlyMap<string, string>,
-  prefixes: readonly string[],
-  uris: readonly string[],
-  count: number
+  inherited: ReadonlyMap<string, string>,
+  declaredNamespaces: ReadonlyMap<string, string>
 ): ReadonlyMap<string, string> {
-  if (count === 0) return above;
+  if (declaredNamespaces.size === 0) return inherited;
   const inScope = new Map(XML_NAMESPACE_ONLY);
-  const seen = new Set(['xml']);
-  for (let index = 0; index < count; index++) {
-    const prefix = prefixes[index] as string;
-    if (seen.has(prefix)) continue;
-    seen.add(prefix);
-    const uri = uris[index] as string;
-    // An empty URI undeclares the prefix, hiding the bindings above it.
-    if (uri !== '') inScope.set(prefix, uri);
-  }
-  for (const [prefix, uri] of above) if (!seen.has(prefix)) inScope.set(prefix, uri);
+  // An empty URI undeclares the prefix, hiding the bindings above it.
+  for (const [prefix, uri] of declaredNamespaces) if (uri !== '') inScope.set(prefix, uri);
+  for (const [prefix, uri] of inherited) if (!declaredNamespaces.has(prefix)) inScope.set(prefix, uri);
   return inScope;
 }
 
-/** The namespaces an element is written with, and whether they are all that are in scope for it. */
-interface WrittenNamespaces {
-  readonly namespaces: Map<string, string>;
-  readonly complete: boolean;
-}
-
 /** An element being written: its names, its namespaces as written, and how its content and end tag are written. */
-interface ElementBeingWritten {
+interface OpenElement {
   /** Its name as written, and its local name lower-cased, for the HTML tables. */
   readonly name: string;
   readonly htmlName: string;
@@ -167,6 +180,9 @@ interface ElementBeingWritten {
   hasChildren: boolean;
 }
 
+/** The namespaces an element is written with, and whether they are all that are in scope for it. */
+type WrittenNamespaces = Pick<OpenElement, 'namespaces' | 'namespacesComplete'>;
+
 /**
  * Writes the HTML and XHTML methods' markup (Serialization 3.1 §6, §7) from events: an element's
  * start, namespaces and attributes, then its content and end. Void elements are written without end
@@ -177,18 +193,25 @@ interface ElementBeingWritten {
  * A start tag is finished when what follows it comes, so that an element with nothing inside ends
  * as HTML wants. Adjacent text is written together, as one text node of a tree would be. The
  * writer cannot indent, which needs each element's children ahead: a caller that indents says so
- * as each element starts. SESU0007 for an encoding it lacks, SESU0013 for an HTML version it does not write.
+ * as each element starts. SESU0007 for an encoding it lacks, SESU0013 for an HTML version it does not write, SERE0008
+ * for a character the encoding lacks where no reference can stand, SERE0006 for one XML does not allow in XHTML, and
+ * SERE0014 for a control character in HTML before HTML5.
  */
 export class MarkupWriter {
-  readonly #parameters: SerializationParameters;
+  /** The serialization parameters it writes by. */
+  readonly parameters: SerializationParameters;
   readonly #xhtml: boolean;
   readonly #html5: boolean;
   /** Matches a character the encoding cannot hold, unless it holds them all. */
   readonly #unencodable: RegExp | undefined;
+  /** Whether XHTML is XML 1.1, which has the control characters as references. */
+  readonly #version11: boolean;
+  /** The characters escaped or refused in each place. */
+  readonly #specialCharacters: Readonly<Record<EscapePlace, RegExp>>;
   /** The pieces written since the last chunk, and the chunks before them. */
   readonly #out: string[] = [];
   readonly #chunks: string[] = [];
-  readonly #openElements: ElementBeingWritten[] = [];
+  readonly #openElements: OpenElement[] = [];
   /** How far writing has got toward the root element: nothing yet, only text, or the root written. */
   #writtenSoFar: 'nothing' | 'text' | 'root' = 'nothing';
   /** Whether a marker has turned output escaping off. */
@@ -199,29 +222,40 @@ export class MarkupWriter {
   #localName = '';
   #namespaceURI = '';
   #indents = false;
-  readonly #declaredPrefixes: string[] = [];
-  readonly #declaredURIs: string[] = [];
-  /** How many of the declared prefixes and URIs are this start tag's; the arrays are never emptied. */
-  #declaredCount = 0;
+  readonly #declaredNamespaces = new Map<string, string>();
   readonly #attributes: string[] = [];
   /** How much of `#attributes` is this start tag's, `ATTRIBUTE_STRIDE` for each attribute; the array is never emptied. */
   #attributesLength = 0;
+  /** The prefixes its attributes have. */
+  readonly #attributePrefixes = new Set<string>();
   /** The text given since anything else, written when something else comes. */
   #pendingText = '';
   /** How many elements deep the writer is inside a content type `meta` element it leaves out, or 0. */
   #skippedDepth = 0;
 
   constructor(parameters: SerializationParameters, method: 'html' | 'xhtml') {
-    this.#unencodable = encoderOf(parameters).unencodable;
+    checkEncoding(parameters);
+    this.#unencodable = encoderFor(parameters.encoding).unencodable;
     const { htmlVersion } = parameters;
     // HTML from 1.0 to 5.0; SESU0013 for another.
     if (htmlVersion < 1 || htmlVersion > HTML5_VERSION)
       dynamicError(XPathErrorCode.UNSUPPORTED_XML_VERSION, `HTML ${htmlVersion} is not supported`);
-    this.#parameters = parameters;
+    this.parameters = parameters;
     this.#xhtml = method === 'xhtml';
     this.#html5 = htmlVersion >= HTML5_VERSION;
     if (this.#xhtml) checkXMLVersion(parameters);
-    if (this.#xhtml && !parameters.omitXMLDeclaration) this.#out.push(formatXmlDeclaration(parameters));
+    this.#version11 = this.#xhtml && parameters.version === '1.1';
+    const special = this.#html5 ? SPECIAL_IN_HTML5 : SPECIAL_IN_HTML4;
+    this.#specialCharacters = this.#xhtml ? SPECIAL_IN_XHTML : special;
+    if (this.#xhtml && !parameters.omitXMLDeclaration)
+      this.#out.push(xmlDeclaration(parameters.version, parameters.encoding, parameters.standalone));
+  }
+
+  /** Whether an element in a namespace is written by HTML's rules rather than as XML (§6 recognized, §7.1 serialized as an HTML element). */
+  isHtmlElement(namespaceURI: string): boolean {
+    // An element in no namespace is HTML to XHTML only in HTML5; any name will do, as the tables decide the rest.
+    if (this.#xhtml) return namespaceURI === XHTML_NAMESPACE || (this.#html5 && namespaceURI === '');
+    return namespaceURI === '' || (this.#html5 && namespaceURI === XHTML_NAMESPACE);
   }
 
   /** Starts an element; its namespaces and attributes follow. `indents` says its children are indented. */
@@ -240,10 +274,7 @@ export class MarkupWriter {
 
   /** Declares a namespace on the element just started; an empty URI undeclares the prefix. */
   namespace(prefix: string, uri: string): void {
-    if (!this.#hasPendingStart) return;
-    const count = this.#declaredCount++;
-    this.#declaredPrefixes[count] = prefix;
-    this.#declaredURIs[count] = uri;
+    if (this.#hasPendingStart && !this.#declaredNamespaces.has(prefix)) this.#declaredNamespaces.set(prefix, uri);
   }
 
   /** Gives the element just started an attribute. */
@@ -256,6 +287,7 @@ export class MarkupWriter {
     attributes[index + ATTRIBUTE_URI] = namespaceURI;
     attributes[index + ATTRIBUTE_VALUE] = value;
     this.#attributesLength = index + ATTRIBUTE_STRIDE;
+    if (prefix !== '') this.#attributePrefixes.add(prefix);
   }
 
   endElement(): void {
@@ -265,7 +297,7 @@ export class MarkupWriter {
       return;
     }
     this.#flushText();
-    const element = this.#openElements.pop() as ElementBeingWritten;
+    const element = this.#openElements.pop() as OpenElement;
     if (element.hasChildren) {
       this.#writeLineBefore(element, 0);
       this.#out.push(`</${element.name}>`);
@@ -300,6 +332,7 @@ export class MarkupWriter {
 
   comment(content: string): void {
     if (!this.#beginLeaf()) return;
+    this.#checkLiteral(content, 'a comment');
     this.#out.push(`<!--${content}-->`);
   }
 
@@ -308,6 +341,8 @@ export class MarkupWriter {
     if (!this.#beginLeaf()) return;
     if (!this.#xhtml && data.includes('>'))
       dynamicError(XPathErrorCode.HTML_PI_GREATER_THAN, 'An HTML processing instruction cannot hold >');
+    checkEncodable(target, this.#unencodable, 'a processing instruction target');
+    this.#checkLiteral(data, 'a processing instruction');
     const written = data === '' ? '' : ' ' + data;
     this.#out.push(`<?${target}${written}${this.#xhtml ? '?>' : '>'}`);
   }
@@ -335,6 +370,33 @@ export class MarkupWriter {
     return this.#chunks.join('');
   }
 
+  /** Raises SERE0008 when markup that cannot hold references holds a character the encoding lacks, or the error of one refused there. */
+  #checkLiteral(text: string, context: string): void {
+    checkEncodable(text, this.#unencodable, context);
+    this.#checkCharacters(text, context);
+  }
+
+  /** Raises the error for markup that cannot hold references, if it holds a character the output refuses there. */
+  #checkCharacters(text: string, context: string): void {
+    if (this.#xhtml) {
+      const problem = characterProblem(text, this.#version11, context);
+      if (problem !== undefined) dynamicError(XPathErrorCode.DISALLOWED_CHARACTER, problem);
+    } else if (!this.#html5 && DISALLOWED_IN_HTML4.test(text)) {
+      for (const character of text) this.#checkCharacter(character.codePointAt(0) as number, context);
+    }
+  }
+
+  /** Raises the error for a character text and attribute values refuse: SERE0006 for one XML does not allow in XHTML, SERE0014 for a control in HTML before HTML5. */
+  #checkCharacter(code: number, context: string): void {
+    if (this.#xhtml) {
+      if (!isChar(code, this.#version11))
+        dynamicError(XPathErrorCode.DISALLOWED_CHARACTER, `${codePointLabel(code)} is not allowed in ${context}`);
+    } else if (!this.#html5 && (isRestrictedChar(code) || code === NEXT_LINE)) {
+      const message = `HTML before HTML5 cannot hold ${codePointLabel(code)} in ${context}`;
+      dynamicError(XPathErrorCode.HTML_CONTROL_CHARACTER, message);
+    }
+  }
+
   /** Readies a comment or processing instruction to be written: the start tag and text before it written, and its line begun. */
   #beginLeaf(): boolean {
     this.#finishStart();
@@ -359,7 +421,7 @@ export class MarkupWriter {
   }
 
   /** A line break and the indentation for a depth, before a child of an element that indents its children or its end tag. */
-  #writeLineBefore(parent: ElementBeingWritten | undefined, extra = 1): void {
+  #writeLineBefore(parent: OpenElement | undefined, extra = 1): void {
     if (parent?.indents === true) this.#out.push(`\n${INDENT.repeat(parent.depth + extra)}`);
   }
 
@@ -370,8 +432,10 @@ export class MarkupWriter {
     const parent = this.#openElements.at(-1);
     if (parent?.addsContentType === true && this.#isContentTypeMeta()) this.#skippedDepth = 1;
     else this.#writeStart(parent);
-    this.#declaredCount = 0;
     this.#attributesLength = 0;
+    // Clearing even an empty collection allocates, and most start tags leave both empty.
+    if (this.#declaredNamespaces.size > 0) this.#declaredNamespaces.clear();
+    if (this.#attributePrefixes.size > 0) this.#attributePrefixes.clear();
   }
 
   /** Whether the element starting is a `meta` element declaring the content type, which the added one replaces. */
@@ -387,10 +451,11 @@ export class MarkupWriter {
   }
 
   /** Writes the start tag of the element starting, and opens it. */
-  #writeStart(parent: ElementBeingWritten | undefined): void {
+  #writeStart(parent: OpenElement | undefined): void {
     this.#flushText();
     this.#beginChild();
     const element = this.#createElement(parent);
+    checkEncodable(element.name, this.#unencodable, 'an element name');
     this.#writeDoctype(element);
     const shared = element.namespaces === parent?.namespaces;
     this.#out.push(shared ? `<${element.name}` : `<${element.name}${this.#formatDeclarations(element, parent)}`);
@@ -404,59 +469,39 @@ export class MarkupWriter {
   }
 
   /** The element starting as it is written: its name, its namespaces, and how its content is written. */
-  #createElement(parent: ElementBeingWritten | undefined): ElementBeingWritten {
+  #createElement(parent: OpenElement | undefined): OpenElement {
     const prefix = this.#prefix;
     const localName = this.#localName;
     const namespaceURI = this.#namespaceURI;
-    const html = isHtmlElement(namespaceURI, this.#xhtml, this.#html5);
+    const html = this.isHtmlElement(namespaceURI);
     const unprefixed = (html && !this.#xhtml) || (this.#html5 && UNPREFIXED_IN_HTML5.has(namespaceURI));
     const name = unprefixed ? localName : qualifiedName(prefix, localName);
     const htmlName = localName.toLowerCase();
-    const declared = this.#declaredCount;
-    const inScope = inScopeOf(
-      parent?.inScope ?? XML_NAMESPACE_ONLY,
-      this.#declaredPrefixes,
-      this.#declaredURIs,
-      declared
-    );
-    const shared = this.#sharesNamespaces(parent, prefix, namespaceURI);
-    const own = shared ? undefined : this.#namespacesFor(inScope, name, prefix, namespaceURI);
+    const inScope = inScopeOf(parent?.inScope ?? XML_NAMESPACE_ONLY, this.#declaredNamespaces);
+    const { namespaces, namespacesComplete } = this.#inheritsNamespaces(parent, prefix, namespaceURI)
+      ? parent
+      : this.#namespacesFor(inScope, name, prefix, namespaceURI);
     return {
       name,
       htmlName,
       html,
       inScope,
-      namespaces: own?.namespaces ?? (parent as ElementBeingWritten).namespaces,
-      namespacesComplete: own?.complete ?? true,
+      namespaces,
+      namespacesComplete,
       depth: parent === undefined ? 0 : parent.depth + 1,
       indents: this.#indents,
       textMode: this.#textModeOf(html, htmlName, namespaceURI, localName),
-      addsContentType: html && htmlName === 'head' && this.#parameters.includeContentType,
+      addsContentType: html && htmlName === 'head' && this.parameters.includeContentType,
       hasChildren: false,
     };
   }
 
   /** Whether the element starting is written with the namespaces of its parent: it declares none, and its unprefixed name is in the parent's default. */
-  #sharesNamespaces(parent: ElementBeingWritten | undefined, prefix: string, namespaceURI: string): boolean {
-    if (parent?.namespacesComplete !== true || prefix !== '' || this.#declaredCount > 0) return false;
+  #inheritsNamespaces(parent: OpenElement | undefined, prefix: string, namespaceURI: string): parent is OpenElement {
+    if (parent?.namespacesComplete !== true || prefix !== '' || this.#declaredNamespaces.size > 0) return false;
     // In HTML5 an attribute may need a prefix the elements above were written without.
-    if (this.#html5 && this.#hasPrefixedAttribute()) return false;
+    if (this.#html5 && this.#attributePrefixes.size > 0) return false;
     return parent.namespaces.get('') === namespaceURI;
-  }
-
-  /** Whether an attribute of the element starting has a prefix. */
-  #hasPrefixedAttribute(): boolean {
-    for (let index = 0; index < this.#attributesLength; index += ATTRIBUTE_STRIDE)
-      if (this.#attributes[index] !== '') return true;
-    return false;
-  }
-
-  /** The prefixes of the attributes of the element starting. */
-  #collectAttributePrefixes(): Set<string> {
-    const prefixes = new Set<string>();
-    for (let index = 0; index < this.#attributesLength; index += ATTRIBUTE_STRIDE)
-      prefixes.add(this.#attributes[index] as string);
-    return prefixes;
   }
 
   /**
@@ -472,63 +517,62 @@ export class MarkupWriter {
   ): WrittenNamespaces {
     const namespaces = new Map(inScope);
     const isPrefixed = name.includes(':');
-    const used = this.#collectAttributePrefixes();
-    if (!isPrefixed && prefix !== '' && !used.has(prefix)) namespaces.delete(prefix);
-    if (this.#html5) {
-      if (isPrefixed) used.add(prefix);
+    const usedPrefixes = new Set(this.#attributePrefixes);
+    if (isPrefixed) usedPrefixes.add(prefix);
+    if (prefix !== '' && !usedPrefixes.has(prefix)) namespaces.delete(prefix);
+    if (this.#html5)
       for (const [bound, uri] of namespaces)
-        if (bound !== '' && UNPREFIXED_IN_HTML5.has(uri) && !used.has(bound)) namespaces.delete(bound);
-    }
-    const complete = namespaces.size === inScope.size;
+        if (bound !== '' && UNPREFIXED_IN_HTML5.has(uri) && !usedPrefixes.has(bound)) namespaces.delete(bound);
+    const namespacesComplete = namespaces.size === inScope.size;
     if (!isPrefixed) namespaces.set('', namespaceURI);
-    return { namespaces, complete };
+    return { namespaces, namespacesComplete };
   }
 
   /** How an element's text is written: as it is in HTML's `script` and `style`, as CDATA when asked outside HTML, else escaped. */
-  #textModeOf(
-    html: boolean,
-    htmlName: string,
-    namespaceURI: string,
-    localName: string
-  ): ElementBeingWritten['textMode'] {
+  #textModeOf(html: boolean, htmlName: string, namespaceURI: string, localName: string): OpenElement['textMode'] {
     if (html && !this.#xhtml) return htmlName === 'script' || htmlName === 'style' ? 'raw' : 'escaped';
-    const elements = this.#parameters.cdataSectionElements;
-    const cdata = elements.length > 0 && elements.includes(expandedName({ namespaceURI, localName }));
+    const elements = this.parameters.cdataSectionElements;
+    const cdata = elements.length > 0 && elements.includes(clarkNameOf({ namespaceURI, localName }));
     return cdata ? 'cdata' : 'escaped';
   }
 
   /** Writes the DOCTYPE before the first element, and a line after it when indenting (§6.1.7, §7.4.6). */
-  #writeDoctype(element: ElementBeingWritten): void {
+  #writeDoctype(element: OpenElement): void {
     if (this.#writtenSoFar === 'root') return;
-    const declared = this.#formatDoctype(element);
-    if (declared !== '') this.#out.push(declared, this.#parameters.indent ? '\n' : '');
+    const declaredNamespaces = this.#formatDoctype(element);
+    this.#checkLiteral(declaredNamespaces, 'the DOCTYPE');
+    if (declaredNamespaces !== '') this.#out.push(declaredNamespaces, this.parameters.indent ? '\n' : '');
     this.#writtenSoFar = 'root';
   }
 
   /** The DOCTYPE to write before the first element, or nothing. */
-  #formatDoctype(element: ElementBeingWritten): string {
-    const { doctypePublic, doctypeSystem } = this.#parameters;
+  #formatDoctype(element: OpenElement): string {
+    const { doctypePublic, doctypeSystem } = this.parameters;
     const root = this.#xhtml ? element.name : 'html';
-    const publicId = doctypePublic === undefined ? '' : ` PUBLIC ${quoteLiteral(doctypePublic)}`;
-    if (doctypeSystem !== undefined) return `<!DOCTYPE ${root}${publicId || ' SYSTEM'} ${quoteLiteral(doctypeSystem)}>`;
+    const publicId = doctypePublic === undefined ? '' : ` PUBLIC ${quotedLiteral(doctypePublic)}`;
+    if (doctypeSystem !== undefined)
+      return `<!DOCTYPE ${root}${publicId || ' SYSTEM'} ${quotedLiteral(doctypeSystem)}>`;
     if (publicId !== '' && !this.#xhtml) return `<!DOCTYPE html${publicId}>`;
     const bare = this.#html5 && element.html && this.#writtenSoFar === 'nothing' && element.htmlName === 'html';
     return bare ? `<!DOCTYPE ${root}>` : '';
   }
 
   /** The namespace declarations an element writes beyond those written above it, their URIs escaped. */
-  #formatDeclarations(element: ElementBeingWritten, parent: ElementBeingWritten | undefined): string {
+  #formatDeclarations(element: OpenElement, parent: OpenElement | undefined): string {
     let written = '';
-    for (const [prefix, uri] of declarationsNeeded(element.namespaces, parent?.namespaces ?? NO_CHARACTER_MAP, false))
+    for (const [prefix, uri] of declarationsNeeded(element.namespaces, parent?.namespaces ?? NO_CHARACTER_MAP, false)) {
+      checkEncodable(prefix, this.#unencodable, 'a namespace prefix');
       written += ` ${declarationName(prefix)}="${this.#escape(uri, 'xml-attribute', NO_CHARACTER_MAP)}"`;
+    }
     return written;
   }
 
   /** Writes an attribute: by name alone for an HTML boolean attribute, a URI escaped, and HTML's escaping only for HTML's attributes. */
-  #writeAttribute(element: ElementBeingWritten, index: number): void {
+  #writeAttribute(element: OpenElement, index: number): void {
     const attributes = this.#attributes;
     const localName = attributes[index + ATTRIBUTE_LOCAL] as string;
     const name = qualifiedName(attributes[index] as string, localName);
+    checkEncodable(name, this.#unencodable, 'an attribute name');
     const value = attributes[index + ATTRIBUTE_VALUE] as string;
     const isHtmlAttribute = element.html && attributes[index + ATTRIBUTE_URI] === '';
     const htmlEscaping = isHtmlAttribute && !this.#xhtml;
@@ -541,26 +585,27 @@ export class MarkupWriter {
     const place = htmlEscaping ? 'html-attribute' : xmlPlace;
     const isUri =
       isHtmlAttribute &&
-      this.#parameters.escapeURIAttributes &&
+      this.parameters.escapeURIAttributes &&
       URI_ATTRIBUTES.get(lower)?.has(element.htmlName) === true;
     const written = isUri
-      ? this.#escape(escapeHtmlUri(value.normalize('NFC')), place, NO_CHARACTER_MAP)
+      ? this.#escape(escapeURIAttribute(value), place, NO_CHARACTER_MAP)
       : this.#escape(value, place);
     this.#out.push(` ${name}="${written}"`);
   }
 
   /** The content type `meta` element `include-content-type` adds at the start of `head`, named as the head is. */
   #formatContentTypeMeta(headName: string): string {
-    const { encoding, mediaType, characterMap } = this.#parameters;
-    const colon = headName.indexOf(':');
-    const name = colon === -1 ? 'meta' : headName.slice(0, colon + 1) + 'meta';
-    // The content is text of the result like any other, so the character map applies to it.
-    const content = mapCharacters(`${mediaType ?? 'text/html'}; charset=${encoding}`, characterMap);
-    return `<${name} http-equiv="Content-Type" content="${content}"${this.#xhtml ? ' />' : '>'}`;
+    const { encoding, mediaType } = this.parameters;
+    // The head's prefix with its colon, or nothing when it has none.
+    const prefix = headName.slice(0, headName.indexOf(':') + 1);
+    // The content is an attribute value of the result like any other, so it is escaped and the character map applies.
+    const place = this.#xhtml ? 'xhtml-attribute' : 'html-attribute';
+    const content = this.#escape(`${mediaType ?? 'text/html'}; charset=${encoding}`, place);
+    return `<${prefix}meta http-equiv="Content-Type" content="${content}"${this.#xhtml ? ' />' : '>'}`;
   }
 
   /** The end of an element with nothing inside: none for a void HTML element, else an end tag, which HTML parsers read as empty. */
-  #formatEmptyEnd(element: ElementBeingWritten): string {
+  #formatEmptyEnd(element: OpenElement): string {
     const voids = this.#html5 ? VOID_HTML5 : EMPTY_HTML4;
     if (!element.html || !voids.has(element.htmlName)) return `></${element.name}>`;
     return this.#xhtml ? ' />' : '>';
@@ -575,79 +620,62 @@ export class MarkupWriter {
   }
 
   /** Writes a text node: as it is in `script` and `style`, unescaped after a marker, as CDATA, or escaped. */
-  #writeTextNode(text: string, parent: ElementBeingWritten | undefined): void {
+  #writeTextNode(text: string, parent: OpenElement | undefined): void {
     if (parent?.textMode === 'raw') {
-      if (this.#unencodable?.test(text) === true)
-        dynamicError(
-          XPathErrorCode.UNENCODABLE_CHARACTER,
-          'A script or style element holds a character the encoding cannot'
-        );
+      this.#checkLiteral(text, 'a script or style element');
       this.#out.push(text);
-    } else if (this.#unescaped) this.#out.push(this.#escapeUnencodable(text));
-    else if (parent?.textMode === 'cdata') this.#out.push(this.#toCDataSections(text));
+    } else if (this.#unescaped) {
+      // A marker that disables escaping still has what the encoding lacks written as references.
+      const unencodable = this.#unencodable?.test(text) === true ? this.#unencodable : undefined;
+      this.#out.push(mapCharacters(text, undefined, createReferenceWriter(unencodable)));
+    } else if (parent?.textMode === 'cdata') this.#out.push(this.#toCDataSections(text));
     else this.#writeText(text, parent);
   }
 
   /** Writes text escaped, noting whether text came before the root element. */
-  #writeText(text: string, parent: ElementBeingWritten | undefined): void {
+  #writeText(text: string, parent: OpenElement | undefined): void {
     if (parent === undefined && this.#writtenSoFar === 'nothing' && !isAllWhitespace(text)) this.#writtenSoFar = 'text';
     this.#out.push(this.#escape(text, 'text'));
   }
 
-  /** Text as a marker that disables escaping asks: as it is, but for what the encoding lacks, written as references. */
-  #escapeUnencodable(text: string): string {
-    const unencodable = this.#unencodable;
-    if (unencodable?.test(text) !== true) return text;
-    return mapCharacters(text, undefined, (character) =>
-      unencodable.test(character) ? characterReference(character, 'text') : character
-    );
-  }
-
   /** Text as CDATA sections: `]]>` split between two, and each character the encoding cannot hold written as a reference between them. */
   #toCDataSections(text: string): string {
-    const form = this.#parameters.normalizationForm;
+    this.#checkCharacters(text, 'a CDATA section');
+    const form = this.parameters.normalizationForm;
     const normalized = form === undefined ? text : text.normalize(form);
     const unencodable = this.#unencodable;
-    if (unencodable?.test(normalized) !== true) return toCDataSection(normalized);
-    let written = '';
-    let run = '';
-    for (const character of normalized) {
-      if (unencodable.test(character)) {
-        written += `${toCDataSection(run)}&#${character.codePointAt(0) as number};`;
-        run = '';
-      } else run += character;
-    }
-    return written + toCDataSection(run);
+    return unencodable?.test(normalized) === true
+      ? cdataSectionsAround(normalized, unencodable)
+      : cdataSections(normalized);
   }
 
-  /** Text escaped for its place, normalized and mapped; SERE0014 for a control character in HTML before HTML5. */
-  #escape(text: string, place: EscapePlace, characterMap = this.#parameters.characterMap): string {
-    const special = SPECIAL_CHARACTERS[place];
-    const form = this.#parameters.normalizationForm;
-    // Most text has nothing to normalize, escape, map or refuse, and is written as it is.
+  /**
+   * Text escaped for its place, normalized and mapped; an error for a character the output refuses, and SERE0008 for
+   * one the encoding lacks that the character map writes.
+   */
+  #escape(text: string, place: EscapePlace, characterMap = this.parameters.characterMap): string {
+    const special = this.#specialCharacters[place];
+    const form = this.parameters.normalizationForm;
+    const unencodable = this.#unencodable;
+    // Most text has nothing to normalize, escape, map or refuse, and is written as it is; XHTML refuses a lone surrogate.
     const plain =
       form === undefined &&
       characterMap.size === 0 &&
       !special.test(text) &&
-      !CONTROL_CHARACTER.test(text) &&
-      this.#unencodable?.test(text) !== true;
+      unencodable?.test(text) !== true &&
+      (!this.#xhtml || text.isWellFormed());
     if (plain) return text;
-    const oldHtml = !this.#xhtml && !this.#html5;
-    const unencodable = this.#unencodable;
     const write: CharacterWriter = (character, codePoint, whole, index) => {
-      const isControl = codePoint >= DELETE && codePoint <= C1_LAST;
-      if (oldHtml && isControl)
-        dynamicError(
-          XPathErrorCode.HTML_CONTROL_CHARACTER,
-          `HTML before HTML5 cannot hold the character #${codePoint}`
-        );
+      // A character the map replaces is not written, so it is not refused.
+      this.#checkCharacter(codePoint, place === 'text' ? 'text' : 'an attribute');
       // HTML leaves `&{` as it is, for the script macros of old browsers.
       if (place === 'html-attribute' && character === '&' && whole[index + 1] === '{') return '&';
-      // A control character is written as a reference where it can be written at all.
-      if (isControl || special.test(character) || unencodable?.test(character) === true)
-        return characterReference(character, place);
+      // A control character is special too, written as a reference where it can be written at all.
+      if (special.test(character) || unencodable?.test(character) === true) return characterReference(character, place);
       return character;
     };
-    return mapCharacters(text, characterMap, write, form);
+    const written = mapCharacters(text, characterMap, write, form);
+    if (characterMap.size > 0) checkEncodable(written, unencodable, 'the string a character maps to');
+    return written;
   }
 }

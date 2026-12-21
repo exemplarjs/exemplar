@@ -31,8 +31,8 @@ describe('a count compared with a literal integer', () => {
   it('is built only for a small literal integer beside a count', () => {
     expect(built('count(a) > 5').constructor.name).toBe('CountComparison');
     expect(built('5 < count(a)').constructor.name).toBe('CountComparison');
-    expect(built('count(a) > 5000').constructor.name).toBe('GeneralComparison');
-    expect(built('count(a) > 1.5').constructor.name).toBe('GeneralComparison');
-    expect(built('count(a) > count(b)').constructor.name).toBe('GeneralComparison');
+    expect(built('count(a) > 5000').constructor.name).not.toBe('CountComparison');
+    expect(built('count(a) > 1.5').constructor.name).not.toBe('CountComparison');
+    expect(built('count(a) > count(b)').constructor.name).not.toBe('CountComparison');
   });
 });

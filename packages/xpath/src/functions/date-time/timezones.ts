@@ -8,16 +8,24 @@ import {
   XMLGregorianCalendar,
   XS,
 } from '@exemplarjs/xdm';
-import { adjustToTimezone, fieldsOf, isTimezone, MINUTE_IN_SECONDS, timezoneSeconds } from '@exemplarjs/xdm/internal';
+import {
+  adjustToTimezone,
+  fieldsOf,
+  isTimezone,
+  MINUTE_IN_SECONDS,
+  SingletonSequence,
+  timezoneSeconds,
+} from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { optionalAtomic } from '@/functions/core/values';
+import { optionalAtomic, propagatingEmpty } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
 import type { CallContext } from '@/runtime/dynamic-context';
 
 /** A timezone in minutes east of UTC as the `xs:dayTimeDuration` XPath gives it. */
 export function timezoneDuration(minutes: number): XdmValue {
-  return [XdmAtomicValue.duration(new Duration(XS.dayTimeDuration, 0, timezoneSeconds(minutes)))];
+  const duration = new Duration(XS.dayTimeDuration, 0, timezoneSeconds(minutes));
+  return new SingletonSequence(XdmAtomicValue.duration(duration));
 }
 
 /** A timezone given as a `xs:dayTimeDuration`, in minutes: FODT0003 unless it is whole minutes within 14 hours of UTC. */
@@ -32,15 +40,12 @@ function timezoneMinutes(duration: Duration): number {
 }
 
 /** `fn:adjust-dateTime-to-timezone` and its kin: to the implicit timezone with one argument, to the given one or none with two. */
-function adjust(args: readonly XdmValue[], context: CallContext): XdmValue {
-  const value = optionalAtomic(args[0])?.value as XMLGregorianCalendar | undefined;
-  if (value === undefined) return EMPTY_SEQUENCE;
-  if (args.length === 1)
-    return [XdmAtomicValue.calendar(adjustToTimezone(value, context.environment.implicitTimezone))];
-  const duration = optionalAtomic(args[1])?.value as Duration | undefined;
-  const zone = duration === undefined ? undefined : timezoneMinutes(duration);
-  return [XdmAtomicValue.calendar(adjustToTimezone(value, zone))];
-}
+const adjust = propagatingEmpty((value: XMLGregorianCalendar, [, timezone], context) => {
+  const duration = optionalAtomic(timezone)?.value as Duration | undefined;
+  const offset = duration === undefined ? undefined : timezoneMinutes(duration);
+  const zone = timezone === undefined ? context.environment.implicitTimezone : offset;
+  return new SingletonSequence(XdmAtomicValue.calendar(adjustToTimezone(value, zone)));
+});
 
 /** `fn:dateTime`: a date and a time joined, with the timezone of either; FORG0008 when both have one and they differ. */
 function joinDateAndTime(dateValue: XdmValue | undefined, timeValue: XdmValue | undefined): XdmValue {
@@ -54,24 +59,23 @@ function joinDateAndTime(dateValue: XdmValue | undefined, timeValue: XdmValue | 
     );
   const timezone = date.timezone ?? time.timezone;
   const joined = new XMLGregorianCalendar(XS.dateTime, { ...fieldsOf(date), ...fieldsOf(time), timezone });
-  return [XdmAtomicValue.calendar(joined)];
+  return new SingletonSequence(XdmAtomicValue.calendar(joined));
 }
 
 /** The current date and time in the implicit timezone, to the millisecond, as a value of a date or time type. */
 function now(context: CallContext, type: AtomicType<'dateTimeStamp' | 'date' | 'time'>): XdmValue {
   const { currentDateTime, implicitTimezone } = context.environment;
   const local = adjustToTimezone(XMLGregorianCalendar.fromDate(currentDateTime), implicitTimezone);
-  return [castAs(XdmAtomicValue.calendar(local), type)];
+  return new SingletonSequence(castAs(XdmAtomicValue.calendar(local), type));
 }
 
-/** `fn:adjust-dateTime-to-timezone` and its kin for each type, with and without a timezone. */
-const ADJUST_FUNCTIONS = (['dateTime', 'date', 'time'] as const).flatMap((type) => [
-  defineFunction(`fn:adjust-${type}-to-timezone($arg as xs:${type}?) as xs:${type}?`, adjust),
+/** `fn:adjust-dateTime-to-timezone` and its kin for each type. */
+const ADJUST_FUNCTIONS = (['dateTime', 'date', 'time'] as const).map((type) =>
   defineFunction(
-    `fn:adjust-${type}-to-timezone($arg as xs:${type}?, $timezone as xs:dayTimeDuration?) as xs:${type}?`,
+    `fn:adjust-${type}-to-timezone($arg as xs:${type}?, $timezone? as xs:dayTimeDuration?) as xs:${type}?`,
     adjust
-  ),
-]);
+  )
+);
 
 /** The functions on timezones and the clock (F&O §9.3, §9.6 and §15.3), and `fn:dateTime`. */
 export const TIMEZONE_ITEMS: readonly FunctionDefinition[] = [

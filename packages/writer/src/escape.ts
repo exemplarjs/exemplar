@@ -25,6 +25,8 @@ export interface EscapeOptions {
   readonly minimal: boolean;
   /** Whether the document is XML 1.1, whose RestrictedChars, NEL and LS are written as references. */
   readonly version11: boolean;
+  /** Whether XML 1.0 too has DELETE, the C1 controls and LS written as references. */
+  readonly escapeControls: boolean;
   /** Matches a character the output encoding cannot hold. */
   readonly unencodable: RegExp | undefined;
   /** Throw on characters XML does not allow. */
@@ -50,12 +52,12 @@ export interface Escaper {
 /** What XML 1.0 does not allow (XML 1.0 [2] Char). */
 // oxlint-disable-next-line no-control-regex -- finding control characters is the point
 const NOT_CHAR_XML_10 = /[\0-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/;
-/** What XML 1.1 does not allow or writes as a reference: outside Char, RestrictedChar, NEL and LS (XML 1.1 [2], [2a]). */
+/** What XML 1.1 does not allow or needs as a reference: outside Char, RestrictedChar, NEL and LS (XML 1.1 [2], [2a]). */
 // oxlint-disable-next-line no-control-regex -- finding control characters is the point
 const SPECIAL_XML_11 = /[\0-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u2028\uD800-\uDFFF\uFFFE\uFFFF]/;
 
-/** Whether XML 1.1 needs a code point written as a reference: restricted characters, and NEL and LS, which re-reading treats as line ends. */
-function needsReferenceXml11(code: number): boolean {
+/** Whether a code point is a control or line end XML 1.1 needs as a reference: restricted characters, and NEL and LS, which re-reading treats as line ends. */
+function isControlOrLineEnd(code: number): boolean {
   return isRestrictedChar(code) || code === NEXT_LINE || code === LINE_SEPARATOR;
 }
 
@@ -73,8 +75,9 @@ function codeUnitEscapes(text: string): string {
 /** Builds the escaper for one writer's options. */
 export function escaper(options: EscapeOptions): Escaper {
   const { minimal, version11, unencodable, checkCharacters, characterMap, normalizationForm: form } = options;
+  const escapesControls = version11 || options.escapeControls;
   // The character class without its brackets.
-  const special = (version11 ? SPECIAL_XML_11 : NOT_CHAR_XML_10).source.slice(1, -1);
+  const special = (escapesControls ? SPECIAL_XML_11 : NOT_CHAR_XML_10).source.slice(1, -1);
   const mapped = [...(characterMap?.keys() ?? [])].map((char) => `|${codeUnitEscapes(char)}`).join('');
   const extraAlternatives = (unencodable === undefined ? '' : `|${unencodable.source}`) + mapped;
   // One test finds anything to escape, any character XML forbids, and any the encoding lacks.
@@ -82,7 +85,7 @@ export function escaper(options: EscapeOptions): Escaper {
   const attributeClass = minimal ? '[&<"' + special + ']' : String.raw`[&<"\t\n\r` + special + ']';
   const textNeedsEscaping = new RegExp(textClass + extraAlternatives);
   const valueNeedsEscaping = new RegExp(attributeClass + extraAlternatives);
-  /** A character markup does not need escaped: as it is, refused, or a reference when XML 1.1 or the encoding needs one. */
+  /** A character markup does not need escaped: as it is, refused, or a reference for a control or what the encoding lacks. */
   const escapeCharacter = (char: string, code: number): string => {
     if (!isChar(code, version11)) {
       if (checkCharacters) {
@@ -94,7 +97,7 @@ export function escaper(options: EscapeOptions): Escaper {
       }
       return char;
     }
-    if ((version11 && needsReferenceXml11(code)) || (unencodable?.test(char) ?? false)) return `&#${code};`;
+    if ((escapesControls && isControlOrLineEnd(code)) || (unencodable?.test(char) ?? false)) return `&#${code};`;
     return char;
   };
   /** A character of text escaped: `&` and `<`, `>` after `]]`, and in round-trip mode any `>` and CR. */
@@ -186,35 +189,42 @@ function normalizeAndMap(
   return written + mapCharacters(run.normalize(form), undefined, other);
 }
 
-/** Throws when markup that cannot hold references holds a character XML or the encoding does not allow. */
-export function checkLiteral(text: string, options: EscapeOptions, what: string): void {
-  const special = options.version11 ? SPECIAL_XML_11 : NOT_CHAR_XML_10;
-  const unencodable = options.unencodable?.exec(text);
-  if (unencodable) {
-    const code = text.codePointAt(unencodable.index) as number;
-    throw ErrorFactory.create(
-      WriterError,
-      ErrorCode.WRITE_ENCODING,
-      `${codePointLabel(code)} cannot be written in ${what} in this encoding`
-    );
-  }
-  if (!options.checkCharacters || !special.test(text)) return;
+/** What is wrong with text written where no reference can stand, if it holds a character the encoding lacks. */
+export function encodingProblem(text: string, unencodable: RegExp | undefined, context: string): string | undefined {
+  const found = unencodable?.exec(text);
+  if (!found) return undefined;
+  return `${codePointLabel(text.codePointAt(found.index) as number)} cannot be written in ${context} in this encoding`;
+}
+
+/** What is wrong with text written where no reference can stand, if it holds a character the XML version does not allow there. */
+export function characterProblem(text: string, version11: boolean, context: string): string | undefined {
+  if (!(version11 ? SPECIAL_XML_11 : NOT_CHAR_XML_10).test(text)) return undefined;
   for (let i = 0; i < text.length; i++) {
     const code = text.codePointAt(i) as number;
     if (code >= SUPPLEMENTARY_FIRST) i++;
-    if (!allowedLiterally(code, options.version11)) {
-      throw ErrorFactory.create(
-        WriterError,
-        ErrorCode.WRITE_CHARACTER,
-        `${codePointLabel(code)} is not allowed in ${what}`
-      );
-    }
+    if (!allowedLiterally(code, version11)) return `${codePointLabel(code)} is not allowed in ${context}`;
   }
+  return undefined;
+}
+
+/** Throws when markup that cannot hold references holds a character XML or the encoding does not allow. */
+export function checkLiteral(text: string, options: EscapeOptions, context: string): void {
+  const problem = encodingProblem(text, options.unencodable, context);
+  if (problem !== undefined) throw ErrorFactory.create(WriterError, ErrorCode.WRITE_ENCODING, problem);
+  const refused = options.checkCharacters ? characterProblem(text, options.version11, context) : undefined;
+  if (refused !== undefined) throw ErrorFactory.create(WriterError, ErrorCode.WRITE_CHARACTER, refused);
 }
 
 /** A literal in whichever quotes it does not hold, as a DOCTYPE's identifiers are written. */
 export function quotedLiteral(literal: string): string {
   return literal.includes('"') ? `'${literal}'` : `"${literal}"`;
+}
+
+/** An XML declaration, with `standalone` when it is given. */
+export function xmlDeclaration(version: string, encoding: string, standalone: boolean | undefined): string {
+  const yesOrNo = standalone ? 'yes' : 'no';
+  const standaloneDeclaration = standalone === undefined ? '' : ` standalone="${yesOrNo}"`;
+  return `<?xml version="${version}" encoding="${encoding}"${standaloneDeclaration}?>`;
 }
 
 /** A DOCTYPE declaration: a name, an external identifier if there is a system or public id, and an internal subset if given. */

@@ -11,19 +11,9 @@ type NumericTypeName =
   | `xs:unsigned${string}`;
 
 /** The names of the string types, `xs:anyURI` and `xs:untypedAtomic`. */
-type StringTypeName = `xs:${
-  | 'string'
-  | 'normalizedString'
-  | 'token'
-  | 'language'
-  | 'NMTOKEN'
-  | 'Name'
-  | 'NCName'
-  | 'ID'
-  | 'IDREF'
-  | 'ENTITY'
-  | 'anyURI'
-  | 'untypedAtomic'}`;
+type StringTypeName =
+  | `xs:${'string' | 'normalizedString' | 'token' | 'language' | 'NMTOKEN' | 'Name' | 'NCName'}`
+  | `xs:${'ID' | 'IDREF' | 'ENTITY' | 'anyURI' | 'untypedAtomic'}`;
 
 /** The names of the date and time types. */
 type CalendarTypeName =
@@ -49,7 +39,7 @@ type ItemValues = Record<NumericTypeName, number | bigint | XdmItem> &
   Record<`function(${string}`, XdmFunction>;
 
 /** The JavaScript value of one item of a type, by the type's name, an atomic type taking `Custom` too; anything for a type not listed. */
-type ItemJsValue<Type extends string, Custom> = Type extends keyof ItemValues
+type ItemJSValue<Type extends string, Custom> = Type extends keyof ItemValues
   ? ItemValues[Type] | (Type extends `xs:${string}` ? Custom : never)
   : unknown;
 
@@ -66,9 +56,9 @@ type SequenceValues<Item> = Record<'empty-sequence()', readonly [] | null | unde
  * The JavaScript value a sequence type takes: one item, an optional one, or a list, by its occurrence
  * indicator. `Custom` is what the compiler's converters turn into atomic values besides.
  */
-export type JsValueOf<Type extends string, Custom = never> = Type extends keyof SequenceValues<unknown>
-  ? SequenceValues<ItemJsValue<ItemType<Type>, Custom>>[Type]
-  : ItemJsValue<Type, Custom>;
+export type JSValueOf<Type extends string, Custom = never> = Type extends keyof SequenceValues<unknown>
+  ? SequenceValues<ItemJSValue<ItemType<Type>, Custom>>[Type]
+  : ItemJSValue<Type, Custom>;
 
 /** The values a call must give for declared variables: any value for names alone, else a value of each variable's type. */
 export type VariableValues<
@@ -76,10 +66,10 @@ export type VariableValues<
   Custom = never,
 > = Declared extends readonly (infer Name extends string)[]
   ? { readonly [Key in Name]: unknown }
-  : { readonly [Key in keyof Declared]: JsValueOf<Declared[Key] & string, Custom> };
+  : { readonly [Key in keyof Declared]: JSValueOf<Declared[Key] & string, Custom> };
 
 /**
- * The argument after the context item of `evaluate`, `select` and the conveniences: the evaluation's
+ * The argument after the context item of `evaluate` and the conveniences: the evaluation's
  * options, whose `variables` are required when some are declared.
  */
 export type EvaluationArguments<Values> = keyof Values extends never

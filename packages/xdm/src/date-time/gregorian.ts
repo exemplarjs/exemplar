@@ -16,16 +16,27 @@ export const SECONDS_PER_DAY = HOURS_PER_DAY * SECONDS_PER_HOUR;
 export const DAYS_PER_WEEK = 7n;
 
 /** The last hour, minute and second of a day. */
-export const LAST_HOUR = 23;
+const LAST_HOUR = 23;
 export const LAST_MINUTE = 59;
-export const LAST_SECOND = 59;
+const LAST_SECOND = 59;
+
+/** Whether a field is a whole number from `low` to `high`. */
+export function inRange(value: number | undefined, low: number, high: number): boolean {
+  return value !== undefined && Number.isInteger(value) && value >= low && value <= high;
+}
+
+/** Whether an hour, a minute and a second are a time from 00:00:00 to 23:59:59. */
+export function isClockTime(hour: number | undefined, minute: number | undefined, second: number | undefined): boolean {
+  return inRange(hour, 0, LAST_HOUR) && inRange(minute, 0, LAST_MINUTE) && inRange(second, 0, LAST_SECOND);
+}
+
 /** The farthest a timezone may be from UTC, in hours and in minutes. */
 const TIMEZONE_LIMIT_HOURS = 14;
 export const TIMEZONE_LIMIT = TIMEZONE_LIMIT_HOURS * MINUTES_PER_HOUR;
 
 /** Whether an offset in minutes is a timezone: whole minutes within 14 hours of UTC. */
 export function isTimezone(minutes: number): boolean {
-  return Number.isInteger(minutes) && Math.abs(minutes) <= TIMEZONE_LIMIT;
+  return inRange(minutes, -TIMEZONE_LIMIT, TIMEZONE_LIMIT);
 }
 
 /** A minute in seconds, exact. */
@@ -36,53 +47,49 @@ export function timezoneSeconds(minutes: number): Decimal {
   return Decimal.of(BigInt(minutes * SECONDS_PER_MINUTE));
 }
 
+/** Milliseconds in a day, as a JavaScript `Date` counts them. */
+const MILLISECONDS_PER_DAY = SECONDS_PER_DAY * MILLISECONDS_PER_SECOND;
+
+/** The proleptic Gregorian calendar repeats every 400 years, an era, which has this many days. */
+const YEARS_PER_ERA = 400;
+const DAYS_PER_ERA = 146_097n;
+/** The year the day numbers count from, and a JavaScript `Date` too. */
+const EPOCH_YEAR = 1970;
+
+/** Which era after the one from 1970 to 2369 a year is in, negative before it. */
+function eraOf(year: number): number {
+  return Math.floor((year - EPOCH_YEAR) / YEARS_PER_ERA);
+}
+
+/** The instant a day starts in UTC, in a `Date`'s milliseconds, its year moved by whole eras to one from 1970 to 2369. */
+function instantInFirstEra(year: number, month: number, day: number): number {
+  return Date.UTC(year - eraOf(year) * YEARS_PER_ERA, month - 1, day);
+}
+
 /** The length of each month in a common year, January first, and February's in a leap year. */
 // eslint-disable-next-line no-magic-numbers -- the Gregorian month lengths
 const MONTH_LENGTHS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 const LEAP_FEBRUARY_LENGTH = 29;
 const FEBRUARY = 2;
-const MARCH = 3;
-/** Months from March to December, which a year counted from March puts before January. */
-const MONTHS_FROM_MARCH = MONTHS_PER_YEAR - FEBRUARY;
 
 /** The Gregorian leap-year rule: every fourth year, but not every hundredth, yet every four hundredth. */
-const LEAP_YEAR_INTERVAL = 4n;
-const YEARS_PER_CENTURY = 100n;
-
-/** The days in the 400-year cycle the proleptic Gregorian calendar repeats, and the years in it. */
-const DAYS_PER_ERA = 146_097n;
-const YEARS_PER_ERA = 400n;
-/** The days in a common year, in four of them, and in a century that does not end a 400-year cycle. */
-export const DAYS_PER_COMMON_YEAR = 365n;
-const DAYS_PER_FOUR_COMMON_YEARS = DAYS_PER_COMMON_YEAR * LEAP_YEAR_INTERVAL;
-const DAYS_PER_CENTURY = 36_524n;
-
-/** Days before month m of a year counted from March are (153m + 2) / 5. */
-const MONTHS_PER_CYCLE = 5n;
-const DAYS_PER_MONTH_CYCLE = 153n;
-const MONTH_START_OFFSET = 2n;
-
-/** Days from 0000-03-01 to 1970-01-01, the epoch the day numbers count from. */
-const EPOCH_SHIFT = 719_468n;
+const LEAP_YEAR_INTERVAL = 4;
+const YEARS_PER_CENTURY = 100;
 
 /** Whether a year is a leap year in the proleptic Gregorian calendar, where year 0 is 1 BCE and is one. */
-export function isLeapYear(year: number | bigint): boolean {
-  const value = BigInt(year);
-  return (value % LEAP_YEAR_INTERVAL === 0n && value % YEARS_PER_CENTURY !== 0n) || value % YEARS_PER_ERA === 0n;
+function isLeapYear(year: number): boolean {
+  return (year % LEAP_YEAR_INTERVAL === 0 && year % YEARS_PER_CENTURY !== 0) || year % YEARS_PER_ERA === 0;
 }
 
 /** The days in a month of a year; with no year, as for `xs:gMonthDay`, February has 29. */
-export function daysInMonth(year: number | bigint | undefined, month: number): number {
+export function daysInMonth(year: number | undefined, month: number): number {
   if (month === FEBRUARY && (year === undefined || isLeapYear(year))) return LEAP_FEBRUARY_LENGTH;
   return MONTH_LENGTHS[month - 1] as number;
 }
 
 /** Division rounded toward negative infinity, as calendar arithmetic needs for years before the epoch. */
 export function floorDivide(dividend: bigint, divisor: bigint): bigint {
-  const quotient = dividend / divisor;
-  // Bigint division truncates, which rounds an inexact negative quotient up.
-  const roundedUp = dividend % divisor !== 0n && dividend < 0n !== divisor < 0n;
-  return roundedUp ? quotient - 1n : quotient;
+  return (dividend - floorModulo(dividend, divisor)) / divisor;
 }
 
 /** The remainder of `floorDivide`, which takes the divisor's sign. */
@@ -123,12 +130,9 @@ export function splitSeconds(whole: bigint): { days: bigint; hour: number; minut
   };
 }
 
-// dayNumber and civilDate follow Howard Hinnant's published days_from_civil and civil_from_days.
-
 /**
  * The day number of a date: days since 1970-01-01, negative before it, in the proleptic Gregorian
- * calendar. Counting the year from March puts the leap day last, so each 400-year era has the same
- * layout and the date needs no tables.
+ * calendar. A JavaScript `Date` counts the days within an era, as its own range is only some 270,000 years.
  *
  * ```ts
  * dayNumber(1970, 1, 1); // 0n
@@ -136,16 +140,8 @@ export function splitSeconds(whole: bigint): { days: bigint; hour: number; minut
  * ```
  */
 export function dayNumber(year: number, month: number, day: number): bigint {
-  const civilYear = BigInt(year);
-  const marchYear = month <= FEBRUARY ? civilYear - 1n : civilYear;
-  const era = floorDivide(marchYear, YEARS_PER_ERA);
-  const yearOfEra = floorModulo(marchYear, YEARS_PER_ERA);
-  const monthsAfterMarch = month - MARCH;
-  const marchMonth = BigInt(month > FEBRUARY ? monthsAfterMarch : monthsAfterMarch + MONTHS_PER_YEAR);
-  const dayOfYear = (DAYS_PER_MONTH_CYCLE * marchMonth + MONTH_START_OFFSET) / MONTHS_PER_CYCLE + BigInt(day) - 1n;
-  const leapDays = yearOfEra / LEAP_YEAR_INTERVAL - yearOfEra / YEARS_PER_CENTURY;
-  const dayOfEra = yearOfEra * DAYS_PER_COMMON_YEAR + leapDays + dayOfYear;
-  return era * DAYS_PER_ERA + dayOfEra - EPOCH_SHIFT;
+  const dayOfEra = instantInFirstEra(year, month, day) / MILLISECONDS_PER_DAY;
+  return BigInt(eraOf(year)) * DAYS_PER_ERA + BigInt(dayOfEra);
 }
 
 /** A date by year, month and day. */
@@ -157,21 +153,8 @@ export interface CivilDate {
 
 /** The date of a day number, the inverse of `dayNumber`; FODT0001 when its year is out of range. */
 export function civilDate(days: bigint): CivilDate {
-  const shifted = days + EPOCH_SHIFT;
-  const era = floorDivide(shifted, DAYS_PER_ERA);
-  const dayOfEra = floorModulo(shifted, DAYS_PER_ERA);
-  // Leap days left out, so that each year of the era is a common year.
-  const leapDaysBefore =
-    dayOfEra / DAYS_PER_FOUR_COMMON_YEARS - dayOfEra / DAYS_PER_CENTURY + dayOfEra / (DAYS_PER_ERA - 1n);
-  const yearOfEra = (dayOfEra - leapDaysBefore) / DAYS_PER_COMMON_YEAR;
-  const leapDays = yearOfEra / LEAP_YEAR_INTERVAL - yearOfEra / YEARS_PER_CENTURY;
-  const dayOfYear = dayOfEra - (DAYS_PER_COMMON_YEAR * yearOfEra + leapDays);
-  const marchMonth = Number((MONTHS_PER_CYCLE * dayOfYear + MONTH_START_OFFSET) / DAYS_PER_MONTH_CYCLE);
-  const day = Number(
-    dayOfYear - (DAYS_PER_MONTH_CYCLE * BigInt(marchMonth) + MONTH_START_OFFSET) / MONTHS_PER_CYCLE + 1n
-  );
-  const monthOfYear = marchMonth + MARCH;
-  const month = marchMonth < MONTHS_FROM_MARCH ? monthOfYear : monthOfYear - MONTHS_PER_YEAR;
-  const year = yearOfEra + era * YEARS_PER_ERA + (month <= FEBRUARY ? 1n : 0n);
-  return { year: checkYear(year), month, day };
+  const era = floorDivide(days, DAYS_PER_ERA);
+  const date = new Date(Number(floorModulo(days, DAYS_PER_ERA)) * MILLISECONDS_PER_DAY);
+  const year = BigInt(date.getUTCFullYear()) + era * BigInt(YEARS_PER_ERA);
+  return { year: checkYear(year), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }

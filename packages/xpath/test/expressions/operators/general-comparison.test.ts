@@ -1,9 +1,10 @@
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r><x n="1" t="a">one</x><x n="2" t="b">two</x><!--two--><x n="x" t="b">10</x></r>');
-const SETTING = { contextItem: TREE, variables: { numbers: [1, 2], texts: ['a', 'two'], date: 'x' } };
+const SETTING = { contextItem: TREE, variables: { numbers: doubles(1, 2), texts: ['a', 'two'], date: 'x' } };
 
 describe('a general comparison', () => {
   it('is true when some pair of values compares true', () => {
@@ -109,8 +110,33 @@ describe('a general comparison in XPath 1.0 compatibility mode', () => {
         ['"a" > 1', 'xs:boolean false'],
         ['xs:date("2020-01-01") != "x"', 'xs:boolean true'],
         ['1 < //none', 'xs:boolean false'],
+        ['$numbers = 5', 'xs:boolean true'],
+        ['$numbers > 5', 'xs:boolean true'],
+        ['$numbers != 7.5', 'xs:boolean true'],
+        ['0.1000000000000000000001 = 0.1', 'xs:boolean true'],
+        ['9007199254740993 = 9007199254740992', 'xs:boolean true'],
+        ['xs:float(16777216) = 16777217', 'xs:boolean false'],
+        ['true() = "x"', 'xs:boolean true'],
+        ['"" = false()', 'xs:boolean true'],
+        ['"abc" != 1', 'xs:boolean true'],
+        ['$numbers = ("5", 6)', 'xs:boolean true'],
+        ['//book/@id < "c"', 'xs:boolean false'],
+        ['local-name(//book) = "book"', 'xs:boolean true'],
+        ['//book/@id != $text', 'xs:boolean true'],
+        ['[1] = "1"', 'xs:boolean true'],
+        ['[true()] = "x"', 'xs:boolean false'],
+        ['[0.1000000000000000000001] = [0.1]', 'xs:boolean true'],
       ],
-      { options: { xpath10Compatible: true }, variables: { numbers: [5, 6], text: 'b' } }
+      { options: { xpath10Compatible: true }, variables: { numbers: doubles(5, 6), text: 'b' } }
     );
+  });
+
+  it('is built as outside the mode for = and != between nodes and text, and for a count against a small integer', () => {
+    const compatible = { xpath10Compatible: true };
+    expect(built('@a = "x"', compatible).constructor.name).toBe('NodeStringComparison');
+    expect(built('local-name() != "x"', compatible).constructor.name).toBe('StringValueComparison');
+    expect(built('count(a) = 1', compatible).constructor.name).toBe('CountComparison');
+    for (const text of ['@a < "x"', '@a = @b + 0', '"x" < true()'])
+      expect(built(text, compatible).constructor.name, text).toBe('GeneralComparison');
   });
 });

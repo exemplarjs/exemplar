@@ -2,6 +2,7 @@ import {
   type ComparisonOptions,
   isArray,
   isAtomicValue,
+  isFunction,
   isMap,
   isNode,
   NodeKind,
@@ -12,6 +13,7 @@ import {
   type XdmNode,
   type XdmValue,
 } from '@exemplarjs/xdm';
+import { itemsOf } from '@exemplarjs/xdm/internal';
 import { byCodePoint } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { atomicEqual } from './atomic-equality.ts';
@@ -51,26 +53,14 @@ function attributesEqual(first: XdmNode, second: XdmNode, options: ComparisonOpt
 
 /** Whether two nodes are deep-equal (F&O §14.2.1), their text compared by the options' collation. */
 function nodeEqual(first: XdmNode, second: XdmNode, options: ComparisonOptions): boolean {
-  if (first.kind !== second.kind) return false;
-  switch (first.kind) {
-    case NodeKind.DOCUMENT: {
-      return nodesEqual(comparedChildren(first), comparedChildren(second), options);
-    }
-    case NodeKind.ELEMENT: {
-      return (
-        first.hasName(second.localName, second.namespaceURI) &&
-        attributesEqual(first, second, options) &&
-        nodesEqual(comparedChildren(first), comparedChildren(second), options)
-      );
-    }
-    case NodeKind.TEXT:
-    case NodeKind.COMMENT: {
-      return sameText(first, second, options);
-    }
-    default: {
-      return first.hasName(second.localName, second.namespaceURI) && sameText(first, second, options);
-    }
-  }
+  const { kind } = first;
+  // Nodes of a kind that has no names all have the empty name.
+  if (kind !== second.kind || !first.hasName(second.localName, second.namespaceURI)) return false;
+  if (kind !== NodeKind.DOCUMENT && kind !== NodeKind.ELEMENT) return sameText(first, second, options);
+  // A document has no attributes.
+  return (
+    attributesEqual(first, second, options) && nodesEqual(comparedChildren(first), comparedChildren(second), options)
+  );
 }
 
 /** Whether two maps are deep-equal: the same keys, each with deep-equal values. */
@@ -105,9 +95,9 @@ function itemEqual(first: XdmItem, second: XdmItem, options: ComparisonOptions):
   return isArray(first) && isArray(second) && arrayEqual(first, second, options);
 }
 
-/** Whether an item is a function item that is not a map or an array, which `deep-equal` cannot compare. */
-function isPlainFunction(item: XdmItem): boolean {
-  return !isAtomicValue(item) && !isNode(item) && !isMap(item) && !isArray(item);
+/** Whether a sequence holds a function item that is not a map or an array, which `deep-equal` cannot compare. */
+function containsPlainFunction(value: XdmValue): boolean {
+  return itemsOf(value).some((item) => isFunction(item) && !isMap(item) && !isArray(item));
 }
 
 /**
@@ -115,9 +105,10 @@ function isPlainFunction(item: XdmItem): boolean {
  * the options; FOTY0015 when either holds a function item that is not a map or an array.
  */
 export function deepEqual(first: XdmValue, second: XdmValue, options: ComparisonOptions): boolean {
-  if (first.some((item) => isPlainFunction(item)) || second.some((item) => isPlainFunction(item)))
+  if (containsPlainFunction(first) || containsPlainFunction(second))
     return dynamicError(XPathErrorCode.FUNCTION_NOT_COMPARABLE, 'deep-equal cannot compare function items');
-  return (
-    first.length === second.length && first.every((item, index) => itemEqual(item, second[index] as XdmItem, options))
-  );
+  if (first.length !== second.length) return false;
+  for (let index = 0; index < first.length; index++)
+    if (!itemEqual(first.at(index) as XdmItem, second.at(index) as XdmItem, options)) return false;
+  return true;
 }

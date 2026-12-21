@@ -12,8 +12,8 @@ const STRENGTHS = ['primary', 'secondary', 'tertiary', 'quaternary', 'identical'
 /** The strength names by their numbers. */
 const STRENGTH_NAMES: ReadonlyMap<string, string> = new Map(STRENGTHS.map((name, index) => [String(index + 1), name]));
 
-/** The values of each parameter that `Intl.Collator` honours exactly; others are approximated, or refused without fallback. */
-const HONOURED: ReadonlyMap<string, readonly string[]> = new Map(
+/** The values of each parameter that `Intl.Collator` honors exactly; others are approximated, or refused without fallback. */
+const EXACT_PARAMETER_VALUES: ReadonlyMap<string, readonly string[]> = new Map(
   Object.entries({
     fallback: ['yes', 'no'],
     strength: STRENGTHS,
@@ -33,7 +33,12 @@ const SENSITIVITY: ReadonlyMap<string, Intl.CollatorOptions['sensitivity']> = ne
   ['secondary', 'accent'],
 ]);
 
-/** A collation URI that cannot be honoured: FOCH0002. */
+/** What a match holds whole: each character. */
+const CHARACTERS = /./gsu;
+/** What a match holds whole when a run of digits is compared as a number: each run, and each other character. */
+const NUMBERS_AND_CHARACTERS = /\p{Nd}+|./gsu;
+
+/** A collation URI that cannot be honored: FOCH0002. */
 function unsupported(uri: string, reason: string): never {
   return dynamicError(XPathErrorCode.UNSUPPORTED_COLLATION, `The collation ${uri} is not supported: ${reason}`);
 }
@@ -53,11 +58,11 @@ function parametersOf(uri: string): Map<string, string> {
   return parameters;
 }
 
-/** For a URI that says `fallback=no`: FOCH0002 for any keyword, value or language `Intl.Collator` cannot honour exactly. */
-function requireHonoured(uri: string, parameters: ReadonlyMap<string, string>): void {
+/** For a URI that says `fallback=no`: FOCH0002 for any keyword, value or language `Intl.Collator` cannot honor exactly. */
+function requireExact(uri: string, parameters: ReadonlyMap<string, string>): void {
   for (const [keyword, value] of parameters) {
     if (keyword === 'lang') continue;
-    if (HONOURED.get(keyword)?.includes(value) !== true) unsupported(uri, `${keyword}=${value}`);
+    if (EXACT_PARAMETER_VALUES.get(keyword)?.includes(value) !== true) unsupported(uri, `${keyword}=${value}`);
   }
   // Intl can keep case apart from accents only at the primary strength.
   if (parameters.get('caseLevel') === 'yes' && SENSITIVITY.get(parameters.get('strength') ?? '') === 'accent')
@@ -76,7 +81,7 @@ function languageOf(uri: string, lang: string | undefined, fallback: boolean): s
  * ties broken by the punctuation `alternate=shifted` set aside; at the identical, then by the
  * strings' code points after canonical decomposition (UTS #10 §3.6 and §4.3).
  */
-function levelledCompare(locale: string, options: Intl.CollatorOptions, strength: string): Collation['compare'] {
+function leveledCompare(locale: string, options: Intl.CollatorOptions, strength: string): Collation['compare'] {
   const tertiary = new Intl.Collator(locale, options).compare;
   const identical = strength === 'identical';
   if (strength !== 'quaternary' && !identical) return tertiary;
@@ -89,15 +94,14 @@ function levelledCompare(locale: string, options: Intl.CollatorOptions, strength
 }
 
 /**
- * A comparison from a UCA collation URI, through `Intl.Collator` with every option given
+ * A comparison from a UCA collation URI and its parameters, through `Intl.Collator` with every option given
  * explicitly, from the URI or its default, so that no runtime's own default for a language
- * changes the order. A value `Intl.Collator` cannot honour exactly, such as `backwards=yes`, is
+ * changes the order. A value `Intl.Collator` cannot honor exactly, such as `backwards=yes`, is
  * approximated when the URI allows fallback, and raises FOCH0002 when it says `fallback=no`.
  */
-function uriCompare(uri: string): Collation['compare'] {
-  const parameters = parametersOf(uri);
+function uriCompare(uri: string, parameters: ReadonlyMap<string, string>): Collation['compare'] {
   const fallback = parameters.get('fallback') !== 'no';
-  if (!fallback) requireHonoured(uri, parameters);
+  if (!fallback) requireExact(uri, parameters);
   const strength = parameters.get('strength') ?? 'tertiary';
   const caseLevel = parameters.get('caseLevel') === 'yes';
   const strengthSensitivity = SENSITIVITY.get(strength) ?? 'variant';
@@ -105,7 +109,7 @@ function uriCompare(uri: string): Collation['compare'] {
   const caseSensitivity = strengthSensitivity === 'base' ? 'case' : 'variant';
   const sensitivity = caseLevel ? caseSensitivity : strengthSensitivity;
   const alternate = parameters.get('alternate');
-  return levelledCompare(
+  return leveledCompare(
     languageOf(uri, parameters.get('lang'), fallback),
     {
       usage: 'sort',
@@ -121,16 +125,18 @@ function uriCompare(uri: string): Collation['compare'] {
 /**
  * The minimal match of a search string within a text, by a comparison (F&O §5.3.1): the stretch
  * that ends first, and of those ending there the shortest, so that characters the comparison
- * ignores at either end stay outside the match. A start or end anchor fixes that end.
+ * ignores at either end stay outside the match. A start or end anchor fixes that end. A match starts and
+ * ends between the units given, whatever the anchor.
  */
 function findCollated(
   compare: Collation['compare'],
+  units: RegExp,
   text: string,
   search: string,
   anchor: MatchAnchor
 ): CollationMatch | undefined {
   const positions = [0];
-  for (const character of text) positions.push((positions.at(-1) as number) + character.length);
+  for (const [unit] of text.matchAll(units)) positions.push((positions.at(-1) as number) + unit.length);
   for (const end of anchor === 'end' ? [text.length] : positions) {
     const starts = anchor === 'start' ? [0] : positions.filter((position) => position <= end).toReversed();
     const start = starts.find((position) => compare(text.slice(position, end), search) === 0);
@@ -145,11 +151,14 @@ function findCollated(
  * trying each stretch of the text, and gives no collation keys, which `Intl` cannot make.
  */
 export function ucaCollation(uri: string): Collation {
-  const compare = uriCompare(uri);
+  const parameters = parametersOf(uri);
+  const compare = uriCompare(uri, parameters);
+  const units = parameters.get('numeric') === 'yes' ? NUMBERS_AND_CHARACTERS : CHARACTERS;
   return {
     uri,
     compare,
-    find: (text, search, anchor) => findCollated(compare, text, search, anchor),
+    find: (text, search, anchor) => findCollated(compare, units, text, search, anchor),
+    matches: (text, search, anchor) => findCollated(compare, units, text, search, anchor) !== undefined,
     key: () => undefined,
   };
 }

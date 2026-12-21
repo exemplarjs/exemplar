@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xml:lang="en">
+  <title>Notes on   <i>whitespace</i>  and text</title>
+  <section id="s1">
+    <heading>First things</heading>
+    <para>The <b>quick</b> brown fox jumps over the <a href="http://example.com/dog?x=1&amp;y=2">lazy dog</a>.</para>
+    <para xml:lang="fr">Le <b>renard</b> brun rapide.</para>
+    <section id="s1.1">
+      <heading>A detail</heading>
+      <para>   Leading and trailing spaces   </para>
+      <list>
+        <item>alpha</item>
+        <item>beta</item>
+        <item>gamma</item>
+      </list>
+    </section>
+  </section>
+  <section id="s2">
+    <heading>Second <i>thoughts</i></heading>
+    <para>Tabs	and
+newlines
+are here.</para>
+    <code xml:space="preserve">  if (a &lt; b) {
+    return "x";
+  }</code>
+  </section>
+</article>

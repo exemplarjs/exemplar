@@ -3,7 +3,7 @@ import type { XdmNode } from '@exemplarjs/xdm';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r a="1"><x n="1" m="5"><y/><y k="1"><z/></y></x><x n="2"/><x n="3"><y><z/></y></x></r>');
 const OTHER = parse('<r><x n="9"><y/></x></r>');
@@ -143,6 +143,8 @@ describe('a path of axis steps', () => {
         ['head(//y/z)', 'element z #5'],
         ['boolean(/r/none/y)', 'xs:boolean false'],
         ['boolean(/r/x[last()]/y)', 'xs:boolean true'],
+        ['let $elements := //* return boolean($elements/@k)', 'xs:boolean true'],
+        ['let $elements := //* return boolean($elements/@none)', 'xs:boolean false'],
         ['count(/r/x[last()]/y)', 'xs:integer 1'],
       ],
       SETTING
@@ -188,8 +190,8 @@ describe('a path of axis steps', () => {
     );
   });
 
-  it('waits for its first step, and for a step that reads a resource, node by node', async () => {
-    await expectOutcomesWaiting([
+  it('awaits its first step, and a step that reads a resource, node by node', async () => {
+    await expectResourceOutcomes([
       ['doc("u:" || "a.xml")/a/n/string()', '1, 2', '1, 2'],
       ['count(doc("u:" || "a.xml")/a/n)', '2', '2'],
       ['doc("u:" || "a.xml")/a/n[exists(doc("u:" || . || ".xml"))]/../n[1]/string()', '1', '1'],

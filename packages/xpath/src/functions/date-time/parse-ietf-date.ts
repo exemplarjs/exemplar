@@ -1,5 +1,5 @@
 import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmValue, XS } from '@exemplarjs/xdm';
-import { tryCastAs, twoDigits } from '@exemplarjs/xdm/internal';
+import { SingletonSequence, tryCastAs, twoDigits } from '@exemplarjs/xdm/internal';
 import { WHITESPACE_CLASS } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { optionalString } from '@/functions/core/values';
@@ -39,15 +39,12 @@ const TIME = String.raw`(?<hours>\d\d?):(?<minutes>\d\d)(?::(?<seconds>\d\d(?:\.
 const START = `^${OPTIONAL_S}(?:${DAY_NAME},?${S})?`;
 const END = `${OPTIONAL_S}$`;
 
+/** What follows the month in the day-first form and the day in the month-first form: a separator, the year, the time. */
+const YEAR_THEN_TIME = `${DATE_SEPARATOR}${YEAR}${S}${TIME}${END}`;
+
 /** The three forms a date may take: day first, month first, and the C library's `asctime`, with the year last. */
-const DAY_FIRST = new RegExp(
-  `${START}${DAY_NUMBER}${DATE_SEPARATOR}${MONTH_NAME}${DATE_SEPARATOR}${YEAR}${S}${TIME}${END}`,
-  'i'
-);
-const MONTH_FIRST = new RegExp(
-  `${START}${MONTH_NAME}${DATE_SEPARATOR}${DAY_NUMBER}${DATE_SEPARATOR}${YEAR}${S}${TIME}${END}`,
-  'i'
-);
+const DAY_FIRST = new RegExp(`${START}${DAY_NUMBER}${DATE_SEPARATOR}${MONTH_NAME}${YEAR_THEN_TIME}`, 'i');
+const MONTH_FIRST = new RegExp(`${START}${MONTH_NAME}${DATE_SEPARATOR}${DAY_NUMBER}${YEAR_THEN_TIME}`, 'i');
 const ASCTIME = new RegExp(`${START}${MONTH_NAME}${DATE_SEPARATOR}${DAY_NUMBER}${S}${TIME}${S}${YEAR}${END}`, 'i');
 
 /** A two-digit year in the twentieth century, as the grammar reads it. */
@@ -56,7 +53,7 @@ const CENTURY = 1900;
 const SHORT_YEAR_LENGTH = 2;
 
 /** The parts of a date by name, as the grammar's groups find them. */
-interface IetfParts {
+interface IetfDateGroups {
   readonly day: string;
   readonly month: string;
   readonly year: string;
@@ -70,7 +67,7 @@ interface IetfParts {
 }
 
 /** A timezone from a name or an offset such as `+0500` or `-5`; UTC when there is none. */
-function zoneOf({ zone, sign, offsetHours, offsetMinutes }: IetfParts): string {
+function zoneOf({ zone, sign, offsetHours, offsetMinutes }: IetfDateGroups): string {
   if (zone !== undefined) return ZONE_OFFSETS[zone.toLowerCase()] as string;
   if (sign === undefined) return 'Z';
   return `${sign}${twoDigits(offsetHours as string)}:${offsetMinutes ?? '00'}`;
@@ -78,11 +75,13 @@ function zoneOf({ zone, sign, offsetHours, offsetMinutes }: IetfParts): string {
 
 /** The `xs:dateTime` lexical form of a date in any of the grammar's three forms, or undefined when it is in none. */
 function lexicalOf(text: string): string | undefined {
-  const parts = (DAY_FIRST.exec(text) ?? MONTH_FIRST.exec(text) ?? ASCTIME.exec(text))?.groups as IetfParts | undefined;
-  if (parts === undefined) return undefined;
-  const year = parts.year.length === SHORT_YEAR_LENGTH ? String(CENTURY + Number(parts.year)) : parts.year;
-  const date = `${year}-${twoDigits(MONTHS.indexOf(parts.month.toLowerCase()) + 1)}-${twoDigits(parts.day)}`;
-  return `${date}T${twoDigits(parts.hours)}:${parts.minutes}:${parts.seconds ?? '00'}${zoneOf(parts)}`;
+  const fields = (DAY_FIRST.exec(text) ?? MONTH_FIRST.exec(text) ?? ASCTIME.exec(text))?.groups as
+    | IetfDateGroups
+    | undefined;
+  if (fields === undefined) return undefined;
+  const year = fields.year.length === SHORT_YEAR_LENGTH ? String(CENTURY + Number(fields.year)) : fields.year;
+  const date = `${year}-${twoDigits(MONTHS.indexOf(fields.month.toLowerCase()) + 1)}-${twoDigits(fields.day)}`;
+  return `${date}T${twoDigits(fields.hours)}:${fields.minutes}:${fields.seconds ?? '00'}${zoneOf(fields)}`;
 }
 
 /**
@@ -95,7 +94,7 @@ function parseIetfDate(value: XdmValue | undefined): XdmValue {
   if (text === undefined) return EMPTY_SEQUENCE;
   const lexical = lexicalOf(text);
   const parsed = lexical === undefined ? undefined : tryCastAs(XdmAtomicValue.string(lexical), XS.dateTime);
-  if (parsed !== undefined) return [parsed];
+  if (parsed !== undefined) return new SingletonSequence(parsed);
   return dynamicError(
     XPathErrorCode.INVALID_IETF_DATE,
     `${JSON.stringify(text)} is not a date parse-ietf-date can read`

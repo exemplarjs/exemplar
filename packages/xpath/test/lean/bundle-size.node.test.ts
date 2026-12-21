@@ -10,7 +10,7 @@ const MARKERS: Readonly<Record<string, string>> = {
   'date-time': 'fn:parse-ietf-date(',
   formatting: 'fn:format-number(',
   regex: 'fn:matches(',
-  'higher-order': 'fn:fold-left(',
+  'higher-order': 'fn:function-lookup(',
   maps: 'map:merge(',
   arrays: 'array:flatten(',
   json: 'fn:xml-to-json(',

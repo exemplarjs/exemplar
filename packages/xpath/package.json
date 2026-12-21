@@ -65,6 +65,7 @@
   },
   "devDependencies": {
     "@exemplarjs/build-config": "workspace:*",
+    "@exemplarjs/test-support": "workspace:*",
     "@exemplarjs/writer": "workspace:*",
     "@exemplarjs/xdm": "workspace:*",
     "@exemplarjs/xml": "workspace:*",

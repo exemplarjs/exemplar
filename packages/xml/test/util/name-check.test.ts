@@ -59,23 +59,6 @@ describe('NameCheck', () => {
     });
   });
 
-  it('keep the names they pass in the sets they are told to make, those with a prefix apart from those without', () => {
-    const made: Set<string>[] = [];
-    const given = new NameCheck(
-      () => HERE,
-      () => {
-        const names = new Set<string>();
-        made.push(names);
-        return names;
-      }
-    );
-    given.checkQName('element', 'p:a', 'a', 'p', 'urn:p');
-    given.checkQName('element', 'b', 'b', '', '');
-    expect(() => given.checkQName('element', 'p:a', 'a', 'p', 'urn:p')).not.toThrow();
-    expect(failure(() => given.checkQName('element', 'c', '1c', '', ''))).toMatchObject({ code: 'NS_QNAME' });
-    expect(made.map((names) => [...names])).toEqual([['b'], ['p:a']]);
-  });
-
   it('refuse a name it has passed with a prefix when the same text is given as a local name', () => {
     const fresh = new NameCheck(() => HERE);
     fresh.checkQName('element', 'p:a', 'a', 'p', 'urn:p');

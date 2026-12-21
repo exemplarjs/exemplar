@@ -1,1 +1,5 @@
-{ "extends": "@exemplarjs/build-config/tsconfig.lib.json" }
+{
+  "extends": "@exemplarjs/build-config/tsconfig.lib.json",
+  // The memory helpers read the collector and memory use from Node.
+  "compilerOptions": { "types": ["node"] }
+}

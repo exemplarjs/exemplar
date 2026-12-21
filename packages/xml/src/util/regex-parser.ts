@@ -8,7 +8,7 @@
  */
 
 import { caseVariants, caseVariantsInRange } from '@/util/case-variants';
-import { Char, isAsciiDigit } from '@/util/chars';
+import { Char, isAsciiDigit, isSurrogate } from '@/util/chars';
 import { ErrorFactory } from '@/util/errors';
 import { Radix } from '@/util/numbers';
 import { RegexError } from '@/util/regex-error';
@@ -46,6 +46,8 @@ export interface TranslatedPattern {
   readonly groupCount: number;
   /** Each capturing group's enclosing capturing group, by number, 0 for none; index 0 is unused. */
   readonly groupParents: readonly number[];
+  /** In XPath without the `i` flag, the text a pattern of plain characters matches, so a string search finds it; else undefined. */
+  readonly plainText: string | undefined;
 }
 
 /** The whitespace the `x` flag ignores: tab, LF, CR and space. */
@@ -71,8 +73,8 @@ const LINE_START = String.raw`(?:^|(?<=\n)(?!$))`;
 /** `$` with the `m` flag: before an LF, or the end when the string does not end with one (F&O 3.1 §5.6.2). */
 const LINE_END = String.raw`(?:(?=\n)|$(?<!\n))`;
 
-/** One part of a class: its class items, and the character it stands for when it is a single one. */
-interface ClassPart {
+/** A class atom: its source, and the character it stands for when it is a single one. */
+interface ClassAtom {
   readonly source: string;
   readonly char?: number;
 }
@@ -97,12 +99,15 @@ class PatternTranslator {
   readonly #openGroups: number[] = [];
   /** Each capturing group's enclosing capturing group, 0 for none. */
   readonly #groupParents: number[] = [0];
+  /** The characters read so far while the pattern is plain text; undefined once anything else appears. */
+  #plainText: string | undefined;
 
   constructor(pattern: string, options: PatternOptions) {
     this.#pattern = pattern;
     this.#chars = Array.from(pattern);
     this.#options = options;
     this.#xpath = options.dialect === 'xpath';
+    this.#plainText = this.#xpath && !options.caseInsensitive ? '' : undefined;
   }
 
   /** The whole pattern's JavaScript source; an XSD pattern must match the whole string. */
@@ -113,12 +118,13 @@ class PatternTranslator {
       source: this.#xpath ? source : `^(?:${source})$`,
       groupCount: this.#groupCount,
       groupParents: this.#groupParents,
+      plainText: this.#plainText,
     };
   }
 
   /** The pattern under the `q` flag, every character standing for itself. */
   #literalPattern(): string {
-    const source = this.#chars.map((char) => this.#literal(char.codePointAt(0) as number)).join('');
+    const source = this.#chars.map((char) => this.#plainChar(char.codePointAt(0) as number)).join('');
     this.#index = this.#chars.length;
     return source;
   }
@@ -127,6 +133,7 @@ class PatternTranslator {
   #regExp(): string {
     const branches = [this.#branch()];
     while (this.#peek() === '|') {
+      this.#plainText = undefined;
       this.#index++;
       branches.push(this.#branch());
     }
@@ -144,8 +151,11 @@ class PatternTranslator {
 
   /** piece: an atom, then any quantifier; a bare anchor is grouped so that JavaScript lets it be quantified. */
   #piece(): string {
+    const plainBefore = this.#plainText;
     const atom = this.#atom();
     const quantifier = this.#quantifier();
+    // Only a character with no quantifier adds to plain text; anything else ends it.
+    if (quantifier !== '' || this.#plainText === plainBefore) this.#plainText = undefined;
     const isQuantifiedAnchor = quantifier !== '' && (atom === '^' || atom === '$');
     return isQuantifiedAnchor ? `(?:${atom})${quantifier}` : atom + quantifier;
   }
@@ -156,6 +166,7 @@ class PatternTranslator {
     const char = this.#next() as string;
     switch (char) {
       case '(': {
+        this.#plainText = undefined;
         return this.#group();
       }
       case '[': {
@@ -178,7 +189,7 @@ class PatternTranslator {
         return this.#fail(`"${char}" must be escaped as "\\${char}" outside a class`, start);
       }
       default: {
-        return this.#xpath ? this.#xpathChar(char) : this.#literal(char.codePointAt(0) as number);
+        return this.#xpath ? this.#xpathChar(char) : this.#plainChar(char.codePointAt(0) as number);
       }
     }
   }
@@ -187,7 +198,7 @@ class PatternTranslator {
   #xpathChar(char: string): string {
     if (char === '^') return this.#options.multiline ? LINE_START : '^';
     if (char === '$') return this.#options.multiline ? LINE_END : '$';
-    return this.#literal(char.codePointAt(0) as number);
+    return this.#plainChar(char.codePointAt(0) as number);
   }
 
   /** A group, after its `(`: capturing, or in XPath non-capturing when it starts `?:`. */
@@ -268,7 +279,7 @@ class PatternTranslator {
     if (letter === undefined) return this.#fail(UNFINISHED_ESCAPE, start);
     if (this.#xpath && isAsciiDigit(letter) && letter !== '0') return this.#backReference(letter, start);
     const escaped = this.#singleCharEscape(letter);
-    return escaped === undefined ? this.#setEscape(letter, start) : this.#literal(escaped);
+    return escaped === undefined ? this.#setEscape(letter, start) : this.#plainChar(escaped);
   }
 
   /**
@@ -343,24 +354,24 @@ class PatternTranslator {
     this.#classDepth++;
     const complement = this.#chars[this.#index] === '^';
     if (complement) this.#index++;
-    const parts: string[] = [];
+    const items: string[] = [];
     let subtracted: string | undefined;
     for (;;) {
       const char = this.#chars[this.#index];
       if (char === undefined) this.#fail('this class has no "]" to close it', start);
       if (char === ']') {
-        if (parts.length === 0) this.#fail('a class must hold at least one character, range or escape', start);
+        if (items.length === 0) this.#fail('a class must hold at least one character, range or escape', start);
         this.#index++;
         break;
       }
       if (char === '-' && this.#chars[this.#index + 1] === '[') {
-        subtracted = this.#subtraction(parts.length, start);
+        subtracted = this.#subtraction(items.length, start);
         break;
       }
-      parts.push(this.#classPart());
+      items.push(this.#classItem());
     }
     this.#classDepth--;
-    const union = complement ? `[^${parts.join('')}]` : `[${parts.join('')}]`;
+    const union = complement ? `[^${items.join('')}]` : `[${items.join('')}]`;
     return subtracted === undefined ? union : `[${union}--${subtracted}]`;
   }
 
@@ -375,26 +386,26 @@ class PatternTranslator {
   }
 
   /**
-   * A class part: a character, an escape such as `\d`, or a range such as `a-z` when a character
+   * A class item: a character, an escape such as `\d`, or a range such as `a-z` when a character
    * and a hyphen are followed by another character (XSD 1.1 Part 2 §G.4), so `[a-c-e]` holds a
    * range, a hyphen and `e`.
    */
-  #classPart(): string {
+  #classItem(): string {
     const start = this.#index;
-    const part = this.#classAtom();
-    if (part.char === undefined || this.#chars[this.#index] !== '-') return part.source;
+    const atom = this.#classAtom();
+    if (atom.char === undefined || this.#chars[this.#index] !== '-') return atom.source;
     // A hyphen before `]` or `-[` is a character of its own, not the middle of a range.
     const after = this.#chars[this.#index + 1];
-    if (after === ']' || after === '[' || after === undefined) return part.source;
+    if (after === ']' || after === '[' || after === undefined) return atom.source;
     this.#index++;
     const last = this.#classAtom().char;
     if (last === undefined) return this.#fail('a range must end with a character, not a multi-character escape', start);
-    if (last < part.char) this.#fail('this range ends before it starts', start);
-    return this.#literalRange(part.char, last);
+    if (last < atom.char) this.#fail('this range ends before it starts', start);
+    return this.#literalRange(atom.char, last);
   }
 
   /** A class character or escape, which may then start a range; an unescaped `-` is a character like any other. */
-  #classAtom(): ClassPart {
+  #classAtom(): ClassAtom {
     const start = this.#index;
     const char = this.#chars[this.#index++] as string;
     if (char === '[') return this.#fail(String.raw`"[" must be escaped as "\[" inside a class`, start);
@@ -407,6 +418,16 @@ class PatternTranslator {
     const escaped = this.#singleCharEscape(letter);
     if (escaped !== undefined) return { source: this.#classLiteral(escaped), char: escaped };
     return { source: this.#setEscape(letter, start) };
+  }
+
+  /**
+   * An atom that is one character, which adds to plain text; a surrogate ends it, as a string search
+   * would find one inside a pair, where the expression does not.
+   */
+  #plainChar(codePoint: number): string {
+    if (isSurrogate(codePoint)) this.#plainText = undefined;
+    else if (this.#plainText !== undefined) this.#plainText += String.fromCodePoint(codePoint);
+    return this.#literal(codePoint);
   }
 
   /** A character outside a class, with its case variants under the `i` flag. */

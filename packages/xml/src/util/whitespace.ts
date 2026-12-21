@@ -73,15 +73,29 @@ export function collapseWhitespace(text: string): string {
   return collapsed;
 }
 
-/** Text without whitespace (S) at either end. */
-export function trimWhitespace(text: string): string {
+/** Where text's first character that is no whitespace (S) is, or its length. */
+function leadingWhitespaceEnd(text: string): number {
   let start = 0;
-  let end = text.length;
   // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-  while (start < end && isWhitespaceChar(text.charCodeAt(start), false)) start++;
+  while (start < text.length && isWhitespaceChar(text.charCodeAt(start), false)) start++;
+  return start;
+}
+
+/** Text without whitespace (S) at either end; undefined for none. */
+export function trimWhitespace(text: string): string;
+export function trimWhitespace(text: string | undefined): string | undefined;
+export function trimWhitespace(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  const start = leadingWhitespaceEnd(text);
+  let end = text.length;
   // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
   while (end > start && isWhitespaceChar(text.charCodeAt(end - 1), false)) end--;
   return text.slice(start, end);
+}
+
+/** Text without whitespace (S) at its start. */
+export function trimLeadingWhitespace(text: string): string {
+  return text.slice(leadingWhitespaceEnd(text));
 }
 
 /** The tokens of text separated by whitespace (S), without empty ones. */

@@ -25,11 +25,7 @@ describe('NameWildcard', () => {
     const title = NameWildcard.withLocalName('title');
     const first = names.code('a:title', 'urn:a');
     const para = names.code('para', '');
-    expect([title.matches(names, first), title.matches(names, para), title.matches(names, first)]).toEqual([
-      true,
-      false,
-      true,
-    ]);
+    expect([first, para, first].map((code) => title.matches(names, code))).toEqual([true, false, true]);
     const later = names.code('title', '');
     expect(title.matches(names, later)).toBe(true);
     const other = new NameTable();
@@ -45,7 +41,7 @@ describe('NameWildcard', () => {
       NameWildcard.withLocalName('title').anyNameMatches(names),
       NameWildcard.withLocalName('para').anyNameMatches(names),
       NameWildcard.inNamespace('urn:a').anyNameMatches(names),
-      NameWildcard.inNamespace('').anyNameMatches(names),
+      NameWildcard.inNamespace('urn:b').anyNameMatches(names),
     ]).toEqual([true, false, true, false]);
   });
 });

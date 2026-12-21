@@ -114,6 +114,7 @@ const kindTest: fc.Arbitrary<KindTestSyntax> = fc.oneof(
       kind: 'attribute-test' as const,
       name: attributeName,
       typeName,
+      nillable: false,
     })),
   fc
     .tuple(fc.constantFrom('schema-element-test' as const, 'schema-attribute-test' as const), name)
@@ -200,9 +201,9 @@ const binaryOperator = fc.constantFrom(
   ),
   ...(['+', '-', '*', 'div', 'idiv', 'mod'] as const).map((operator) => ['arithmetic', operator] as const),
   ...(['union', 'intersect', 'except'] as const).map((operator) => ['set-operation', operator] as const),
-  ['string-concatenation', undefined] as const,
-  ['range', undefined] as const,
-  ['simple-map', undefined] as const
+  ['string-concatenation', '||'] as const,
+  ['range', 'to'] as const,
+  ['simple-map', '!'] as const
 );
 
 /** Random syntax trees of every kind of expression the parser makes. */
@@ -276,7 +277,6 @@ export const expression: fc.Arbitrary<ExpressionSyntax> = fc.letrec<{
         .map((members) => ({ ...NO_SPAN, kind: 'square-array-constructor' as const, members })),
       sub.map((content) => ({ ...NO_SPAN, kind: 'curly-array-constructor' as const, content })),
       fc.tuple(sub, key).map(([base, lookupKey]) => ({ ...NO_SPAN, kind: 'lookup' as const, base, key: lookupKey })),
-      key.map((lookupKey) => ({ ...NO_SPAN, kind: 'unary-lookup' as const, key: lookupKey })),
       fc.tuple(sub, sub).map(([base, predicate]) => ({ ...NO_SPAN, kind: 'filter' as const, base, predicate })),
       fc
         .tuple(sub, argumentList)
@@ -284,10 +284,7 @@ export const expression: fc.Arbitrary<ExpressionSyntax> = fc.letrec<{
       fc.array(sub, { minLength: 2, maxLength: 3 }).map((steps) => ({ ...NO_SPAN, kind: 'path' as const, steps })),
       fc
         .tuple(binaryOperator, sub, sub)
-        .map(
-          ([[kind, operator], left, right]) =>
-            ({ ...NO_SPAN, kind, ...(operator !== undefined && { operator }), left, right }) as ExpressionSyntax
-        ),
+        .map(([[kind, operator], left, right]) => ({ ...NO_SPAN, kind, operator, left, right }) as ExpressionSyntax),
       fc
         .tuple(fc.constantFrom('+' as const, '-' as const), sub)
         .map(([operator, operand]) => ({ ...NO_SPAN, kind: 'unary' as const, operator, operand })),
@@ -298,35 +295,8 @@ export const expression: fc.Arbitrary<ExpressionSyntax> = fc.letrec<{
         .tuple(fc.constantFrom('castable-as' as const, 'cast-as' as const), sub, singleType)
         .map(([kind, operand, type]) => ({ ...NO_SPAN, kind, operand, type })),
       fc
-        .tuple(sub, name, argumentList)
-        .map(([operand, arrowName, args]) => ({
-          ...NO_SPAN,
-          kind: 'static-arrow' as const,
-          operand,
-          name: arrowName,
-          arguments: args,
-        })),
-      fc
-        .tuple(sub, sub, argumentList)
-        .map(([operand, callee, args]) => ({
-          ...NO_SPAN,
-          kind: 'dynamic-arrow' as const,
-          operand,
-          function: callee,
-          arguments: args,
-        })),
-      fc
-        .tuple(fc.constantFrom('for' as const, 'let' as const), bindings, sub)
+        .tuple(fc.constantFrom('for' as const, 'let' as const, 'some' as const, 'every' as const), bindings, sub)
         .map(([kind, bound, body]) => ({ ...NO_SPAN, kind, bindings: bound, body })),
-      fc
-        .tuple(fc.constantFrom('some' as const, 'every' as const), bindings, sub)
-        .map(([quantifier, bound, condition]) => ({
-          ...NO_SPAN,
-          kind: 'quantified' as const,
-          quantifier,
-          bindings: bound,
-          condition,
-        })),
       fc
         .tuple(sub, sub, sub)
         .map(([condition, thenExpression, elseExpression]) => ({

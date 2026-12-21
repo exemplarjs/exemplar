@@ -1,3 +1,4 @@
+import { releaseMatchedText } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { ESCAPE_BODY } from './json-strings.ts';
 
@@ -7,13 +8,11 @@ export interface JsonEntry {
   readonly value: JsonValue;
 }
 
-/** A JSON value as the parser reads it: numbers keep the text they were written with, strings are decoded. */
+/** A JSON value as the parser reads it: numbers and booleans keep the text they were written with, strings are decoded. */
 export type JsonValue =
   | { readonly kind: 'object'; readonly entries: readonly JsonEntry[] }
   | { readonly kind: 'array'; readonly members: readonly JsonValue[] }
-  | { readonly kind: 'string'; readonly text: string }
-  | { readonly kind: 'number'; readonly text: string }
-  | { readonly kind: 'boolean'; readonly value: boolean }
+  | { readonly kind: 'string' | 'number' | 'boolean'; readonly text: string }
   | { readonly kind: 'null' };
 
 /** Turns the text between a string's quotes, escapes and all, into the string the caller wants. */
@@ -21,8 +20,10 @@ export type StringDecoder = (raw: string) => string;
 
 /** A JSON number (RFC 7159 §6), from the current position. */
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
-/** A JSON string's content up to its closing quote: characters other than quotes, backslashes and controls, and escapes. */
-const STRING_CONTENT = new RegExp(String.raw`(?:[^"\\\u0000-\u001F]|\\${ESCAPE_BODY})+`, 'y');
+/** A run of characters a JSON string holds as they are: not quotes, backslashes or controls. */
+const PLAIN_RUN = new RegExp(String.raw`[^"\\\u0000-\u001F]+`, 'y');
+/** What follows a backslash in a valid escape. */
+const ESCAPE = new RegExp(ESCAPE_BODY, 'y');
 /** The deepest nesting of objects and arrays read; deeper JSON raises FOJS0001 rather than exhausting the stack. */
 const MAX_DEPTH = 1000;
 
@@ -38,10 +39,15 @@ const WHITESPACE = /[ \t\n\r]+/y;
  * parseJson('{"a": [1, "two"]}', (raw) => raw); // { kind: 'object', entries: [{ key: 'a', value: ... }] }
  */
 export function parseJson(text: string, decode: StringDecoder): JsonValue {
-  const parser = new JsonParser(text, decode);
-  const value = parser.value();
-  parser.end();
-  return value;
+  try {
+    const parser = new JsonParser(text, decode);
+    const value = parser.value();
+    parser.end();
+    return value;
+  } finally {
+    // The parser's patterns match against the whole text, which the engine would keep for RegExp.input.
+    releaseMatchedText();
+  }
 }
 
 /** The state of one parse: the text, where it has got to, and the string decoder. */
@@ -58,8 +64,8 @@ class JsonParser {
   }
 
   /** Raises FOJS0001 for text that is not JSON, saying where. */
-  #fail(what: string): never {
-    return dynamicError(XPathErrorCode.INVALID_JSON, `${what} at offset ${this.#position} of the JSON text`);
+  #fail(message: string): never {
+    return dynamicError(XPathErrorCode.INVALID_JSON, `${message} at offset ${this.#position} of the JSON text`);
   }
 
   /** Skips whitespace and returns the next character, or `''` at the end. */
@@ -75,10 +81,11 @@ class JsonParser {
     this.#position++;
   }
 
-  /** Takes a keyword, which must come next. */
-  #keyword(word: string): void {
+  /** Takes a keyword, which must come next, and returns it. */
+  #keyword(word: string): string {
     if (!this.#text.startsWith(word, this.#position)) this.#fail(`Expected "${word}"`);
     this.#position += word.length;
+    return word;
   }
 
   /** Reads one value. */
@@ -86,19 +93,17 @@ class JsonParser {
     const next = this.#peek();
     switch (next) {
       case '{': {
-        return this.#object();
+        return { kind: 'object', entries: this.#list('}', () => this.#entry()) };
       }
       case '[': {
-        return this.#array();
+        return { kind: 'array', members: this.#list(']', () => this.value()) };
       }
       case '"': {
         return { kind: 'string', text: this.#string() };
       }
       case 't':
       case 'f': {
-        const value = next === 't';
-        this.#keyword(value ? 'true' : 'false');
-        return { kind: 'boolean', value };
+        return { kind: 'boolean', text: this.#keyword(next === 't' ? 'true' : 'false') };
       }
       case 'n': {
         this.#keyword('null');
@@ -115,22 +120,12 @@ class JsonParser {
     if (this.#peek() !== '') this.#fail('Unexpected text after the JSON value');
   }
 
-  /** Reads an object's members, `{` to `}`. */
-  #object(): JsonValue {
-    return { kind: 'object', entries: this.#list('}', () => this.#entry()) };
-  }
-
   /** Reads one `"key": value` member of an object. */
   #entry(): JsonEntry {
     if (this.#peek() !== '"') this.#fail('Expected a string key');
     const key = this.#string();
     this.#expect(':');
     return { key, value: this.value() };
-  }
-
-  /** Reads an array's members, `[` to `]`. */
-  #array(): JsonValue {
-    return { kind: 'array', members: this.#list(']', () => this.value()) };
   }
 
   /** Reads the items of an object or array from its opening bracket to its closing one, separated by commas. */
@@ -157,13 +152,25 @@ class JsonParser {
   /** Reads a string, quote to quote, and decodes it. */
   #string(): string {
     const start = this.#position + 1;
-    STRING_CONTENT.lastIndex = start;
-    // No content, as in `""`, leaves the string ending where it starts.
-    const end = STRING_CONTENT.test(this.#text) ? STRING_CONTENT.lastIndex : start;
+    const end = this.#stringEnd(start);
     this.#position = end;
     if (this.#text.charAt(end) !== '"') this.#fail('Expected a valid string character or escape');
     this.#position = end + 1;
     return this.#decode(this.#text.slice(start, end));
+  }
+
+  /** Where a string's content starting at `start` ends: past runs of plain characters and valid escapes, one escape at a time. */
+  #stringEnd(start: number): number {
+    const text = this.#text;
+    let end = start;
+    for (;;) {
+      PLAIN_RUN.lastIndex = end;
+      if (PLAIN_RUN.test(text)) end = PLAIN_RUN.lastIndex;
+      if (text.charAt(end) !== '\\') return end;
+      ESCAPE.lastIndex = end + 1;
+      if (!ESCAPE.test(text)) return end;
+      end = ESCAPE.lastIndex;
+    }
   }
 
   /** Reads a number's text. */

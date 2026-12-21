@@ -14,6 +14,7 @@ describe('@exemplarjs/writer', () => {
       'WritingHandler',
       'XMLOutputFactory',
       'encoderFor',
+      'hasEncoder',
       'mapCharacters',
     ]);
   });

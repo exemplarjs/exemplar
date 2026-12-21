@@ -12,6 +12,7 @@ import {
   XdmAtomicValue,
   XdmFunction,
   XdmMap,
+  XdmValue,
 } from '@/index';
 
 /** A function item that is neither a map nor an array. */
@@ -39,8 +40,8 @@ describe('items', () => {
     expect(items.map((item) => isArray(item))).toEqual([false, false, true, false, false]);
   });
 
-  it('shares one frozen empty sequence', () => {
-    expect(EMPTY_SEQUENCE).toEqual([]);
-    expect(Object.isFrozen(EMPTY_SEQUENCE)).toBe(true);
+  it('shares one empty sequence', () => {
+    expect([EMPTY_SEQUENCE.length, EMPTY_SEQUENCE.isEmpty()]).toEqual([0, true]);
+    expect(XdmValue.of()).toBe(EMPTY_SEQUENCE);
   });
 });

@@ -203,3 +203,42 @@ describe('error locations (every error carries one)', () => {
     }).toThrow(expect.objectContaining({ line: 2, column: 3, systemId: 'urn:doc' }));
   });
 });
+
+describe('attributeValueLocation (where a character of an attribute value is written)', () => {
+  /** The `line:column` of a character of an attribute of the first element, counted in its value as read. */
+  function valueAt(xml: string, attribute: number, valueIndex?: number): string | undefined {
+    const r = reader(xml);
+    while (r.next() !== EventType.START_ELEMENT);
+    const location = r.attributeValueLocation(attribute, valueIndex);
+    return location === undefined ? undefined : `${location.line}:${location.column}`;
+  }
+
+  it('finds the value of each attribute, and a character in it across its lines', () => {
+    const xml = '<r a="x"\n   b="first\n  second"/>';
+    expect(valueAt(xml, 0)).toBe('1:7');
+    expect(valueAt(xml, 1)).toBe('2:7');
+    // "first", the line end read as a space, two spaces: "second" starts 8 characters in.
+    expect(valueAt(xml, 1, 8)).toBe('3:3');
+  });
+
+  it('counts a CR LF pair, a character reference and a predefined entity as what each gives', () => {
+    // Read as "1 A<😀z": the emoji takes two characters, so "z" is the seventh.
+    expect(valueAt('<r a="1\r\n&#x41;&lt;&#x1F600;z"/>', 0, 6)).toBe('2:20');
+  });
+
+  it('counts a CR NEL pair in XML 1.1 as the one space it becomes', () => {
+    expect(valueAt('<?xml version="1.1"?>\n<r a="1\r\u0085z"/>', 0, 2)).toBe('3:1');
+  });
+
+  it('gives the reference itself for a character an entity of the DTD gives, or one after it', () => {
+    const xml = '<!DOCTYPE r [<!ENTITY e "abc">]>\n<r a="x&e;y"/>';
+    expect(valueAt(xml, 0, 0)).toBe('2:7');
+    expect(valueAt(xml, 0, 4)).toBe('2:8');
+  });
+
+  it('numbers attributes as the other accessors do, and gives nothing for one the DTD defaults', () => {
+    const xml = '<!DOCTYPE r [<!ATTLIST r d CDATA "dv">]>\n<r xmlns:p="urn:p" a="x"/>';
+    expect(valueAt(xml, 0)).toBe('2:23');
+    expect(valueAt(xml, 1)).toBe(undefined);
+  });
+});

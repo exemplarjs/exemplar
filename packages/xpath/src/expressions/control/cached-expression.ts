@@ -1,5 +1,5 @@
 import type { Tree, XdmValue } from '@exemplarjs/xdm';
-import { Expression } from '@/expressions/expression';
+import { type Expression, SingleOperandExpression } from '@/expressions/expression';
 import { type DynamicContext, READS_NOTHING } from '@/runtime/dynamic-context';
 
 /** What a cached expression keeps in its slot: its value, truth, strings and string, as far as each has been asked for, and the tree they were read in. */
@@ -9,9 +9,8 @@ interface CacheEntry {
   value: XdmValue | undefined;
   truth: boolean | undefined;
   strings: string[] | undefined;
-  /** The first item's string once asked for; `hasString` tells a value with none from one not asked yet. */
-  string: string | undefined;
-  hasString: boolean;
+  /** The first item's string: null until asked for, undefined for a value with none. */
+  string: string | undefined | null;
 }
 
 /** Clears the slots of the cached expressions of a predicate or a loop, as it starts, so that each is evaluated again for it. */
@@ -26,42 +25,37 @@ export function clearSlots(slots: readonly number[] | undefined, { variables }: 
  * kept in a slot until the predicate or the loop clears it as it starts again. A part that reads
  * the root of its focus's tree is kept for that tree alone.
  */
-export class CachedExpression extends Expression {
-  readonly #expression: Expression;
+export class CachedExpression extends SingleOperandExpression {
   readonly #slot: number;
   readonly #isFocusFree: boolean;
 
   constructor(expression: Expression, slot: number) {
-    super(expression.type, expression.reads);
-    this.#expression = expression;
+    super(expression.type, expression);
     this.#slot = slot;
     this.#isFocusFree = expression.reads === READS_NOTHING;
   }
 
   evaluate(context: DynamicContext): XdmValue {
     const entry = this.#entryFor(context, this.#treeOf(context));
-    entry.value ??= this.#expression.evaluate(context);
+    entry.value ??= this.operand.evaluate(context);
     return entry.value;
   }
 
   override evaluateAsStrings(context: DynamicContext): string[] {
     const entry = this.#entryFor(context, this.#treeOf(context));
-    entry.strings ??= this.#expression.evaluateAsStrings(context);
+    entry.strings ??= this.operand.evaluateAsStrings(context);
     return entry.strings;
   }
 
   override evaluateAsString(context: DynamicContext): string | undefined {
     const entry = this.#entryFor(context, this.#treeOf(context));
-    if (!entry.hasString) {
-      entry.string = this.#expression.evaluateAsString(context);
-      entry.hasString = true;
-    }
+    if (entry.string === null) entry.string = this.operand.evaluateAsString(context);
     return entry.string;
   }
 
   override effectiveBooleanValue(context: DynamicContext): boolean {
     const entry = this.#entryFor(context, this.#treeOf(context));
-    entry.truth ??= this.#expression.effectiveBooleanValue(context);
+    entry.truth ??= this.operand.effectiveBooleanValue(context);
     return entry.truth;
   }
 
@@ -76,15 +70,7 @@ export class CachedExpression extends Expression {
   #entryFor(context: DynamicContext, tree: Tree | undefined): CacheEntry {
     let entry = context.variables[this.#slot] as unknown as CacheEntry | undefined;
     if (entry?.owner !== this || entry.tree !== tree) {
-      entry = {
-        owner: this,
-        tree,
-        value: undefined,
-        truth: undefined,
-        strings: undefined,
-        string: undefined,
-        hasString: false,
-      };
+      entry = { owner: this, tree, value: undefined, truth: undefined, strings: undefined, string: null };
       context.variables[this.#slot] = entry as unknown as XdmValue;
     }
     return entry;

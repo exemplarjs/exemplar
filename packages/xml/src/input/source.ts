@@ -136,37 +136,37 @@ export class ChunkQueue implements ByteChunks {
   readonly #chunks: Uint8Array[] = [];
   /** Whether the input has ended. */
   #ended = false;
-  /** Resolves the wait in progress, when a reader is waiting for a chunk. */
-  #waiting: (() => void) | undefined;
+  /** Resolves the pending `ready` promise, when there is one. */
+  #resolveReady: (() => void) | undefined;
 
   /** Adds a chunk. */
   push(chunk: Uint8Array): void {
     if (this.#ended) throw ErrorFactory.create(IllegalStateError, 'Input has already ended');
     this.#chunks.push(chunk);
-    this.#wake();
+    this.#signal();
   }
 
   /** Signals the end of input; false when it had already ended. */
   end(): boolean {
     if (this.#ended) return false;
     this.#ended = true;
-    this.#wake();
+    this.#signal();
     return true;
   }
 
   /** Resolves once a chunk or the end is there to read. */
-  wait(): Promise<void> {
+  ready(): Promise<void> {
     if (this.#chunks.length > 0 || this.#ended) return Promise.resolve();
     return new Promise((resolve) => {
-      this.#waiting = resolve;
+      this.#resolveReady = resolve;
     });
   }
 
-  /** Resolves the wait in progress, if there is one. */
-  #wake(): void {
-    const waiting = this.#waiting;
-    this.#waiting = undefined;
-    waiting?.();
+  /** Resolves the pending `ready` promise, if there is one. */
+  #signal(): void {
+    const resolve = this.#resolveReady;
+    this.#resolveReady = undefined;
+    resolve?.();
   }
 
   next(): Chunk<Uint8Array> {

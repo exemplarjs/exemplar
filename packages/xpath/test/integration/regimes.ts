@@ -13,6 +13,7 @@ import { byCodePoint } from '@exemplarjs/xml/internal';
 import { ALL_GROUPS } from '@/groups';
 import { XPathCompiler, type XPathCompilerOptions, XPathException } from '@/index';
 import { XPathCompiler as LeanXPathCompiler } from '@/lean';
+import { ASYNC, SYNCHRONOUS } from '@/runtime/awaitable';
 import { BASE_URI, BOOKS, fixtureOptions } from './fixtures.ts';
 import type { AnyExecutable } from './methods.ts';
 
@@ -41,17 +42,25 @@ export interface Regime {
 }
 
 /** Evaluates with the synchronous method and resolvers that answer at once. */
-function evaluateAtOnce(executable: AnyExecutable, contextItem: XdmItem | null, variables = {}): Promise<XdmValue> {
-  return Promise.resolve().then(() => executable.evaluate(contextItem, { ...fixtureOptions(false), variables }));
+function evaluateSynchronously(
+  executable: AnyExecutable,
+  contextItem: XdmItem | null,
+  variables = {}
+): Promise<XdmValue> {
+  return Promise.resolve().then(() => executable.evaluate(contextItem, { ...fixtureOptions(SYNCHRONOUS), variables }));
 }
 
 /** Evaluates with the asynchronous method and resolvers that answer with a promise. */
-function evaluateWaiting(executable: AnyExecutable, contextItem: XdmItem | null, variables = {}): Promise<XdmValue> {
-  return executable.evaluateAsync(contextItem, { ...fixtureOptions(true), variables });
+function evaluateAsynchronously(
+  executable: AnyExecutable,
+  contextItem: XdmItem | null,
+  variables = {}
+): Promise<XdmValue> {
+  return executable.evaluateAsync(contextItem, { ...fixtureOptions(ASYNC), variables });
 }
 
 /** A regime of a compiler compiling at once. */
-function compilingAtOnce(name: string, compiler: XPathCompiler, evaluate: Regime['evaluate']): Regime {
+function regimeOf(name: string, compiler: XPathCompiler, evaluate: Regime['evaluate']): Regime {
   return {
     name,
     compile: (expression, variables = []) => Promise.resolve().then(() => compiler.compile(expression, { variables })),
@@ -64,17 +73,17 @@ const loadingCompiler = new LeanXPathCompiler(COMPILER_OPTIONS);
 
 /** Every regime the function cases run in. */
 export const REGIMES: readonly Regime[] = [
-  compilingAtOnce('full compiler, evaluate', new XPathCompiler(COMPILER_OPTIONS), evaluateAtOnce),
-  compilingAtOnce('full compiler, evaluateAsync', new XPathCompiler(COMPILER_OPTIONS), evaluateWaiting),
-  compilingAtOnce(
+  regimeOf('full compiler, evaluate', new XPathCompiler(COMPILER_OPTIONS), evaluateSynchronously),
+  regimeOf('full compiler, evaluateAsync', new XPathCompiler(COMPILER_OPTIONS), evaluateAsynchronously),
+  regimeOf(
     'lean compiler given every group, evaluate',
     new LeanXPathCompiler({ ...COMPILER_OPTIONS, functions: ALL_GROUPS }),
-    evaluateAtOnce
+    evaluateSynchronously
   ),
   {
     name: 'lean compiler loading groups with compileAsync, evaluateAsync',
     compile: (expression, variables = []) => loadingCompiler.compileAsync(expression, { variables }),
-    evaluate: evaluateWaiting,
+    evaluate: evaluateAsynchronously,
   },
 ];
 
@@ -88,7 +97,9 @@ function nodeText(node: XdmNode): string {
 
 /** A value inside a map or array as a test reads it: one item as itself, others in parentheses. */
 function memberText(value: XdmValue): string {
-  return value.length === 1 ? itemText(value[0] as XdmItem) : `(${value.map((item) => itemText(item)).join(', ')})`;
+  if (value.length === 1) return itemText(value.at(0) as XdmItem);
+  const texts = value.toArray().map((item) => itemText(item));
+  return `(${texts.join(', ')})`;
 }
 
 /**
@@ -108,7 +119,7 @@ function itemText(item: XdmItem): string {
 
 /** A value's items as a test reads them. */
 export function valueText(value: XdmValue): string[] {
-  return value.map((item) => itemText(item));
+  return value.toArray().map((item) => itemText(item));
 }
 
 /** What an evaluation gave: its items as a test reads them, or the code and description of the error it raised. */

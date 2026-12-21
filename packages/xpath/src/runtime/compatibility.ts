@@ -1,52 +1,72 @@
 import {
   derivesFrom,
   isAtomicValue,
+  isNode,
   isNumericType,
   Occurrence,
   XdmAtomicValue,
+  type XdmItem,
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
+import { isTextType, parseDouble, SingletonSequence, toDouble } from '@exemplarjs/xdm/internal';
 import { numberOf } from '@/functions/core/numbers';
+import { stringResult } from '@/functions/core/values';
 import { stringValueOf } from '@/runtime/plain-values';
-import type { SequenceTypeMatcher } from '@/static/matchers';
-import { atomize, isUntyped } from './atomization.ts';
+import { atomicTypeOf, type SequenceTypeMatcher } from '@/static/matchers';
+import { atomizeItem, isUntyped } from './atomization.ts';
 
 /** The occurrences of a parameter that takes one item at most, whose argument XPath 1.0 reduces to its first item. */
-const EXACTLY_ONE = Occurrence.EXACTLY_ONE;
-const ZERO_OR_ONE = Occurrence.ZERO_OR_ONE;
-const DOUBLE = XS.double;
-const STRING = XS.string;
-const BOOLEAN = XS.boolean;
+const { EXACTLY_ONE, ZERO_OR_ONE } = Occurrence;
+const { double: DOUBLE, string: STRING, boolean: BOOLEAN } = XS;
 
 /** The value of an arithmetic expression one of whose operands is empty, in XPath 1.0 compatibility mode. */
-export const NOT_A_NUMBER: XdmValue = [XdmAtomicValue.double(Number.NaN)];
+export const NOT_A_NUMBER: XdmValue = new SingletonSequence(XdmAtomicValue.double(Number.NaN));
 
 /** A double of `fn:number`, NaN for the empty sequence. */
 export function doubleOf(value: XdmAtomicValue | undefined): XdmAtomicValue {
   return XdmAtomicValue.double(numberOf(value));
 }
 
-/** The first item of a value, atomized, as XPath 1.0 converts an argument or operand; undefined for none. */
-function firstAtomic(value: XdmValue): XdmAtomicValue | undefined {
-  const [first] = value;
-  if (first === undefined) return undefined;
-  return isAtomicValue(first) ? first : atomize([first])[0];
+/** A text as `fn:number` gives it, parsed at once when it is written as a double. */
+function numberOfText(text: string): number {
+  return parseDouble(text) ?? numberOf(XdmAtomicValue.untypedAtomic(text));
 }
 
-/** A value's first item alone. */
-function firstItem(value: XdmValue): XdmValue {
-  return value.length > 1 ? value.slice(0, 1) : value;
+/** An item as `fn:number` gives it, as XPath 1.0 compatibility mode compares it with a number; undefined for an array or a function. */
+export function compatibleNumberOf(item: XdmItem): number | undefined {
+  if (isNode(item)) return numberOfText(item.stringValue);
+  if (!isAtomicValue(item)) return undefined;
+  if (isNumericType(item.type)) return toDouble(item);
+  return isTextType(item.type) ? numberOfText(item.value as string) : numberOf(item);
+}
+
+/** The first item of a value, atomized, as XPath 1.0 converts an argument or operand; undefined for none. */
+export function firstAtomic(value: XdmValue): XdmAtomicValue | undefined {
+  const first = value.at(0);
+  if (first === undefined) return undefined;
+  return isAtomicValue(first) ? first : atomizeItem(first)[0];
+}
+
+/** A value's first item alone, as `fn:head` gives it. */
+export function firstItem(value: XdmValue): XdmValue {
+  return value.length > 1 ? new SingletonSequence(value.at(0) as XdmItem) : value;
 }
 
 /** A value's first item as `fn:string` makes it. */
 function firstAsString(value: XdmValue): XdmValue {
-  return [XdmAtomicValue.string(value[0] === undefined ? '' : stringValueOf(value[0]))];
+  const first = value.at(0);
+  return stringResult(first === undefined ? '' : stringValueOf(first));
+}
+
+/** As `firstAsString`, but the empty sequence kept, which already has the type `xs:string?` and is not converted. */
+function firstAsOptionalString(value: XdmValue): XdmValue {
+  return value.length === 0 ? value : firstAsString(value);
 }
 
 /** A value's first item as `fn:number` makes it. */
 function firstAsNumber(value: XdmValue): XdmValue {
-  return [doubleOf(firstAtomic(value))];
+  return new SingletonSequence(doubleOf(firstAtomic(value)));
 }
 
 /**
@@ -56,11 +76,10 @@ function firstAsNumber(value: XdmValue): XdmValue {
 export function findCompatibleConversion(type: SequenceTypeMatcher): ((value: XdmValue) => XdmValue) | undefined {
   const { occurrence, itemType } = type;
   if (occurrence !== EXACTLY_ONE && occurrence !== ZERO_OR_ONE) return undefined;
-  const shape = itemType?.shape;
-  const atomic = shape?.kind === 'atomic' ? shape.type : undefined;
-  if (atomic === STRING) return firstAsString;
+  const atomic = atomicTypeOf(itemType);
+  if (atomic === STRING) return occurrence === ZERO_OR_ONE ? firstAsOptionalString : firstAsString;
   // A number is asked for as `xs:double`, or as `xs:numeric` where XPath 3.1 widened a parameter of XPath 1.0.
-  return atomic === DOUBLE || shape?.kind === 'numeric' ? firstAsNumber : firstItem;
+  return atomic === DOUBLE || itemType.shape.kind === 'numeric' ? firstAsNumber : firstItem;
 }
 
 /**
@@ -77,6 +96,6 @@ export function convertCompatibleOperand(value: XdmValue): XdmAtomicValue | unde
 
 /** Whether a value is one boolean, against which the other operand of a general comparison is its effective boolean value. */
 export function isSingleBoolean(value: XdmValue): boolean {
-  const [only] = value;
+  const only = value.at(0);
   return value.length === 1 && only !== undefined && isAtomicValue(only) && only.type === BOOLEAN;
 }

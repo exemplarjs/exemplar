@@ -1,5 +1,5 @@
 import type { QName } from '@exemplarjs/xml';
-import { NodeKind } from '@/node-kind';
+import { kindName, NodeKind } from '@/node-kind';
 import type { AtomicType } from './built-in-types.ts';
 
 /** How many items a sequence type allows: exactly one, or as `?`, `*` and `+` say. */
@@ -29,16 +29,10 @@ export function sequenceType(itemType: ItemType, occurrence: Occurrence = Occurr
   return { kind: 'items', itemType, occurrence };
 }
 
-/** The name of each node kind's test in XPath. */
-const KIND_TESTS: Readonly<Record<NodeKind, string>> = {
-  [NodeKind.ELEMENT]: 'element',
-  [NodeKind.ATTRIBUTE]: 'attribute',
-  [NodeKind.TEXT]: 'text',
-  [NodeKind.PROCESSING_INSTRUCTION]: 'processing-instruction',
-  [NodeKind.COMMENT]: 'comment',
-  [NodeKind.DOCUMENT]: 'document-node',
-  [NodeKind.NAMESPACE]: 'namespace-node',
-};
+/** The name of a node kind's test in XPath: the kind's own, but `document-node` and `namespace-node`. */
+function kindTestName(kind: NodeKind): string {
+  return kind === NodeKind.DOCUMENT || kind === NodeKind.NAMESPACE ? `${kindName(kind)}-node` : kindName(kind);
+}
 
 /** An item type as XPath writes it: `item()`, `xs:integer`, `node()`, `element(title)`, `document-node(element(r))`. */
 export function itemTypeToString(itemType: ItemType): string {
@@ -49,7 +43,7 @@ export function itemTypeToString(itemType: ItemType): string {
   // A document test names its document element.
   const namesElement = itemType.nodeKind === NodeKind.DOCUMENT && name !== '';
   const argument = namesElement ? `element(${name})` : name;
-  return `${KIND_TESTS[itemType.nodeKind]}(${argument})`;
+  return `${kindTestName(itemType.nodeKind)}(${argument})`;
 }
 
 /** A sequence type as XPath writes it: `empty-sequence()`, `xs:integer?`, `element()*`. */

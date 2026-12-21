@@ -1,0 +1,85 @@
+import { isAtomicValue, isNode, type XdmItem, type XdmValue, XS } from '@exemplarjs/xdm';
+import { sameKeyOf } from '@exemplarjs/xdm/internal';
+import { abandon } from '@exemplarjs/xml/internal';
+import {
+  after,
+  type Awaitable,
+  type DynamicContext,
+  type Expression,
+  mapIndexes,
+  stringValueOf,
+} from '@exemplarjs/xpath/internal';
+import { dynamicError, ExemplarErrorCode } from '@/errors';
+
+export { computeIfAbsent } from '@exemplarjs/xml/internal';
+
+/** What an instruction gives when it has finished at once; one still pending gives a promise instead. */
+export const FINISHED: Awaitable<void> = undefined;
+
+/** Runs a step for each index below a count, from an index on, each waited for before the next. */
+export function forEachIndex(count: number, step: (index: number) => Awaitable<void>, from = 0): Awaitable<void> {
+  for (let index = from; index < count; index++) {
+    const pending = step(index);
+    if (pending !== undefined) return pending.then(() => forEachIndex(count, step, index + 1));
+  }
+  return FINISHED;
+}
+
+/** A value needed at once; PROMISE_NOT_AWAITED for a promise, which is silenced. */
+export function requireSynchronous<Value>(value: Awaitable<Value>): Value {
+  if (!(value instanceof Promise)) return value;
+  abandon(value);
+  return dynamicError(
+    ExemplarErrorCode.PROMISE_NOT_AWAITED,
+    'This value is needed synchronously, so a promise cannot be awaited'
+  );
+}
+
+/** An expression's value, or a promise of it in a run that waits when the expression may wait. */
+export function evaluateIn(expression: Expression, context: DynamicContext): Awaitable<XdmValue> {
+  return expression.isAsync && context.environment.resources.isAsync
+    ? expression.evaluateAsync(context)
+    : expression.evaluate(context);
+}
+
+/** The values of expressions evaluated in turn, each waited for before the next, then used; at once when none waits. */
+export function evaluateAll(
+  expressions: readonly Expression[],
+  context: DynamicContext,
+  consume: (values: XdmValue[]) => Awaitable<void>
+): Awaitable<void> {
+  const values = mapIndexes(expressions.length, (index) => evaluateIn(expressions[index] as Expression, context));
+  return after(values, consume);
+}
+
+/** The variables of a context that has none. */
+const NO_VARIABLES: XdmValue[] = [];
+
+/** Room for a number of variables. */
+export function createFrame(size: number): XdmValue[] {
+  // eslint-disable-next-line unicorn/no-new-array -- a list of a known length, filled in place, faster than Array.from
+  return size === 0 ? NO_VARIABLES : new Array<XdmValue>(size);
+}
+
+// Module-level constants, so V8 can inline them; an imported binding is read again on every use.
+const { QName: QNAME_TYPE, NOTATION: NOTATION_TYPE } = XS;
+
+/** What tells one list of values from another, as cache keys, or undefined for values that hold a map, an array or a function. */
+export function valuesKeyOf(values: readonly XdmValue[]): string | undefined {
+  let key = '';
+  for (const value of values) {
+    for (let position = 0; position < value.length; position++) {
+      const item = value.at(position) as XdmItem;
+      if (isNode(item)) key += `n${item.generateId()},`;
+      else if (isAtomicValue(item)) {
+        // Its type and canonical text, which tell apart values that are equal but differ, as 0 and -0 do; a name adds its namespace.
+        const primitive = item.type.primitive;
+        const isName = primitive === QNAME_TYPE || primitive === NOTATION_TYPE;
+        const text = isName ? `${stringValueOf(item)} ${sameKeyOf(item)}` : stringValueOf(item);
+        key += `a${item.type.name}.${text.length}.${text},`;
+      } else return undefined;
+    }
+    key += '|';
+  }
+  return key;
+}

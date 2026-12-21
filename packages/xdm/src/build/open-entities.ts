@@ -5,20 +5,23 @@ interface OpenEntity {
 }
 
 /**
- * The entities being expanded as a tree is built, innermost last. A node at the top of an external
- * entity, directly or through internal ones, takes the entity's URI as its base URI, as XDM says.
+ * The entities being expanded as a tree is built, innermost last, and the names of the external ones.
+ * A node at the top of an external entity, directly or through internal ones, takes the entity's URI
+ * as its base URI, as XDM says.
  */
 export class OpenEntities {
   readonly #entities: OpenEntity[] = [];
+  /** The names of the external parsed entities the DTD declares. */
+  readonly #externalNames = new Set<string>();
 
-  /** How many entities are being expanded. */
-  get length(): number {
-    return this.#entities.length;
+  /** Notes an external parsed entity the DTD declares. */
+  declareExternal(name: string): void {
+    this.#externalNames.add(name);
   }
 
   /** Notes an entity's expansion starting, its content going into `parent`. */
-  start(parent: number, external: boolean): void {
-    this.#entities.push({ parent, external });
+  start(name: string, parent: number): void {
+    this.#entities.push({ parent, external: this.#externalNames.has(name) });
   }
 
   /** Notes the innermost expansion ending. */
@@ -33,10 +36,5 @@ export class OpenEntities {
       if ((entities[i] as OpenEntity).external) return true;
     }
     return false;
-  }
-
-  /** Forgets every expansion, for a new document. */
-  clear(): void {
-    this.#entities.length = 0;
   }
 }

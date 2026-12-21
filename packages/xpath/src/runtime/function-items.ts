@@ -15,7 +15,7 @@ export type FunctionBody = (args: readonly XdmValue[]) => Awaitable<XdmValue>;
  *
  * @example
  * const double = new FunctionItem(undefined, signature, ([n]) => numericArithmetic('*', ...));
- * callFunction(double, [[XdmAtomicValue.integer(2n)]]); // [4]
+ * callFunction(double, [XdmValue.of(XdmAtomicValue.integer(2n))]); // a sequence of 4
  */
 export class FunctionItem extends XdmFunction implements SignedFunction {
   readonly name: QName | undefined;
@@ -63,7 +63,7 @@ export function outsideArray(position: bigint | number, size: number): never {
 /** Runs a function item on arguments already converted: a map gives a key's value, an array a position's member; FOAY0001 outside it. */
 export function invoke(item: XdmFunction, args: readonly XdmValue[]): Awaitable<XdmValue> {
   if (!isMap(item) && !isArray(item)) return (item as FunctionItem).body(args);
-  const key = (args[0] as XdmValue)[0] as XdmAtomicValue;
+  const key = (args[0] as XdmValue).at(0) as XdmAtomicValue;
   if (isMap(item)) return item.get(key) ?? EMPTY_SEQUENCE;
   const position = key.value as bigint;
   if (position < 1n || position > BigInt(item.size)) return outsideArray(position, item.size);

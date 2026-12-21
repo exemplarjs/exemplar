@@ -19,8 +19,12 @@ export type { RegexDialect } from './regex-parser.ts';
 export interface TranslatedRegex {
   /** The expression, with the `v` flag only, so `test` and `exec` ignore `lastIndex` and it can be shared. */
   readonly regex: RegExp;
-  /** The expression with the `g` and `d` flags too, for `matchAll`, which copies it and so leaves it shared. */
+  /** The expression with the `g` flag too, for `matchAll` and `replaceAll`, which start at 0 whatever its `lastIndex`, so it can be shared. */
   readonly global: RegExp;
+  /** `global` with the `d` flag too, whose matches give each group's position, which only some callers need. */
+  readonly withIndices: RegExp;
+  /** The text the pattern matches, when it is plain text matched exactly, so a plain string search finds it; else undefined. */
+  readonly plainText: string | undefined;
   /** How many groups capture, numbered from 1 by their opening parentheses as in XPath. */
   readonly groupCount: number;
   /** Each capturing group's enclosing capturing group, by number, 0 for none; index 0 is unused. */
@@ -37,9 +41,20 @@ const XPATH_FLAGS = new Set(['s', 'm', 'i', 'x', 'q']);
  */
 export function translateRegex(pattern: string, flags: string, dialect: RegexDialect): TranslatedRegex {
   checkRegexFlags(flags, dialect);
-  const { source, groupCount, groupParents } = translatePattern(pattern, optionsFor(flags, dialect));
-  const regex = engineRegex(source, 'v', pattern);
-  return { regex, global: engineRegex(source, 'dgv', pattern), groupCount, groupParents };
+  const { source, groupCount, groupParents, plainText } = translatePattern(pattern, optionsFor(flags, dialect));
+  let withIndices: RegExp | undefined;
+  return {
+    regex: engineRegex(source, 'v', pattern),
+    global: engineRegex(source, 'gv', pattern),
+    // Built on first use, as few callers need it; the engine took the same source for `global`.
+    get withIndices() {
+      withIndices ??= new RegExp(source, 'dgv');
+      return withIndices;
+    },
+    plainText,
+    groupCount,
+    groupParents,
+  };
 }
 
 /** A translated pattern as a `RegExp`; one the engine refuses, such as a quantifier above its limit, is an invalid pattern. */
@@ -80,4 +95,12 @@ function optionsFor(flags: string, dialect: RegexDialect): PatternOptions {
     ignoreWhitespace: !literal && flags.includes('x'),
     literal,
   };
+}
+
+/** Matches the empty string, so that a match on it replaces the text the engine last matched in. */
+const EMPTY_MATCH = /^/;
+
+/** Has the engine let go of the text a regular expression last matched in, which it keeps for `RegExp.input`. */
+export function releaseMatchedText(): void {
+  void EMPTY_MATCH.test('');
 }

@@ -1,16 +1,6 @@
 import type { Binding } from '@/expressions/expression';
-import type { SequenceTypeMatcher } from '@/static/matchers';
 import type { StaticContext } from '@/static/static-context';
-import { ANY_ITEMS, type StaticType, typeOfSequenceType } from '@/types/static-type';
-
-/** A variable in scope while building: its expanded key, its slot, what is known of its value, and how many bindings are in scope with it. */
-interface BoundVariable {
-  readonly key: string;
-  readonly slot: number;
-  readonly type: StaticType;
-  readonly depth: number;
-  readonly outer: BoundVariable | undefined;
-}
+import type { StaticType } from '@/types/static-type';
 
 /**
  * A part of an expression that is evaluated many times: a predicate, or the body of a loop. A
@@ -25,27 +15,41 @@ export interface RepeatedRegion {
 }
 
 /**
- * A variable of the host's in scope where an expression is written, such as an XSLT local
- * variable: its expanded key, its slot, the type every value it holds has been converted to, if
- * declared, and the scope it was bound in. `used` is set when a reference to it is built, so that
- * a host can leave out one nothing reads.
+ * A variable in scope where an expression is written, bound in it or by the host, such as an XSLT
+ * local variable: its expanded key, its slot, what is known of every value it holds, and the scope it
+ * was bound in. `used` is set when a reference to it is built, so that a host can leave out one
+ * nothing reads.
  */
 export interface VariableScope {
   readonly key: string;
   readonly slot: number;
-  readonly type: SequenceTypeMatcher | undefined;
+  readonly type: StaticType;
+  /** How many of the expression's bindings are in scope with it; undefined for the host's. */
+  readonly depth?: number;
   readonly outer: VariableScope | undefined;
   used?: boolean;
 }
 
-/** A variable an expression reads: where its value is kept, and what is known of it. */
-export interface VariableSlot {
-  readonly slot: number;
-  readonly type: StaticType;
+/** What the builder has found out about the expression it is building, from the subexpressions built so far. */
+export class StaticProperties {
+  /** Whether it may wait for a resource: it calls a function that may, or a function item. */
+  isAsync = false;
+  /** Whether its value must not be cached for a loop: it calls a function every call of which must run, or makes or calls a function item. */
+  preventsCaching = false;
+  /** The depth of the deepest variable binding it reads: 0 for none but the host's. */
+  maxBindingDepth = 0;
+  /** Whether its asynchronous subexpressions are hoisted out of it: true for any kind but those that await them in place. */
+  readonly hoistsAsync: boolean;
+  /** The subexpressions hoisted out of it, to be evaluated before it, each with the slot its value is read from; undefined for none. */
+  hoistedBindings: Binding[] | undefined;
+
+  constructor(hoistsAsync = false) {
+    this.hoistsAsync = hoistsAsync;
+  }
 }
 
 /**
- * What the `Builder` keeps track of while it builds one expression: the static context, the
+ * What the builder keeps track of while it builds one expression: the static context, the
  * variables in scope with their slots, how many slots the expression needs, and the type of the
  * focus the part being built runs with.
  */
@@ -53,33 +57,24 @@ export class BuildContext {
   readonly staticContext: StaticContext;
   /** How many variable slots the expression needs; a binding takes the next one. */
   slotCount: number;
-  /** Whether what has been built since this was last cleared may wait for a resource: it calls a function that may, or a function item. */
-  isAsync = false;
-  /**
-   * The parts that may wait, taken out of the expression being built to be evaluated before it,
-   * each with the slot its value is read from; undefined until there is one.
-   */
-  hoisted: Binding[] | undefined;
-  /** Whether the expression being built has such parts taken out of it: any kind but those that keep them where they are. */
-  hoists = false;
+  /** The static properties of the expression being built. */
+  staticProperties = new StaticProperties();
   /** The resources the expression names as literals, which asynchronous evaluation asks for first. */
   readonly resourceURIs: string[] = [];
-  /** The deepest binding read by what has been built since this was last cleared: 0 for none but declared variables. */
-  deepestBinding = 0;
-  /** Whether what has been built since this was last cleared must be evaluated each time: it calls a function that must be, or makes or calls a function item. */
-  isEachTime = false;
+  /** Whether the part being built is in the body of an inline function, which runs only as a function item. */
+  isInInlineFunction = false;
   /** The innermost predicate or loop body being built, or undefined outside any. */
   region: RepeatedRegion | undefined;
   /** The type of the context item where the part being built runs, or undefined when nothing is known of it. */
   focusType: StaticType | undefined;
-  #scope: BoundVariable | undefined;
-  readonly #hostScope: VariableScope | undefined;
+  /** The variables in scope, the nearest first, the host's after the expression's own. */
+  #scope: VariableScope | undefined;
 
-  /** A context for an expression whose declared variables, and the host's in `hostScope`, take the first `slotCount` slots. */
+  /** A context for an expression whose host takes the first `slotCount` slots, with its variables in scope in `hostScope`. */
   constructor(staticContext: StaticContext, slotCount: number, hostScope?: VariableScope) {
     this.staticContext = staticContext;
     this.slotCount = slotCount;
-    this.#hostScope = hostScope;
+    this.#scope = hostScope;
   }
 
   /** Brings a variable into scope with a slot of its own; returns the slot. `unbind` takes it out again. */
@@ -89,9 +84,9 @@ export class BuildContext {
     return slot;
   }
 
-  /** Takes the variable bound last out of scope. */
-  unbind(): void {
-    this.#scope = this.#scope?.outer;
+  /** Takes the variables bound last, one unless `count` says more, out of scope. */
+  unbind(count = 1): void {
+    for (let left = count; left > 0; left--) this.#scope = this.#scope?.outer;
   }
 
   /** How many bindings are in scope. */
@@ -113,21 +108,15 @@ export class BuildContext {
     return { built, slots: region.slots.length === 0 ? undefined : region.slots };
   }
 
-  /** The slot and type of the variable a key names: the nearest binding, the host's variable or the declared one; undefined for none. */
-  findVariable(key: string): VariableSlot | undefined {
+  /** The variable a key names: the nearest binding, or the host's; undefined for none. */
+  findVariable(key: string): VariableScope | undefined {
     for (let bound = this.#scope; bound !== undefined; bound = bound.outer) {
       if (bound.key !== key) continue;
-      this.deepestBinding = Math.max(this.deepestBinding, bound.depth);
+      bound.used = true;
+      this.staticProperties.maxBindingDepth = Math.max(this.staticProperties.maxBindingDepth, bound.depth ?? 0);
       return bound;
     }
-    for (let hosted = this.#hostScope; hosted !== undefined; hosted = hosted.outer) {
-      if (hosted.key !== key) continue;
-      hosted.used = true;
-      return { slot: hosted.slot, type: hosted.type === undefined ? ANY_ITEMS : typeOfSequenceType(hosted.type) };
-    }
-    const declared = this.staticContext.variables.get(key);
-    if (declared === undefined) return undefined;
-    return { slot: declared.slot, type: declared.type === undefined ? ANY_ITEMS : typeOfSequenceType(declared.type) };
+    return undefined;
   }
 
   /** Builds with another type of focus, and puts back the one before. */

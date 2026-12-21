@@ -1,6 +1,5 @@
 import * as events from '@exemplarjs/xml';
 import {
-  copyString,
   cursorOf,
   type EntityListener,
   LISTEN_ENTITIES,
@@ -37,8 +36,6 @@ export class CursorLoader implements EntityListener {
   readonly #builder: TreeBuilder;
   /** The entities being expanded. */
   readonly #entities = new OpenEntities();
-  /** The names of the external parsed entities the DTD declares. */
-  readonly #externalEntities = new Set<string>();
   /** The namespace URI last seen, as the reader gave it, and the name table's copy of it. */
   #lastURI = '';
   #lastCopy = '';
@@ -82,14 +79,14 @@ export class CursorLoader implements EntityListener {
     const builder = this.#builder;
     switch (type) {
       case COMMENT: {
-        builder.comment(copyString(reader.text()));
+        builder.comment(reader.text());
         break;
       }
       case PROCESSING_INSTRUCTION: {
         const parent = builder.current;
         const target = builder.names.code(reader.piTarget(), '');
-        const instruction = builder.processingInstruction(target, copyString(reader.piData()));
-        if (this.#entities.length > 0) this.#entityBase(instruction, parent);
+        const instruction = builder.processingInstruction(target, reader.piData());
+        if (this.#entities.atTopOfExternal(parent)) this.#setEntityBase(instruction);
         break;
       }
       case DTD: {
@@ -115,21 +112,20 @@ export class CursorLoader implements EntityListener {
     const uri = this.#namespace(reader.namespaceURI());
     const element = builder.startElement(names.code(reader.name(), uri));
     const declarationCount = reader.namespaceCount();
-    for (let i = 0; i < declarationCount; i++) {
-      const prefix = copyString(reader.namespacePrefix(i));
-      builder.namespace(prefix, names.namespace(reader.namespaceURI(i)));
-    }
+    for (let i = 0; i < declarationCount; i++) builder.namespace(reader.namespacePrefix(i), reader.namespaceURI(i));
     const attributeCount = reader.attributeCount();
     for (let i = 0; i < attributeCount; i++) {
       const attributeURI = this.#namespace(reader.attributeNamespace(i));
       const name = names.code(reader.attributeName(i), attributeURI);
-      builder.attribute(name, copyString(reader.attributeValue(i)), flagsOf(reader.attributeType(i)));
+      builder.attribute(name, reader.attributeValue(i), flagsOf(reader.attributeType(i)));
     }
-    if (this.#entities.length > 0) this.#entityBase(element, parent);
+    if (this.#entities.atTopOfExternal(parent)) this.#setEntityBase(element);
   }
 
   /** The name table's copy of a namespace URI; the reader gives one string per binding, so the last one usually matches. */
   #namespace(uri: string): string {
+    // Not cached, as attributes in no namespace would replace the URI of their element.
+    if (uri === '') return '';
     if (uri !== this.#lastURI) {
       this.#lastURI = uri;
       this.#lastCopy = this.#builder.names.namespace(uri);
@@ -137,9 +133,8 @@ export class CursorLoader implements EntityListener {
     return this.#lastCopy;
   }
 
-  /** Gives an element or processing instruction at the top of an external entity, directly or through internal ones, its URI. */
-  #entityBase(node: number, parent: number): void {
-    if (!this.#entities.atTopOfExternal(parent)) return;
+  /** Gives an element or processing instruction at the top of an external entity the entity's URI. */
+  #setEntityBase(node: number): void {
     const uri = this.reader.location().systemId;
     if (uri !== undefined) this.#builder.setBaseURI(node, uri);
   }
@@ -149,7 +144,7 @@ export class CursorLoader implements EntityListener {
     for (const entity of this.reader.doctype().entities) {
       if (entity.isParameterEntity || entity.systemId === undefined) continue;
       if (entity.notation === undefined) {
-        this.#externalEntities.add(entity.name);
+        this.#entities.declareExternal(entity.name);
         continue;
       }
       this.#builder.addUnparsedEntity(entity.name, {
@@ -161,8 +156,7 @@ export class CursorLoader implements EntityListener {
 
   /** Declares bindings on the element just added, as an element built on its own inherits them from its ancestors. */
   inherit(bindings: ReadonlyMap<string, string>): void {
-    const names = this.#builder.names;
-    for (const [prefix, uri] of bindings) this.#builder.namespace(prefix, names.namespace(uri));
+    for (const [prefix, uri] of bindings) this.#builder.namespace(prefix, uri);
   }
 
   /** The finished tree, once `add` has returned true. */
@@ -172,7 +166,7 @@ export class CursorLoader implements EntityListener {
 
   /** Notes an entity's expansion starting. */
   startEntity(name: string): void {
-    this.#entities.start(this.#builder.current, this.#externalEntities.has(name));
+    this.#entities.start(name, this.#builder.current);
   }
 
   /** Notes an entity's expansion ending. */

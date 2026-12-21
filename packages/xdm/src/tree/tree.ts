@@ -7,11 +7,37 @@ import type { NamespaceBinding } from './namespaces.ts';
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
 const { COMMENT, ELEMENT, PROCESSING_INSTRUCTION } = NodeKind;
 
-/** The elements of a name the tree does not use. */
-const NO_ELEMENTS = new Int32Array(0);
+/** A tree's elements in one list, those of each expanded name together and in document order, with where each name's start. */
+interface ElementsByName {
+  readonly elements: Int32Array;
+  /** Where the elements of each expanded-name id start in the list; one more entry gives where the last name's end. */
+  readonly starts: Int32Array;
+}
+
+/** How many times over steps walk a tree's nodes for elements of a name before its elements are collected by name. */
+const WALKS_BEFORE_COLLECTING = 4;
+
+/** A walk of fewer nodes than this is not worth a search of the elements collected by name. */
+const MIN_SEARCH_LENGTH = 16;
+
+/** Where the first value at or above `value` is in a list in ascending order, from `low` up to `high`; `high` when there is none. */
+export function lowerBound(list: Int32Array, value: number, low = 0, high = list.length): number {
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((list[middle] as number) < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
 
 /** No node: the parent of a root, and what navigation returns when there is no node to go to. */
 export const NO_NODE = -1;
+
+/** The columns and maps of a tree that has no such entries, which trees share; empty, so never written to. */
+export const NO_INT32S = new Int32Array(0);
+export const NO_UINT8S = new Uint8Array(0);
+export const NO_STRINGS: readonly string[] = [];
+export const NO_ENTRIES: ReadonlyMap<never, never> = new Map<never, never>();
 
 /** The root node of a tree, the first in document order. */
 export const ROOT_NODE = 0;
@@ -34,31 +60,11 @@ export interface UnparsedEntity {
   readonly publicId: string;
 }
 
-/** What a tree is made of, as a TreeBuilder hands it over. */
-export type TreeParts = Pick<
-  Tree,
-  | 'names'
-  | 'size'
-  | 'kinds'
-  | 'parents'
-  | 'ends'
-  | 'nameCodes'
-  | 'textOffsets'
-  | 'attributeOffsets'
-  | 'text'
-  | 'contents'
-  | 'attributeCount'
-  | 'attributeOwners'
-  | 'attributeNames'
-  | 'attributeValues'
-  | 'attributeFlags'
-  | 'namespaceOwners'
-  | 'namespacePrefixes'
-  | 'namespaceURIs'
-  | 'documentURI'
-  | 'baseURIs'
-  | 'unparsedEntities'
->;
+/** The names of a tree's fields, without its methods. */
+type TreeField = { [K in keyof Tree]: Tree[K] extends (...args: never[]) => unknown ? never : K }[keyof Tree];
+
+/** What a tree is made of, as a TreeBuilder hands it over: every field but its number, which it is given as it is made. */
+export type TreeData = Pick<Tree, Exclude<TreeField, 'number'>>;
 
 /** The number the next tree gets, which orders nodes of different trees. */
 let nextTreeNumber = 0;
@@ -88,7 +94,8 @@ let nextTreeNumber = 0;
  * numbered from `attributeOffsets[n]` up to `attributeOffsets[n + 1]`; namespace declarations are
  * sorted by element. Comments and processing instructions keep their content in a map, as they are few.
  *
- * The arrays are for code that navigates the tree, such as the axes; they must not be changed.
+ * The arrays are for code that navigates the tree, such as the axes; they must not be changed, as
+ * small trees with the same skeleton share them.
  * They may be longer than the tree needs: `size` and `attributeCount` say how much is in use.
  */
 export class Tree {
@@ -138,34 +145,36 @@ export class Tree {
   readonly unparsedEntities: ReadonlyMap<string, UnparsedEntity>;
   /** The element each ID belongs to, collected when first asked for. */
   #ids: Map<string, number> | undefined;
-  /** The elements of each expanded name, in document order, collected when first asked for. */
-  #elementsByName: Map<number, Int32Array> | undefined;
+  /** The elements by expanded name, collected when first asked for. */
+  #elementsByName: ElementsByName | undefined;
+  /** How many nodes steps have walked looking for elements of a name, while the elements are not yet collected by name. */
+  #walkedForNames = 0;
   /** The namespaces in scope for the elements that declare some, each kept once asked for. */
   #namespaceScopes: Map<number, readonly NamespaceBinding[]> | undefined;
 
-  constructor(parts: TreeParts) {
+  constructor(data: TreeData) {
     this.number = nextTreeNumber++;
-    this.names = parts.names;
-    this.size = parts.size;
-    this.attributeCount = parts.attributeCount;
-    this.kinds = parts.kinds;
-    this.parents = parts.parents;
-    this.ends = parts.ends;
-    this.nameCodes = parts.nameCodes;
-    this.textOffsets = parts.textOffsets;
-    this.attributeOffsets = parts.attributeOffsets;
-    this.text = parts.text;
-    this.contents = parts.contents;
-    this.attributeOwners = parts.attributeOwners;
-    this.attributeNames = parts.attributeNames;
-    this.attributeValues = parts.attributeValues;
-    this.attributeFlags = parts.attributeFlags;
-    this.namespaceOwners = parts.namespaceOwners;
-    this.namespacePrefixes = parts.namespacePrefixes;
-    this.namespaceURIs = parts.namespaceURIs;
-    this.documentURI = parts.documentURI;
-    this.baseURIs = parts.baseURIs;
-    this.unparsedEntities = parts.unparsedEntities;
+    this.names = data.names;
+    this.size = data.size;
+    this.attributeCount = data.attributeCount;
+    this.kinds = data.kinds;
+    this.parents = data.parents;
+    this.ends = data.ends;
+    this.nameCodes = data.nameCodes;
+    this.textOffsets = data.textOffsets;
+    this.attributeOffsets = data.attributeOffsets;
+    this.text = data.text;
+    this.contents = data.contents;
+    this.attributeOwners = data.attributeOwners;
+    this.attributeNames = data.attributeNames;
+    this.attributeValues = data.attributeValues;
+    this.attributeFlags = data.attributeFlags;
+    this.namespaceOwners = data.namespaceOwners;
+    this.namespacePrefixes = data.namespacePrefixes;
+    this.namespaceURIs = data.namespaceURIs;
+    this.documentURI = data.documentURI;
+    this.baseURIs = data.baseURIs;
+    this.unparsedEntities = data.unparsedEntities;
   }
 
   /** A node's kind. */
@@ -257,10 +266,33 @@ export class Tree {
     return this.#namespaceScopes;
   }
 
-  /** The elements with an expanded-name id, in document order; the whole tree is sorted by name the first time. */
+  /** The elements with an expanded-name id, in document order, as a view of the tree's list, collected by name the first time. */
   findElementsByName(expandedName: number): Int32Array {
+    return this.#elementsBetween(expandedName, 0, this.size);
+  }
+
+  /**
+   * The elements with an expanded-name id from `start` up to `limit`, as `findElementsByName` gives them; undefined
+   * while walking is cheaper. Collecting costs about two walks of the tree, so it waits until steps have walked several.
+   */
+  findElementsBetween(expandedName: number, start: number, limit: number): Int32Array | undefined {
+    const length = limit - start;
+    if (length < MIN_SEARCH_LENGTH) return undefined;
+    if (this.#elementsByName === undefined) {
+      this.#walkedForNames += length;
+      if (this.#walkedForNames < this.size * WALKS_BEFORE_COLLECTING) return undefined;
+    }
+    return this.#elementsBetween(expandedName, start, limit);
+  }
+
+  /** The part of the list of elements by name that holds one name's elements from `start` up to `limit`. */
+  #elementsBetween(expandedName: number, start: number, limit: number): Int32Array {
     this.#elementsByName ??= this.#collectElements();
-    return this.#elementsByName.get(expandedName) ?? NO_ELEMENTS;
+    const { elements, starts } = this.#elementsByName;
+    // A name the table took once the elements were collected has no place in `starts`, and so no elements.
+    const end = starts[expandedName + 1] ?? 0;
+    const from = lowerBound(elements, start, starts[expandedName] ?? end, end);
+    return elements.subarray(from, lowerBound(elements, limit, from, end));
   }
 
   /** The elements with any of some distinct expanded-name ids, in document order. */
@@ -276,27 +308,23 @@ export class Tree {
     return merged.toSorted();
   }
 
-  /** Every element's index, under its expanded-name id. */
-  #collectElements(): Map<number, Int32Array> {
+  /** Every element's index, those of each expanded name together, by two passes over the tree and no table of names. */
+  #collectElements(): ElementsByName {
     const { kinds, nameCodes, size } = this;
     const expanded = this.names.expandedNames;
-    const counts = new Map<number, number>();
+    const nameCount = this.names.expandedCount;
+    // First how many elements each name has, which gives where each name's elements start.
+    const starts = new Int32Array(nameCount + 1);
     for (let node = 0; node < size; node++) {
-      if (kinds[node] !== ELEMENT) continue;
-      const name = expanded[nameCodes[node] as number] as number;
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+      if (kinds[node] === ELEMENT) (starts[(expanded[nameCodes[node] as number] as number) + 1] as number)++;
     }
-    const elements = new Map<number, Int32Array>();
-    const filled = new Map<number, number>();
-    for (const [name, count] of counts) elements.set(name, new Int32Array(count));
+    for (let name = 0; name < nameCount; name++) (starts[name + 1] as number) += starts[name] as number;
+    const next = starts.slice(0, nameCount);
+    const elements = new Int32Array(starts[nameCount] as number);
     for (let node = 0; node < size; node++) {
-      if (kinds[node] !== ELEMENT) continue;
-      const name = expanded[nameCodes[node] as number] as number;
-      const at = filled.get(name) ?? 0;
-      (elements.get(name) as Int32Array)[at] = node;
-      filled.set(name, at + 1);
+      if (kinds[node] === ELEMENT) elements[(next[expanded[nameCodes[node] as number] as number] as number)++] = node;
     }
-    return elements;
+    return { elements, starts };
   }
 
   /** Whether a node's string value is empty or all whitespace, read where it lies without making the string. */
@@ -351,18 +379,9 @@ export class Tree {
     return ((this.attributeFlags[attribute] as number) & flag) !== 0;
   }
 
-  /** The index of the first namespace declaration on an element or after it. */
+  /** The index of the first namespace declaration on an element or after it; declarations are sorted by element. */
   firstDeclaration(node: number): number {
-    // Binary search: declarations are sorted by element.
-    const owners = this.namespaceOwners;
-    let low = 0;
-    let high = owners.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if ((owners[middle] as number) < node) low = middle + 1;
-      else high = middle;
-    }
-    return low;
+    return lowerBound(this.namespaceOwners, node);
   }
 
   /** The index after an element's last own namespace declaration: its declarations run from `firstDeclaration`. */

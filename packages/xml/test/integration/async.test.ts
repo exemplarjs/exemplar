@@ -142,7 +142,7 @@ describe('the async cursor', () => {
     expect(() => reader.feed(new Uint8Array(1))).toThrow(IllegalStateError);
   });
 
-  it('waits for resolvers that answer with promises or streams', async () => {
+  it('awaits resolvers that answer with promises or streams', async () => {
     const files: Record<string, string> = {
       'http://x/a.dtd': '<!ENTITY % p SYSTEM "p.ent"> %p; <!ATTLIST a d CDATA "default">',
       'http://x/p.ent': '<!ENTITY e SYSTEM "e.xml">',

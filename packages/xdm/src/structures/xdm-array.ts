@@ -1,6 +1,15 @@
 import type { QName } from '@exemplarjs/xml';
-import type { XdmValue } from '@/values/item';
+import type { XdmItem } from '@/values/item';
+import { XdmValue } from '@/values/xdm-value';
 import { XdmFunction } from './xdm-function.ts';
+
+/** Makes an array of the members given, set by the class as it loads. */
+let createArray: (members: readonly XdmValue[]) => XdmArray;
+
+/** An array of sequences, in order, taking the array as it is: it must not change after. */
+export function arrayOfValues(members: readonly XdmValue[]): XdmArray {
+  return createArray(members);
+}
 
 /**
  * An array: an ordered list of members, each a sequence of any length, immutable. Unlike a
@@ -27,9 +36,13 @@ export class XdmArray extends XdmFunction {
     this.members = members;
   }
 
-  /** An array of members, in order. */
-  static of(members: readonly XdmValue[]): XdmArray {
-    return members.length === 0 ? XdmArray.EMPTY : new XdmArray(members);
+  static {
+    createArray = (members) => (members.length === 0 ? XdmArray.EMPTY : new XdmArray(members));
+  }
+
+  /** An array of members, in order, each a sequence or any iterable of items. */
+  static of(members: Iterable<Iterable<XdmItem>>): XdmArray {
+    return createArray(Array.from(members, (member) => XdmValue.from(member)));
   }
 
   get name(): QName | undefined {

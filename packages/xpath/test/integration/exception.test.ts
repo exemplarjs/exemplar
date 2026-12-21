@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { XdmNode } from '@exemplarjs/xdm';
+import { XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import { XPathCompiler, XPathErrorCode, XPathException } from '@/index';
+import { errorOf } from '../helpers/evaluate.ts';
 import { BOOKS } from './fixtures.ts';
 import { METHODS } from './methods.ts';
 import { COMPILER_OPTIONS } from './regimes.ts';
@@ -19,33 +20,26 @@ async function raisedBy(methods: (typeof METHODS)[number], expression: string): 
 
 describe('XPathException, compiling', () => {
   it('has the code, the description, the span and the position of a static error, and a message of all of them', () => {
-    let error: unknown;
-    try {
-      compiler.compile('for $b in //book\nreturn $b/@id +');
-    } catch (error_) {
-      error = error_;
-    }
+    const error = errorOf(() => compiler.compile('for $b in //book\nreturn $b/@id +'));
     expect(error).toBeInstanceOf(XPathException);
     expect(error).toBeInstanceOf(Error);
     const exception = error as XPathException;
     expect(exception.name).toBe('XPathException');
     expect(exception.code).toBe(XPathErrorCode.SYNTAX_ERROR);
-    expect(exception.offset).toEqual({ start: 32, end: 32 });
-    expect(exception.position).toEqual({ line: 2, column: 16 });
+    expect(exception.location).toEqual({ line: 2, column: 16, offset: 32, endOffset: 32 });
     expect(exception.value).toBeUndefined();
     expect(exception.message).toBe(`XPST0003: ${exception.description} at line 2, column 16`);
   });
 });
 
 describe.each(METHODS)('XPathException, $name', (methods) => {
-  it('has the code, description and value fn:error is given, and no place in the text', async () => {
+  it('has the code, description and value fn:error is given, and the location of the call', async () => {
     const error = await raisedBy(methods, "error(QName('urn:app', 'app:E1'), 'no stock', (//book[1], 42))");
     expect(error.code).toBe('Q{urn:app}E1');
     expect(error.description).toBe('no stock');
-    expect(error.message).toBe('Q{urn:app}E1: no stock');
-    expect(error.offset).toBeUndefined();
-    expect(error.position).toBeUndefined();
-    const [book, number] = error.value as unknown[];
+    expect(error.message).toBe('Q{urn:app}E1: no stock at line 1, column 1');
+    expect(error.location).toEqual({ line: 1, column: 1, offset: 0, endOffset: 0 });
+    const [book, number] = error.value as XdmValue;
     expect(book).toBeInstanceOf(XdmNode);
     expect((book as XdmNode).localName).toBe('book');
     expect(number).toMatchObject({ value: 42n });

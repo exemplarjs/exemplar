@@ -13,25 +13,25 @@ import {
   PositionPredicate,
   type Predicate,
 } from '@/expressions/navigation/predicate';
-import { READS_PLACE } from '@/runtime/dynamic-context';
+import { READS_POSITION_OR_SIZE } from '@/runtime/dynamic-context';
 import { compileNodeTest, stepNodeKind } from '@/runtime/node-tests';
 import { resolveFunctionName } from '@/static/name-resolution';
-import { FN_NAMESPACE } from '@/static/static-context';
+import { FN_NAMESPACE, type StaticContext } from '@/static/static-context';
 import type { AxisStepSyntax, ExpressionSyntax, FilterSyntax, PathSyntax } from '@/syntax/syntax-tree';
-import { mayBeNumeric, nodesOfKind, ONE_ITEM, type StaticType, withCardinality } from '@/types/static-type';
+import { mayBeNumeric, nodesOfKind, type StaticType, StaticTypes, withCardinality } from '@/types/static-type';
 import type { BuildContext } from './build-context.ts';
 import { build } from './builder.ts';
 
 /** Whether a predicate is `last()`, which keeps the last item. */
-function isLastCall(syntax: ExpressionSyntax, context: BuildContext): boolean {
+export function isLastCall(syntax: ExpressionSyntax, staticContext: StaticContext): boolean {
   if (syntax.kind !== 'function-call' || syntax.arguments.length > 0) return false;
-  const name = resolveFunctionName(syntax.name, context.staticContext);
+  const name = resolveFunctionName(syntax.name, staticContext);
   return name.localName === 'last' && name.namespaceURI === FN_NAMESPACE;
 }
 
 /** Whether an expression, as a predicate, keeps an item by its truth alone: it reads no position and cannot give a number. */
 export function isCondition(expression: Expression): boolean {
-  return (expression.reads & READS_PLACE) === 0 && !mayBeNumeric(expression.type);
+  return (expression.reads & READS_POSITION_OR_SIZE) === 0 && !mayBeNumeric(expression.type);
 }
 
 /** The position a predicate that is a literal integer picks, or undefined for any other. */
@@ -43,7 +43,7 @@ export function literalPosition(syntax: ExpressionSyntax): number | undefined {
 function buildPredicate(syntax: ExpressionSyntax, context: BuildContext, itemType: StaticType): Predicate {
   const position = literalPosition(syntax);
   if (position !== undefined) return new PositionPredicate(position);
-  if (isLastCall(syntax, context)) return new LastPredicate();
+  if (isLastCall(syntax, context.staticContext)) return new LastPredicate();
   const { built: expression, slots } = context.buildRepeated(context.depth, () =>
     context.withFocusType(withCardinality(itemType, 'one'), () => build(syntax, context))
   );
@@ -60,36 +60,35 @@ export function buildAxisStep(syntax: AxisStepSyntax, context: BuildContext): Ax
   const { axis } = syntax;
   const test = compileNodeTest(syntax.nodeTest, axis, context.staticContext);
   const isNamedAttribute = axis === 'attribute' && syntax.nodeTest.kind === 'name-test';
-  // Most steps have no predicate, and need none of what follows.
-  if (syntax.predicates.length === 0) {
-    const atMostOne = axis === 'self' || axis === 'parent' || isNamedAttribute;
-    const parts = {
-      axis,
-      test,
-      conditions: NONE,
-      position: undefined,
-      predicates: NONE,
-      atMostOne,
-      conditionSlots: undefined,
-    };
-    return new AxisStep(parts);
-  }
   const focus = nodesOfKind('one', stepNodeKind(axis, test));
   const predicates = syntax.predicates.map((predicate) => buildPredicate(predicate, context, focus));
   const conditions: Expression[] = [];
   const cached: number[] = [];
   let index = 0;
   for (let next = predicates[index]; next instanceof ConditionPredicate; next = predicates[++index]) {
-    conditions.push(next.condition);
+    conditions.push(next.expression);
     cached.push(...(next.slots ?? []));
   }
   const conditionSlots = cached.length === 0 ? undefined : cached;
   const positioned = predicates[index];
   const position = positioned instanceof PositionPredicate ? positioned.position : undefined;
+  // A position before the first keeps nothing, so its predicate is all that is left, and no condition is tested.
+  if (positioned !== undefined && position !== undefined && position < 1)
+    return new AxisStep({
+      axis,
+      test,
+      conditions: NONE,
+      position: undefined,
+      predicates: [positioned],
+      atMostOne: true,
+      conditionSlots: undefined,
+    });
   if (position !== undefined) index++;
   const atMostOne = position !== undefined || axis === 'self' || axis === 'parent' || isNamedAttribute;
-  const parts = { axis, test, conditions, position, predicates: predicates.slice(index), atMostOne, conditionSlots };
-  return new AxisStep(parts);
+  // Most steps have no predicate, and share the empty lists.
+  const leading = conditions.length === 0 ? NONE : conditions;
+  const rest = index === predicates.length ? NONE : predicates.slice(index);
+  return new AxisStep({ axis, test, conditions: leading, position, predicates: rest, atMostOne, conditionSlots });
 }
 
 /** Builds `base[predicate]`. */
@@ -111,7 +110,7 @@ function isAnyDescendantOrSelf(step: ExpressionSyntax | undefined): boolean {
 /** The type of the focus of the step after one: a node, when the step gives nodes. */
 function focusAfter(step: BuiltStep): StaticType {
   if (isAttributesWithin(step)) return nodesOfKind('one', step.attributesWithin.type.nodeKind);
-  return step.type.items === 'nodes' ? nodesOfKind('one', step.type.nodeKind) : ONE_ITEM;
+  return step.type.items === 'nodes' ? nodesOfKind('one', step.type.nodeKind) : StaticTypes.ONE_ITEM;
 }
 
 /** `//@a` in a path, to be read from the subtrees of the nodes of the path before it. */

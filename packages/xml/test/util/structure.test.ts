@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attributeIndex, locationOf, NOWHERE, StructureCheck } from '@/util/structure';
+import { attributeIndex, locationOf, NO_LOCATION, StructureCheck } from '@/util/structure';
 
 const HERE = { line: 3, column: 4, offset: 0 };
 
@@ -49,7 +49,7 @@ describe('StructureCheck', () => {
 
 describe('locationOf', () => {
   it('gives where a locator says, and nowhere in particular without one', () => {
-    expect(locationOf(undefined)).toBe(NOWHERE);
+    expect(locationOf(undefined)).toBe(NO_LOCATION);
     expect(locationOf({ lineNumber: 2, columnNumber: 3, systemId: undefined })).toEqual({
       line: 2,
       column: 3,

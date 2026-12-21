@@ -53,7 +53,7 @@ describe('the builder', () => {
     for (const [text, name] of Object.entries(classes)) expect(built(text).constructor.name, text).toBe(name);
   });
 
-  it('marks what may wait for a resource, and takes it out of an expression that evaluates it once', () => {
+  it('marks what may be async, and hoists it out of an expression that evaluates it once', () => {
     const asyncOf = (text: string): boolean => built(text).isAsync;
     expect(['1 + 1', 'a/b[c]', 'function() { doc("a") }', 'abs#1'].map((text) => asyncOf(text))).toEqual([
       false,
@@ -64,9 +64,11 @@ describe('the builder', () => {
     expect(
       ['doc("a")', 'doc("a")/b', 'a[doc("a")]', '(a)(1)', 'count(doc("a")) + 1'].map((text) => asyncOf(text))
     ).toEqual([true, true, true, true, true]);
+    const lookups = ['map { 1: 2 }(1)', '[1, 2](1)', 'array { 1 }(1)', 'let $m := map { 1: 2 } return $m(1)'];
+    expect(lookups.map((text) => asyncOf(text))).toEqual([false, false, false, false]);
     const context = buildContextFor('');
     build(parseXPath('concat(doc("a"), doc("b"))'), context);
     expect(context.slotCount).toBe(2);
-    expect(context.hoisted).toBeUndefined();
+    expect(context.staticProperties.hoistedBindings).toBeUndefined();
   });
 });

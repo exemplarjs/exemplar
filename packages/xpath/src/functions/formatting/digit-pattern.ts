@@ -36,27 +36,29 @@ export function hasDecimalDigit(token: string): boolean {
   return /\p{Nd}/u.test(token);
 }
 
-/** A pattern's separators and digit counts, read from the right; raises `errorCode` for a misplaced one. */
-function readSeparators(chars: readonly string[], errorCode: string, shown: string): Map<number, string> {
+/** A grouping separator beside another or last, and one that comes first. */
+const MISPLACED_SEPARATOR = /[^\p{Nd}#](?:[^\p{Nd}#]|$)/u;
+const LEADING_SEPARATOR = /^[^\p{Nd}#]/u;
+
+/**
+ * The separators among a pattern's signs, read from the point, by the count of digit signs before each: written as the
+ * sign itself, or as `separator` where the signs only stand for the characters a picture uses.
+ */
+export function separatorsOf(signs: readonly string[], separator?: string): Map<number, string> {
   const separators = new Map<number, string>();
-  let digitsToTheRight = 0;
-  let previousWasSeparator = true;
-  for (let index = chars.length - 1; index >= 0; index--) {
-    const character = chars[index] as string;
-    const isDigitSign = character === OPTIONAL_DIGIT || isDecimalDigit(character);
-    if (isDigitSign) digitsToTheRight++;
-    else if (previousWasSeparator) dynamicError(errorCode, `A grouping separator is misplaced in '${shown}'`);
-    else separators.set(digitsToTheRight, character);
-    previousWasSeparator = !isDigitSign;
+  let digitSigns = 0;
+  for (const sign of signs) {
+    if (sign === OPTIONAL_DIGIT || isDecimalDigit(sign)) digitSigns++;
+    else separators.set(digitSigns, separator ?? sign);
   }
-  if (previousWasSeparator) dynamicError(errorCode, `'${shown}' has a grouping separator at an end`);
   return separators;
 }
 
 /** The interval of regular grouping: one separator character at every multiple of the first position below the digit count. */
 function regularIntervalOf(separators: ReadonlyMap<number, string>, digitSigns: number): number | undefined {
   if (separators.size === 0 || new Set(separators.values()).size > 1) return undefined;
-  const interval = Math.min(...separators.keys());
+  // Read from the right, the first separator is the nearest the end of the digits.
+  const interval = separators.keys().next().value as number;
   for (const position of separators.keys()) if (position % interval !== 0) return undefined;
   for (let position = interval; position < digitSigns; position += interval)
     if (!separators.has(position)) return undefined;
@@ -77,12 +79,12 @@ export function parseDigitPattern(token: string, errorCode: string, shown = toke
   const zero = familyZero(digits[0] as string);
   if (digits.some((digit) => familyZero(digit) !== zero))
     dynamicError(errorCode, `'${shown}' mixes digits of different families`);
-  const firstMandatory = chars.findIndex((character) => isDecimalDigit(character));
-  if (chars.includes(OPTIONAL_DIGIT, firstMandatory))
+  if (/\p{Nd}[^\p{Nd}#]*#/u.test(token))
     dynamicError(errorCode, `'${shown}' has optional digits on the wrong side of mandatory ones`);
-  const separators = readSeparators(chars, errorCode, shown);
-  const digitSigns = digits.length + chars.filter((character) => character === OPTIONAL_DIGIT).length;
-  return digitPattern(zero, digits.length, digitSigns, separators);
+  if (MISPLACED_SEPARATOR.test(token)) dynamicError(errorCode, `A grouping separator is misplaced in '${shown}'`);
+  if (LEADING_SEPARATOR.test(token)) dynamicError(errorCode, `'${shown}' has a grouping separator at an end`);
+  const separators = separatorsOf(chars.toReversed());
+  return digitPattern(zero, digits.length, chars.length - separators.size, separators);
 }
 
 /** A digit pattern from its parts, its regular grouping interval worked out. */
@@ -97,15 +99,17 @@ export function digitPattern(
 
 /** The digits before and after the point of a non-negative decimal, without leading or trailing zeros. */
 export function decimalDigits(value: Decimal): { integer: string; fraction: string } {
-  const [integer = '', fraction = ''] = value.toString().split('.');
-  return { integer: integer === '0' ? '' : integer, fraction };
+  const { scale } = value;
+  const digits = value.isZero() ? '' : value.digits.toString();
+  if (scale === 0) return { integer: digits, fraction: '' };
+  return { integer: digits.slice(0, -scale), fraction: digits.slice(-scale).padStart(scale, '0') };
 }
 
-/** The separator a pattern puts at a position, counted in digits from the right, if any. */
-function separatorAt(pattern: DigitPattern, position: number): string | undefined {
-  const interval = pattern.regularInterval;
-  if (interval !== undefined) return position % interval === 0 ? pattern.separators.get(interval) : undefined;
-  return pattern.separators.get(position);
+/** The separator a pattern puts at a position, counted in digits from the point; '' for none, as at the point itself. */
+function separatorAt({ separators, regularInterval }: DigitPattern, position: number): string {
+  if (position === 0) return '';
+  if (regularInterval !== undefined && position % regularInterval !== 0) return '';
+  return separators.get(regularInterval ?? position) ?? '';
 }
 
 /**
@@ -117,11 +121,24 @@ function separatorAt(pattern: DigitPattern, position: number): string | undefine
  */
 export function formatDigits(digits: string, pattern: DigitPattern, minimumDigits = pattern.mandatoryDigits): string {
   const padded = inFamily(digits.padStart(minimumDigits, '0'), pattern.zero);
+  if (pattern.separators.size === 0) return padded;
   const chars = characters(padded);
   let written = '';
-  for (let position = 0; position < chars.length; position++) {
-    const separator = position > 0 ? separatorAt(pattern, position) : undefined;
-    written = `${chars[chars.length - 1 - position] as string}${separator ?? ''}${written}`;
-  }
+  for (let position = 0; position < chars.length; position++)
+    written = `${chars[chars.length - 1 - position] as string}${separatorAt(pattern, position)}${written}`;
+  return written;
+}
+
+/** A fraction's digit pattern, read from the right of its presentation, as `formatFraction` writes by it. */
+export function parseFractionPattern(presentation: string, errorCode: string): DigitPattern {
+  return parseDigitPattern(characters(presentation).toReversed().join(''), errorCode, presentation);
+}
+
+/** Fraction digits written by a pattern counted from the point, padded with zeros on the right to `minimumDigits`. */
+export function formatFraction(digits: string, pattern: DigitPattern, minimumDigits = pattern.mandatoryDigits): string {
+  const padded = inFamily(digits.padEnd(minimumDigits, '0'), pattern.zero);
+  if (pattern.separators.size === 0) return padded;
+  let written = '';
+  for (const [position, digit] of characters(padded).entries()) written += separatorAt(pattern, position) + digit;
   return written;
 }

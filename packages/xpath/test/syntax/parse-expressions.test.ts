@@ -49,7 +49,7 @@ describe('operators', () => {
     expect(explicit('--1')).toBe('-(-1)');
     expect(explicit('+-$a')).toBe('+(-$a)');
     expect(explicit('-$a!$b')).toBe('-($a ! $b)');
-    expect(explicit('-1 => abs()')).toBe('(-1) => abs()');
+    expect(explicit('-1 => abs()')).toBe('abs((-1))');
     expect(explicit('1 - -1')).toBe('1 - (-1)');
   });
 
@@ -68,11 +68,11 @@ describe('operators', () => {
     expect(parseCodeOf('$a instance of xs:integer * 2')).toBe('XPST0003');
   });
 
-  it('read arrows to named functions, variables and parenthesized expressions', () => {
-    expect(explicit('$a => f(1) => g()')).toBe('($a => f(1)) => g()');
-    expect(explicit('$a => $f(?)')).toBe('$a => ($f)(?)');
-    expect(explicit('$a => (f#2)(1)')).toBe('$a => (f#2)(1)');
-    expect(explicit('$a => Q{u}f()')).toBe('$a => Q{u}f()');
+  it('read arrows to named functions, variables and parenthesized expressions as calls with the operand first', () => {
+    expect(explicit('$a => f(1) => g()')).toBe('g(f($a, 1))');
+    expect(explicit('$a => $f(?)')).toBe('$f($a, ?)');
+    expect(explicit('$a => (f#2)(1)')).toBe('f#2($a, 1)');
+    expect(explicit('$a => Q{u}f()')).toBe('Q{u}f($a)');
     expect(parseErrorOf('$a => 1()')?.message).toBe(
       'XPST0003: Expected a function name, a variable or a parenthesized expression after "=>", but found "1" at line 1, column 7'
     );

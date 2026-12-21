@@ -1,27 +1,28 @@
-import { XdmAtomicValue, type XdmValue } from '@exemplarjs/xdm';
-import { Expression } from '@/expressions/expression';
+import type { XdmValue } from '@exemplarjs/xdm';
+import { errorAt } from '@/api/xpath-exception';
+import { BinaryExpression, type Expression } from '@/expressions/expression';
+import { stringResult } from '@/functions/core/values';
 import { atomizeOptional } from '@/runtime/atomization';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { stringValueOf } from '@/runtime/plain-values';
-import { ONE_STRING } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 
 /** `a || b`: the operands' strings joined, each atomized to at most one value and the empty sequence as the empty string. */
-export class StringConcatenation extends Expression {
-  readonly #left: Expression;
-  readonly #right: Expression;
-
+export class StringConcatenation extends BinaryExpression {
   constructor(left: Expression, right: Expression) {
-    super(ONE_STRING, left.reads | right.reads);
-    this.#left = left;
-    this.#right = right;
+    super(StaticTypes.ONE_STRING, left, right);
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    return [XdmAtomicValue.string(this.evaluateAsString(context))];
+    return stringResult(this.evaluateAsString(context));
   }
 
   override evaluateAsString(context: DynamicContext): string {
-    return this.#textOf(this.#left, context) + this.#textOf(this.#right, context);
+    try {
+      return this.#textOf(this.left, context) + this.#textOf(this.right, context);
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 
   /** One operand as a string. */

@@ -1,6 +1,10 @@
-import { type CastOptions, type ComparisonOperator as ValueOperator, isIntegerType } from '@exemplarjs/xdm';
+import {
+  type AtomicType,
+  type ComparisonOperator as ValueOperator,
+  isIntegerType,
+  isNumericType,
+} from '@exemplarjs/xdm';
 import { isStringLike, isTextType } from '@exemplarjs/xdm/internal';
-import { IfExpression } from '@/expressions/control/if-expression';
 import type { Expression } from '@/expressions/expression';
 import { CountCall } from '@/expressions/functions/count-call';
 import { FilterExpression } from '@/expressions/navigation/filter-expression';
@@ -9,31 +13,26 @@ import { ArithmeticExpression } from '@/expressions/operators/arithmetic-express
 import { CompatibleArithmetic } from '@/expressions/operators/compatible-arithmetic';
 import { CompatibleUnary } from '@/expressions/operators/compatible-unary';
 import { CountComparison } from '@/expressions/operators/count-comparison';
-import { GeneralComparison } from '@/expressions/operators/general-comparison';
-import { LogicalExpression } from '@/expressions/operators/logical-expression';
+import { type ComparisonOperands, GeneralComparison } from '@/expressions/operators/general-comparison';
 import { NodeComparison } from '@/expressions/operators/node-comparison';
 import { NodeStringComparison } from '@/expressions/operators/node-string-comparison';
 import { NodeValueComparison } from '@/expressions/operators/node-value-comparison';
+import { NumberValueComparison } from '@/expressions/operators/number-value-comparison';
 import { RangeComparison } from '@/expressions/operators/range-comparison';
 import { RangeExpression } from '@/expressions/operators/range-expression';
-import { SetOperation } from '@/expressions/operators/set-operation';
 import { SimpleMap } from '@/expressions/operators/simple-map';
-import { StringConcatenation } from '@/expressions/operators/string-concatenation';
 import { StringValueComparison } from '@/expressions/operators/string-value-comparison';
 import { UnaryExpression } from '@/expressions/operators/unary-expression';
 import { ValueComparison } from '@/expressions/operators/value-comparison';
 import { Literal } from '@/expressions/values/literal';
 import { castOptions } from '@/runtime/casts';
 import { READS_NOTHING } from '@/runtime/dynamic-context';
+import { GeneralComparer, WRITTEN_ON_LEFT, WRITTEN_ON_RIGHT } from '@/runtime/general-comparison';
 import type {
   ArithmeticSyntax,
   ComparisonSyntax,
-  IfSyntax,
-  LogicalSyntax,
   RangeSyntax,
-  SetOperationSyntax,
   SimpleMapSyntax,
-  StringConcatenationSyntax,
   UnarySyntax,
 } from '@/syntax/syntax-tree';
 import { withCardinality } from '@/types/static-type';
@@ -51,7 +50,7 @@ const GENERAL_TO_VALUE: Readonly<Record<string, ValueOperator>> = {
 };
 
 /** Each operator as a comparison reads it with its operands the other way round. */
-const FLIPPED: Readonly<Record<ValueOperator, ValueOperator>> = {
+const CONVERSE_OPERATORS: Readonly<Record<ValueOperator, ValueOperator>> = {
   eq: 'eq',
   ne: 'ne',
   lt: 'gt',
@@ -59,10 +58,6 @@ const FLIPPED: Readonly<Record<ValueOperator, ValueOperator>> = {
   gt: 'lt',
   ge: 'le',
 };
-
-/** Which side of its operator an operand of a comparison is written on, as its errors name the operands' types in order. */
-const WRITTEN_ON_LEFT = true;
-const WRITTEN_ON_RIGHT = false;
 
 /** The most a count is compared with for it to be counted only so far. */
 const MAXIMUM_BOUND = 1000;
@@ -74,103 +69,115 @@ function smallInteger(expression: Expression): number | undefined {
   return integer >= 0 && integer <= MAXIMUM_BOUND ? integer : undefined;
 }
 
-/** `count(X)` compared with a small literal integer, either way round, as a count that stops when the answer is known; undefined for any other operands. */
-function buildCountComparison(left: Expression, right: Expression, operator: ValueOperator): Expression | undefined {
-  const leftBound = smallInteger(left);
-  const rightBound = smallInteger(right);
-  if (left instanceof CountCall && rightBound !== undefined)
-    return new CountComparison(left.counted, operator, rightBound);
-  if (right instanceof CountCall && leftBound !== undefined)
-    return new CountComparison(right.counted, FLIPPED[operator], leftBound);
-  return undefined;
-}
-
 /** Whether an expression reads nothing of the focus and gives nodes or text, which nodes are compared with as strings, as `'a'` and `$person/@id` do. */
 function isInvariantText({ type, reads }: Expression): boolean {
   if (reads !== READS_NOTHING) return false;
   return type.items === 'nodes' || (type.atomicType !== undefined && isStringLike(type.atomicType));
 }
 
-/** A general comparison of nodes with nodes or text that read nothing of the focus, either way round; undefined for any other operands. */
-function buildNodeStringComparison(
-  left: Expression,
-  right: Expression,
-  operator: ValueOperator
-): Expression | undefined {
-  if (left.type.items === 'nodes' && isInvariantText(right)) return new NodeStringComparison(left, operator, right);
-  if (right.type.items === 'nodes' && isInvariantText(left))
-    return new NodeStringComparison(right, FLIPPED[operator], left);
-  return undefined;
+/** Whether an expression gives only nodes or only text values, which XPath 1.0 compatibility mode compares as any comparison does. */
+function comparesAsText({ type: { items, atomicType } }: Expression): boolean {
+  return items === 'nodes' || (atomicType !== undefined && isTextType(atomicType));
 }
 
-/** A general comparison of nodes with any other value that reads nothing of the focus, either way round; undefined for any other operands. */
-function buildNodeValueComparison(
-  left: Expression,
-  right: Expression,
-  operator: ValueOperator,
-  casts: CastOptions
-): Expression | undefined {
-  if (left.type.items === 'nodes' && right.reads === READS_NOTHING)
-    return new NodeValueComparison(left, operator, right, casts, WRITTEN_ON_LEFT);
-  if (right.type.items === 'nodes' && left.reads === READS_NOTHING)
-    return new NodeValueComparison(right, operator, left, casts, WRITTEN_ON_RIGHT);
-  return undefined;
+/** Whether a general comparison in XPath 1.0 compatibility mode needs that mode's rules: any but `=` and `!=` between text. */
+function needsCompatibleRules(left: Expression, right: Expression, operator: ValueOperator): boolean {
+  return (operator !== 'eq' && operator !== 'ne') || !comparesAsText(left) || !comparesAsText(right);
 }
 
-/** Whether an expression gives at most one string or untyped value, which is compared as text. */
-function givesOneTextValue({ type: { cardinality, atomicType } }: Expression): boolean {
-  return cardinality !== 'many' && atomicType !== undefined && isTextType(atomicType);
+/** Whether an expression gives at most one atomic value of a type a test accepts. */
+function atMostOneAtomic(
+  { type: { cardinality, atomicType } }: Expression,
+  accepts: (type: AtomicType) => boolean
+): boolean {
+  return cardinality !== 'many' && atomicType !== undefined && accepts(atomicType);
 }
 
-/** A general comparison of one string with any value that reads nothing of the focus, either way round; undefined for any other operands. */
-function buildStringValueComparison(
-  left: Expression,
-  right: Expression,
-  operator: ValueOperator,
-  casts: CastOptions
-): Expression | undefined {
-  if (givesOneTextValue(left) && right.reads === READS_NOTHING)
-    return new StringValueComparison(left, operator, right, casts, WRITTEN_ON_LEFT);
-  if (givesOneTextValue(right) && left.reads === READS_NOTHING)
-    return new StringValueComparison(right, operator, left, casts, WRITTEN_ON_RIGHT);
-  return undefined;
+/** Builds a form of general comparison for the operands it serves; undefined for any other. */
+type ComparisonBuilder = (operands: ComparisonOperands, comparer: GeneralComparer) => Expression | undefined;
+
+/** Any value with a range, but by XPath 1.0 compatibility mode's rules. */
+const buildRangeComparison: ComparisonBuilder = ({ operand, value, operator }, { isCompatible }) =>
+  !isCompatible && value instanceof RangeExpression ? new RangeComparison(operand, operator, value) : undefined;
+
+/** `count(X)` with a small literal integer, as a count that stops when the answer is known. */
+function buildCountComparison({ operand, value, operator }: ComparisonOperands): Expression | undefined {
+  const bound = smallInteger(value);
+  if (!(operand instanceof CountCall) || bound === undefined) return undefined;
+  return new CountComparison(operand.counted, operator, bound);
 }
 
-/** Builds a comparison: general ones, and a count compared with a literal by any operator that compares values. */
+/** Nodes with nodes or text that read nothing of the focus, but by XPath 1.0 compatibility mode's rules. */
+const buildNodeStringComparison: ComparisonBuilder = (operands, comparer) =>
+  !comparer.isCompatible && operands.operand.type.items === 'nodes' && isInvariantText(operands.value)
+    ? new NodeStringComparison(operands, comparer)
+    : undefined;
+
+/** Nodes with any other value that reads nothing of the focus, but by XPath 1.0 compatibility mode's rules. */
+const buildNodeValueComparison: ComparisonBuilder = (operands, comparer) =>
+  !comparer.isCompatible && operands.operand.type.items === 'nodes' && operands.value.reads === READS_NOTHING
+    ? new NodeValueComparison(operands, comparer)
+    : undefined;
+
+/**
+ * One string or untyped value with any value that reads nothing of the focus, but for ordering by XPath 1.0
+ * compatibility mode's rules, which compare as numbers.
+ */
+const buildStringValueComparison: ComparisonBuilder = (operands, comparer) => {
+  const { operand, value, operator } = operands;
+  const ordersAsNumbers = comparer.isCompatible && operator !== 'eq' && operator !== 'ne';
+  return !ordersAsNumbers && atMostOneAtomic(operand, isTextType) && value.reads === READS_NOTHING
+    ? new StringValueComparison(operands, comparer)
+    : undefined;
+};
+
+/** One number with any value. */
+const buildNumberValueComparison: ComparisonBuilder = (operands, comparer) =>
+  atMostOneAtomic(operands.operand, isNumericType) ? new NumberValueComparison(operands, comparer) : undefined;
+
+/** The forms of general comparison that do less than comparing every pair, each tried before those after it. */
+const COMPARISON_BUILDERS = [
+  buildRangeComparison,
+  buildCountComparison,
+  buildNodeStringComparison,
+  buildNodeValueComparison,
+  buildStringValueComparison,
+  buildNumberValueComparison,
+];
+
+/**
+ * Builds a comparison. A general one is the first form that serves its operands, either way round, or else in general;
+ * a count compared with a literal stops when the answer is known by any operator that compares values.
+ */
 export function buildComparison(syntax: ComparisonSyntax, context: BuildContext): Expression {
   const { operator } = syntax;
   const left = build(syntax.left, context);
   const right = build(syntax.right, context);
   if (operator === 'is' || operator === '<<' || operator === '>>') return new NodeComparison(left, operator, right);
+  const { xpath10Compatible, evaluationContext } = context.staticContext;
+  const compareStrings = evaluationContext.defaultCollation.compare;
   const general = GENERAL_TO_VALUE[operator];
-  const { xpath10Compatible } = context.staticContext;
-  const casts = castOptions(context.staticContext);
-  if (general !== undefined && xpath10Compatible)
-    return new GeneralComparison(left, right, general, casts, xpath10Compatible);
-  if (general !== undefined && right instanceof RangeExpression) return new RangeComparison(left, general, right);
-  if (general !== undefined && left instanceof RangeExpression)
-    return new RangeComparison(right, FLIPPED[general], left);
-  const counted = buildCountComparison(left, right, general ?? (operator as ValueOperator));
-  if (counted !== undefined) return counted;
-  if (general === undefined) return new ValueComparison(left, operator as ValueOperator, right);
-  const withText =
-    buildNodeStringComparison(left, right, general) ??
-    buildNodeValueComparison(left, right, general, casts) ??
-    buildStringValueComparison(left, right, general, casts);
-  return withText ?? new GeneralComparison(left, right, general, casts, xpath10Compatible);
-}
-
-/** Builds `a and b` and `a or b`. */
-export function buildLogical(syntax: LogicalSyntax, context: BuildContext): Expression {
-  const left = build(syntax.left, context);
-  const right = build(syntax.right, context);
-  return new LogicalExpression(syntax.operator, left, right);
-}
-
-/** Builds `if (condition) then a else b`. */
-export function buildIf(syntax: IfSyntax, context: BuildContext): Expression {
-  const condition = build(syntax.condition, context);
-  return new IfExpression(condition, build(syntax.thenExpression, context), build(syntax.elseExpression, context));
+  const valueOperator = general ?? (operator as ValueOperator);
+  const written = { operand: left, value: right, operator: valueOperator, operandOnLeft: WRITTEN_ON_LEFT };
+  const converse = {
+    operand: right,
+    value: left,
+    operator: CONVERSE_OPERATORS[valueOperator],
+    operandOnLeft: WRITTEN_ON_RIGHT,
+  };
+  if (general === undefined)
+    return (
+      buildCountComparison(written) ??
+      buildCountComparison(converse) ??
+      new ValueComparison(left, valueOperator, right, compareStrings)
+    );
+  const isCompatible = xpath10Compatible && needsCompatibleRules(left, right, general);
+  const comparer = new GeneralComparer(general, castOptions(evaluationContext), isCompatible, compareStrings);
+  for (const buildSpecialized of COMPARISON_BUILDERS) {
+    const comparison = buildSpecialized(written, comparer) ?? buildSpecialized(converse, comparer);
+    if (comparison !== undefined) return comparison;
+  }
+  return new GeneralComparison(written, comparer);
 }
 
 /** Builds `a + b` and the other arithmetic operators. */
@@ -197,16 +204,6 @@ export function buildRange(syntax: RangeSyntax, context: BuildContext): Expressi
   const [from, to] = [build(syntax.left, context), build(syntax.right, context)];
   if (context.staticContext.xpath10Compatible) return new RangeExpression(firstItemOf(from), firstItemOf(to));
   return new RangeExpression(from, to);
-}
-
-/** Builds `a || b`. */
-export function buildStringConcatenation(syntax: StringConcatenationSyntax, context: BuildContext): Expression {
-  return new StringConcatenation(build(syntax.left, context), build(syntax.right, context));
-}
-
-/** Builds `a union b`, `a intersect b` and `a except b`. */
-export function buildSetOperation(syntax: SetOperationSyntax, context: BuildContext): Expression {
-  return new SetOperation(build(syntax.left, context), syntax.operator, build(syntax.right, context));
 }
 
 /** Builds `a ! b`: `b` is built with an item of `a` as its focus. */

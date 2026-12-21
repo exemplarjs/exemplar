@@ -1,8 +1,23 @@
 import { XPathErrorCode, xdmError } from '@/errors';
-import { absoluteDecimal, type Decimal } from '@/numeric/decimal';
+import { absoluteDecimal, Decimal } from '@/numeric/decimal';
 import { type AtomicType, type DurationKind, isDurationType } from '@/types/built-in-types';
-import { invalidValue, parseDurationParts } from './date-time-lexical.ts';
-import { MINUTE_IN_SECONDS, MONTHS_PER_YEAR, safeCount, SECONDS_PER_DAY, splitSeconds } from './gregorian.ts';
+import { invalidValue } from './date-time-lexical.ts';
+import {
+  MINUTE_IN_SECONDS,
+  MONTHS_PER_YEAR,
+  safeCount,
+  SECONDS_PER_DAY,
+  SECONDS_PER_HOUR,
+  SECONDS_PER_MINUTE,
+  splitSeconds,
+} from './gregorian.ts';
+
+/** The parts of `xs:duration`'s lexical form (XML Schema 1.1 Part 2, §3.3.6.2), as regular expression source; seconds need digits on both sides of a point, as the spec's expression says. */
+const DURATION_DATE = String.raw`(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?`;
+const DURATION_TIME = String.raw`(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?`;
+
+/** The lexical form of `xs:duration`: a sign, then years, months and days, then a time. */
+const DURATION = new RegExp(`^(-)?P${DURATION_DATE}${DURATION_TIME}$`);
 
 /** One part of a duration's canonical form, such as `3D`; empty when the part is zero. */
 function part(value: number | bigint, designator: string): string {
@@ -55,10 +70,9 @@ export class Duration<K extends DurationKind = DurationKind> {
 
   /** The duration a lexical form names, such as `'P1DT2H'` as `XS.dayTimeDuration`; FORG0001 when it is not one. */
   static parse<K extends DurationKind>(text: string, type: AtomicType<K>): Duration<K> {
-    const kind = type.name.localName as K;
-    const parts = parseDurationParts(text, kind);
-    if (parts === undefined) return invalidValue(kind, `cannot be read from ${JSON.stringify(text)}`);
-    return new Duration(type, parts.months, parts.seconds);
+    return (
+      parseDuration(text, type) ?? invalidValue(type.name.localName, `cannot be read from ${JSON.stringify(text)}`)
+    );
   }
 
   /** The kind of duration, the type's local name, such as `dayTimeDuration`. */
@@ -121,4 +135,26 @@ export class Duration<K extends DurationKind = DurationKind> {
     const sign = this.sign < 0 ? '-' : '';
     return time === '' ? `${sign}P${date}` : `${sign}P${date}T${time}`;
   }
+}
+
+/**
+ * The duration of a type a lexical form such as `-P1Y2MT3.5S` names, or undefined when the text is not one of the
+ * type: at least one part, a `T` only before a time part, and for `xs:yearMonthDuration` and `xs:dayTimeDuration` only
+ * their own parts.
+ */
+export function parseDuration<K extends DurationKind>(text: string, type: AtomicType<K>): Duration<K> | undefined {
+  const match = DURATION.exec(text);
+  if (match === null || text.endsWith('T') || text.endsWith('P')) return undefined;
+  const [, minus, years, months, days, hours, minutes, seconds] = match;
+  const kind = type.name.localName;
+  const hasMonths = years !== undefined || months !== undefined;
+  const hasSeconds = days !== undefined || hours !== undefined || minutes !== undefined || seconds !== undefined;
+  if ((hasMonths && kind === 'dayTimeDuration') || (hasSeconds && kind === 'yearMonthDuration')) return undefined;
+  const wholeSeconds =
+    BigInt(days ?? 0) * BigInt(SECONDS_PER_DAY) +
+    BigInt(hours ?? 0) * BigInt(SECONDS_PER_HOUR) +
+    BigInt(minutes ?? 0) * BigInt(SECONDS_PER_MINUTE);
+  const total = Decimal.of(wholeSeconds).add(Decimal.from(seconds ?? '0'));
+  const monthCount = safeCount(BigInt(years ?? 0) * BigInt(MONTHS_PER_YEAR) + BigInt(months ?? 0), 'months');
+  return minus === undefined ? new Duration(type, monthCount, total) : new Duration(type, -monthCount, total.negate());
 }

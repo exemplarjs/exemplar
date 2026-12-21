@@ -1,12 +1,13 @@
 import { Occurrence } from '@exemplarjs/xdm';
 import { collapseWhitespace, isNcName } from '@exemplarjs/xml/internal';
-import { XPathErrorCode, xpathError } from '@/api/xpath-exception';
+import { XPathErrorCode } from '@/api/xpath-exception';
 import type {
   AtomicOrUnionTypeSyntax,
-  ElementTestSyntax,
+  DocumentTestSyntax,
+  ElementOrAttributeTestSyntax,
   ItemTypeSyntax,
   KindTestSyntax,
-  SchemaElementTestSyntax,
+  SchemaTestSyntax,
   SequenceTypeSyntax,
   SingleTypeSyntax,
   UnresolvedName,
@@ -15,23 +16,17 @@ import type { TokenStream } from './token-stream.ts';
 import { TokenKind } from './tokens.ts';
 
 /** The occurrence indicators, by symbol. */
-const OCCURRENCES: ReadonlyMap<string, Occurrence> = new Map([
-  ['?', Occurrence.ZERO_OR_ONE],
-  ['*', Occurrence.ZERO_OR_MORE],
-  ['+', Occurrence.ONE_OR_MORE],
-]);
+const OCCURRENCES: ReadonlyMap<string, Occurrence> = new Map(
+  Object.entries({ '?': Occurrence.ZERO_OR_ONE, '*': Occurrence.ZERO_OR_MORE, '+': Occurrence.ONE_OR_MORE })
+);
 
 /**
  * Parses a sequence type, such as `xs:integer*` or `empty-sequence()`. An occurrence indicator
  * that follows binds to the type, so `4 treat as item() + - 5` subtracts 5 from `4 treat as item()+`.
  */
 export function parseSequenceType(tokens: TokenStream): SequenceTypeSyntax {
+  if (tokens.atKeywordThen('empty-sequence', '(')) return parseEmptyTest(tokens, 'empty-sequence-type');
   const start = tokens.start;
-  if (tokens.atKeywordThen('empty-sequence', '(')) {
-    tokens.takeOpening();
-    tokens.expectSymbol(')');
-    return { kind: 'empty-sequence-type', start, end: tokens.end };
-  }
   const itemType = parseItemType(tokens);
   const symbol = tokens.peek();
   const occurrence = symbol.kind === TokenKind.SYMBOL ? OCCURRENCES.get(symbol.text) : undefined;
@@ -75,11 +70,12 @@ function parseAtomicOrUnionType(tokens: TokenStream): AtomicOrUnionTypeSyntax {
   return { kind: 'atomic-or-union-type', name, start, end: tokens.end };
 }
 
-/** Parses a test written as a keyword and `()`, such as `item()` or `text()`. */
-function parseEmptyTest<
-  Kind extends 'any-item-test' | 'any-kind-test' | 'comment-test' | 'text-test' | 'namespace-node-test',
->(tokens: TokenStream, kind: Kind): { kind: Kind; start: number; end: number } {
-  const start = tokens.takeOpening();
+/** Parses a test written as a keyword and `()`, such as `item()`, `text()` or `empty-sequence()`. */
+function parseEmptyTest<Kind extends string>(
+  tokens: TokenStream,
+  kind: Kind
+): { kind: Kind; start: number; end: number } {
+  const start = tokens.expectOpening();
   tokens.expectSymbol(')');
   return { kind, start, end: tokens.end };
 }
@@ -93,7 +89,7 @@ function takeWildcard(tokens: TokenStream): boolean {
 
 /** Parses `function(*)` or `function(types) as type`. */
 function parseFunctionTest(tokens: TokenStream): ItemTypeSyntax {
-  const start = tokens.takeOpening();
+  const start = tokens.expectOpening();
   if (takeWildcard(tokens)) return { kind: 'any-function-test', start, end: tokens.end };
   const parameterTypes = tokens.listUntil(')', parseSequenceType);
   tokens.expectKeyword('as');
@@ -103,7 +99,7 @@ function parseFunctionTest(tokens: TokenStream): ItemTypeSyntax {
 
 /** Parses `map(*)` or `map(key-type, value-type)`. */
 function parseMapTest(tokens: TokenStream): ItemTypeSyntax {
-  const start = tokens.takeOpening();
+  const start = tokens.expectOpening();
   if (takeWildcard(tokens)) return { kind: 'any-map-test', start, end: tokens.end };
   const keyType = parseAtomicOrUnionType(tokens);
   tokens.expectSymbol(',');
@@ -114,25 +110,25 @@ function parseMapTest(tokens: TokenStream): ItemTypeSyntax {
 
 /** Parses `array(*)` or `array(member-type)`. */
 function parseArrayTest(tokens: TokenStream): ItemTypeSyntax {
-  const start = tokens.takeOpening();
+  const start = tokens.expectOpening();
   if (takeWildcard(tokens)) return { kind: 'any-array-test', start, end: tokens.end };
   const memberType = parseSequenceType(tokens);
   tokens.expectSymbol(')');
   return { kind: 'typed-array-test', memberType, start, end: tokens.end };
 }
 
+/** Parses one kind of kind test at its name. */
+type KindTestParser = (tokens: TokenStream) => KindTestSyntax;
+
 /** The parser of each kind test, by its name, such as `element` in `element(title)`. */
-const KIND_TEST_PARSERS: ReadonlyMap<string, (tokens: TokenStream) => KindTestSyntax> = new Map<
-  string,
-  (tokens: TokenStream) => KindTestSyntax
->([
+const KIND_TEST_PARSERS = new Map<string, KindTestParser>([
   ['node', (tokens) => parseEmptyTest(tokens, 'any-kind-test')],
   ['text', (tokens) => parseEmptyTest(tokens, 'text-test')],
   ['comment', (tokens) => parseEmptyTest(tokens, 'comment-test')],
   ['namespace-node', (tokens) => parseEmptyTest(tokens, 'namespace-node-test')],
   ['document-node', parseDocumentTest],
-  ['element', parseElementTest],
-  ['attribute', parseAttributeTest],
+  ['element', parseElementOrAttributeTest],
+  ['attribute', parseElementOrAttributeTest],
   ['schema-element', parseSchemaTest],
   ['schema-attribute', parseSchemaTest],
   ['processing-instruction', parseProcessingInstructionTest],
@@ -140,66 +136,44 @@ const KIND_TEST_PARSERS: ReadonlyMap<string, (tokens: TokenStream) => KindTestSy
 
 /** Parses a kind test, such as `element(title)` or `processing-instruction()`, at its name. */
 export function parseKindTest(tokens: TokenStream): KindTestSyntax {
-  return (KIND_TEST_PARSERS.get(tokens.peek().localName) as (tokens: TokenStream) => KindTestSyntax)(tokens);
+  return (KIND_TEST_PARSERS.get(tokens.peek().localName) as KindTestParser)(tokens);
 }
 
 /** Parses `document-node()`, `document-node(element(...))` or `document-node(schema-element(...))`. */
 function parseDocumentTest(tokens: TokenStream): KindTestSyntax {
-  const start = tokens.takeOpening();
-  let elementTest: ElementTestSyntax | SchemaElementTestSyntax | undefined;
-  if (tokens.atKeywordThen('element', '(')) elementTest = parseElementTest(tokens);
-  else if (tokens.atKeywordThen('schema-element', '('))
-    elementTest = parseSchemaTest(tokens) as SchemaElementTestSyntax;
+  const start = tokens.expectOpening();
+  let elementTest: DocumentTestSyntax['elementTest'];
+  if (tokens.atKeywordThen('element', '(')) elementTest = parseElementOrAttributeTest(tokens);
+  else if (tokens.atKeywordThen('schema-element', '(')) elementTest = parseSchemaTest(tokens);
   tokens.expectSymbol(')');
   return { kind: 'document-test', elementTest, start, end: tokens.end };
 }
 
-/** Parses the name of an element or attribute test, or undefined for `*`. */
-function parseNameOrWildcard(tokens: TokenStream): UnresolvedName | undefined {
-  return tokens.takeSymbol('*') ? undefined : tokens.expectName('a name or "*"');
-}
-
-/** The parts of an element or attribute test: its start, its name or undefined for any, its type, and a `?` after it. */
-interface NodeTestParts {
-  readonly start: number;
-  readonly name: UnresolvedName | undefined;
-  readonly typeName: UnresolvedName | undefined;
-  readonly nillable: boolean;
-}
-
-/** Parses an element or attribute test up to its `)`, taking a `?` after the type only for an element. */
-function parseNodeTestParts(tokens: TokenStream, allowsNillable: boolean): NodeTestParts {
-  const start = tokens.takeOpening();
+/**
+ * Parses `element()`, `element(name)`, `element(name, type)` or `element(name, type?)`, and the same forms of
+ * `attribute`, which takes no `?` after its type.
+ */
+function parseElementOrAttributeTest(tokens: TokenStream): ElementOrAttributeTestSyntax {
+  const isElement = tokens.peek().localName === 'element';
+  const start = tokens.expectOpening();
   let name: UnresolvedName | undefined;
   let typeName: UnresolvedName | undefined;
   let nillable = false;
   if (!tokens.atSymbol(')')) {
-    name = parseNameOrWildcard(tokens);
+    name = tokens.takeSymbol('*') ? undefined : tokens.expectName('a name or "*"');
     if (tokens.takeSymbol(',')) {
       typeName = tokens.expectName('a type');
-      nillable = allowsNillable && tokens.takeSymbol('?');
+      nillable = isElement && tokens.takeSymbol('?');
     }
   }
   tokens.expectSymbol(')');
-  return { start, name, typeName, nillable };
-}
-
-/** Parses `element()`, `element(name)`, `element(name, type)` or `element(name, type?)`. */
-function parseElementTest(tokens: TokenStream): ElementTestSyntax {
-  const { start, name, typeName, nillable } = parseNodeTestParts(tokens, true);
-  return { kind: 'element-test', name, typeName, nillable, start, end: tokens.end };
-}
-
-/** Parses `attribute()`, `attribute(name)` or `attribute(name, type)`. */
-function parseAttributeTest(tokens: TokenStream): KindTestSyntax {
-  const { start, name, typeName } = parseNodeTestParts(tokens, false);
-  return { kind: 'attribute-test', name, typeName, start, end: tokens.end };
+  return { kind: isElement ? 'element-test' : 'attribute-test', name, typeName, nillable, start, end: tokens.end };
 }
 
 /** Parses `schema-element(name)` or `schema-attribute(name)`. */
-function parseSchemaTest(tokens: TokenStream): KindTestSyntax {
+function parseSchemaTest(tokens: TokenStream): SchemaTestSyntax {
   const kind = tokens.peek().localName === 'schema-element' ? 'schema-element-test' : 'schema-attribute-test';
-  const start = tokens.takeOpening();
+  const start = tokens.expectOpening();
   const name = tokens.expectName();
   tokens.expectSymbol(')');
   return { kind, name, start, end: tokens.end };
@@ -210,19 +184,13 @@ function parseSchemaTest(tokens: TokenStream): KindTestSyntax {
  * whitespace-normalized and must then be a name without a colon, or the test raises XPTY0004.
  */
 function parseProcessingInstructionTest(tokens: TokenStream): KindTestSyntax {
-  const start = tokens.takeOpening();
+  const start = tokens.expectOpening();
   let target: string | undefined;
   const token = tokens.peek();
-  if (token.kind === TokenKind.STRING) {
-    tokens.next();
+  if (tokens.takeKind(TokenKind.STRING)) {
     target = collapseWhitespace(token.text);
     if (!isNcName(target))
-      xpathError(
-        XPathErrorCode.TYPE_MISMATCH,
-        `"${target}" is not a valid processing instruction target`,
-        token,
-        tokens.text
-      );
+      tokens.failAt(token, `"${target}" is not a valid processing instruction target`, XPathErrorCode.TYPE_MISMATCH);
   } else if (!tokens.atSymbol(')')) target = tokens.expectNcName('a target name or a string');
   tokens.expectSymbol(')');
   return { kind: 'processing-instruction-test', target, start, end: tokens.end };

@@ -49,7 +49,7 @@ export abstract class Canonicalizer {
   /** Whether this is Exclusive Canonicalization, which declares only the namespaces an element uses. */
   protected readonly isExclusive: boolean;
   /** Whether comments are kept; the forms leave them out by default. */
-  protected readonly keepsComments: boolean;
+  protected readonly retainsComments: boolean;
   /** The prefixes Exclusive Canonicalization treats inclusively, `''` for the default namespace. */
   readonly #inclusivePrefixes: ReadonlySet<string>;
   /** Whether text is put in Normalization Form C, as it is when decoded from an encoding that isn't a Unicode one. */
@@ -60,7 +60,7 @@ export abstract class Canonicalizer {
   protected constructor(method: CanonicalXMLMethod, options: CanonicalizeOptions, encoding: string | null | undefined) {
     this.method = method;
     this.isExclusive = method === 'exc-c14n';
-    this.keepsComments = options.comments ?? false;
+    this.retainsComments = options.comments ?? false;
     this.#inclusivePrefixes = new Set(
       (options.inclusivePrefixes ?? []).map((prefix) => (prefix === '#default' ? '' : prefix))
     );

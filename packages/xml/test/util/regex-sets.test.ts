@@ -53,14 +53,14 @@ describe('isBlockName and blockRanges', () => {
     ]);
   });
 
-  it('finds Unicode 17 blocks and the names XSD 1.0 used', () => {
+  it('finds Unicode 17 blocks, and the code points of the names Unicode 3.1 used (XSD 1.1 Part 2 §G.4.2.3)', () => {
     expect(blockRanges('BasicLatin')).toEqual([[0x0, 0x7f]]);
     expect(blockRanges('Greek')).toEqual([[0x3_70, 0x3_ff]]);
     expect(blockRanges('CombiningMarksforSymbols')).toEqual([[0x20_d0, 0x20_ff]]);
     expect(blockRanges('PrivateUse')).toEqual([
       [0xe0_00, 0xf8_ff],
-      [0xf_00_00, 0xf_ff_ff],
-      [0x10_00_00, 0x10_ff_ff],
+      [0xf_00_00, 0xf_ff_fd],
+      [0x10_00_00, 0x10_ff_fd],
     ]);
     expect([blockRanges('Klingon'), blockRanges('toString'), blockRanges('basiclatin')]).toEqual([
       undefined,

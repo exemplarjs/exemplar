@@ -27,28 +27,26 @@ function unsupported(operator: ArithmeticOperator, first: XdmAtomicValue, second
   );
 }
 
-/** A `xs:yearMonthDuration` result of whole months, checked against the months a duration can hold. */
-function monthsResult(months: bigint): XdmAtomicValue {
-  return uncheckedAtomicValue(
-    XS.yearMonthDuration,
-    new Duration(XS.yearMonthDuration, safeCount(months, 'months'), Decimal.ZERO)
-  );
+/** A duration's amount: its months for a year-month duration, else its seconds. */
+function amountOf(duration: Duration): Decimal {
+  return duration.kind === 'yearMonthDuration' ? Decimal.of(BigInt(duration.totalMonths)) : duration.totalSeconds;
 }
 
-/** A `xs:dayTimeDuration` result of exact seconds. */
-function secondsResult(seconds: Decimal): XdmAtomicValue {
-  return uncheckedAtomicValue(XS.dayTimeDuration, new Duration(XS.dayTimeDuration, 0, seconds));
+/** The duration of a subtype with an amount, as `amountOf` gives it: rounded to the nearest month, halves upward, or exact seconds. */
+function durationResult(type: Duration['xmlSchemaType'], amount: Decimal): XdmAtomicValue {
+  const duration =
+    type === XS.yearMonthDuration
+      ? new Duration(type, safeCount(amount.round(0, 'half-up').truncate(), 'months'), Decimal.ZERO)
+      : new Duration(type, 0, amount);
+  return uncheckedAtomicValue(type, duration);
 }
 
 /** A number multiplying or dividing a duration, as an exact decimal: FOCA0005 for NaN, undefined for an infinity. */
 function factorOf(number: XdmAtomicValue): Decimal | undefined {
   const content = number.value;
-  if (typeof content === 'number') {
-    if (Number.isNaN(content))
-      return xdmError(XPathErrorCode.NAN_NOT_ALLOWED, 'A duration cannot be multiplied or divided by NaN');
-    if (!Number.isFinite(content)) return undefined;
-  }
-  return toDecimal(number);
+  if (Number.isNaN(content))
+    return xdmError(XPathErrorCode.NAN_NOT_ALLOWED, 'A duration cannot be multiplied or divided by NaN');
+  return typeof content === 'number' && !Number.isFinite(content) ? undefined : toDecimal(number);
 }
 
 /** `ym * n`, `dt * n` and `div n`: months rounded to the nearest month, halves upward, seconds exact; FODT0002 for an infinite result. */
@@ -57,17 +55,10 @@ function scaleDuration(duration: Duration, number: XdmAtomicValue, operator: '*'
   const divide = operator === 'div';
   if (divide ? factor?.isZero() === true : factor === undefined)
     return xdmError(XPathErrorCode.DURATION_OVERFLOW, 'The duration would be infinite');
-  const months = duration.kind === 'yearMonthDuration';
   // Dividing by an infinity gives a zero duration.
-  if (factor === undefined) return months ? monthsResult(0n) : secondsResult(Decimal.ZERO);
-  const scale = (value: Decimal): Decimal => (divide ? value.divide(factor) : value.multiply(factor));
-  const scaled = scale(amountOf(duration));
-  return months ? monthsResult(scaled.round(0, 'half-up').truncate()) : secondsResult(scaled);
-}
-
-/** A duration's amount: its months for a year-month duration, else its seconds. */
-function amountOf(duration: Duration): Decimal {
-  return duration.kind === 'yearMonthDuration' ? Decimal.of(BigInt(duration.totalMonths)) : duration.totalSeconds;
+  if (factor === undefined) return durationResult(duration.xmlSchemaType, Decimal.ZERO);
+  const amount = amountOf(duration);
+  return durationResult(duration.xmlSchemaType, divide ? amount.divide(factor) : amount.multiply(factor));
 }
 
 /** Arithmetic between two durations of one subtype: `+`, `-`, and `div`, which gives their ratio as a decimal. */
@@ -78,13 +69,12 @@ function durationsArithmetic(
 ): XdmAtomicValue {
   const [left, right] = [first.value as Duration, second.value as Duration];
   if (left.kind !== right.kind || left.kind === 'duration') return unsupported(operator, first, second);
-  const months = left.kind === 'yearMonthDuration';
   const leftAmount = amountOf(left);
   const rightAmount = amountOf(right);
   if (operator === 'div') return uncheckedAtomicValue(XS.decimal, leftAmount.divide(rightAmount));
   if (operator !== '+' && operator !== '-') return unsupported(operator, first, second);
   const total = operator === '+' ? leftAmount.add(rightAmount) : leftAmount.subtract(rightAmount);
-  return months ? monthsResult(total.truncate()) : secondsResult(total);
+  return durationResult(left.xmlSchemaType, total);
 }
 
 /** A date or date and time moved by whole months: the day pinned to the last of a shorter month (XML Schema Part 2, Appendix E). */
@@ -133,7 +123,8 @@ function calendarArithmetic(
       return unsupported(operator, first, second);
     const zone = timezoneFromOption(implicitTimezone);
     const from = timelineSeconds(first.value as XMLGregorianCalendar, zone);
-    return secondsResult(from.subtract(timelineSeconds(second.value as XMLGregorianCalendar, zone)));
+    const to = timelineSeconds(second.value as XMLGregorianCalendar, zone);
+    return durationResult(XS.dayTimeDuration, from.subtract(to));
   }
   const [calendar, duration] = firstIsCalendar ? [first, second] : [second, first];
   const kind = isDurationType(duration.type) ? (duration.value as Duration).kind : 'none';

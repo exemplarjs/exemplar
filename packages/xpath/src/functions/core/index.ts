@@ -1,3 +1,4 @@
+import { COLLATION_FUNCTIONS } from '@/functions/collations/collation-functions';
 import { FunctionLibrary } from '@/functions/function-library';
 import { AGGREGATE_FUNCTIONS } from './aggregates.ts';
 import { BOOLEAN_FUNCTIONS } from './booleans.ts';
@@ -10,9 +11,9 @@ import { QNAME_FUNCTIONS } from './qnames.ts';
 import { SEQUENCE_FUNCTIONS } from './sequences.ts';
 import { STRING_FUNCTIONS } from './strings.ts';
 
-/** A library of the core functions: accessors, strings, numbers, booleans, sequences, aggregates, nodes, context, QNames, errors, URIs, and those of other languages. */
-export function coreLibrary(explainMissing?: FunctionLibrary['explainMissing']): FunctionLibrary {
-  return new FunctionLibrary(explainMissing).add(
+/** A library of the core functions: accessors, strings, numbers, booleans, sequences, aggregates, nodes, context, QNames, errors, URIs, collation keys, and those of other languages. */
+export function coreLibrary(missingFunctionHint?: FunctionLibrary['missingFunctionHint']): FunctionLibrary {
+  return new FunctionLibrary(missingFunctionHint).add(
     ...BOOLEAN_FUNCTIONS,
     ...SEQUENCE_FUNCTIONS,
     ...AGGREGATE_FUNCTIONS,
@@ -22,6 +23,7 @@ export function coreLibrary(explainMissing?: FunctionLibrary['explainMissing']):
     ...CONTEXT_FUNCTIONS,
     ...QNAME_FUNCTIONS,
     ...ERROR_AND_URI_FUNCTIONS,
-    ...OTHER_LANGUAGE_FUNCTIONS
+    ...OTHER_LANGUAGE_FUNCTIONS,
+    ...COLLATION_FUNCTIONS
   );
 }

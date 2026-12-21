@@ -262,7 +262,7 @@ class CanonicalXML extends Canonicalizer {
         break;
       }
       case COMMENT: {
-        if (this.keepsComments) this.#writeCommentOrPI(this.commentMarkup(reader.text()));
+        if (this.retainsComments) this.#writeCommentOrPI(this.commentMarkup(reader.text()));
         break;
       }
       case PROCESSING_INSTRUCTION: {

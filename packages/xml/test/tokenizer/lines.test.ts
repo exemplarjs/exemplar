@@ -102,6 +102,15 @@ describe('event locations, found after counting on', () => {
     expect(chunkedObjects).toEqual(whole);
   });
 
+  it("are found after more lone CR line ends than the engine's argument limit", () => {
+    const xml = `<a>${'\r'.repeat(300_000)}<b/></a>`;
+    const events = [...new XMLInputFactory().createEventReader(xml)];
+    expect(events.find((e) => e.type === EventType.START_ELEMENT && e.name.localName === 'b')?.location).toMatchObject({
+      line: 300_001,
+      column: 1,
+    });
+  });
+
   it('carry the system id', () => {
     const [event] = [...new XMLInputFactory().createEventReader({ text: '<a/>', systemId: 'a.xml' })].slice(1);
     expect(event?.location).toEqual({ line: 1, column: 1, offset: 0, systemId: 'a.xml' });

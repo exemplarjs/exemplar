@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { formatInteger, inLetterCase, parsePrimaryToken } from '@/functions/formatting/integer-format';
 
+/** Asks for alphabetic numbering, as the `a` modifier does. */
+const IS_ALPHABETIC = true;
+
 /** An integer as a token writes it, as a cardinal. */
 function write(value: bigint, token: string, ordinal = false): string {
   return formatInteger(value, parsePrimaryToken(token, 'FODF1310'), { ordinal });
+}
+
+/** An integer as a token writes it with the `a` modifier, which asks for alphabetic numbering. */
+function writeAlphabetic(value: bigint, token: string): string {
+  return formatInteger(value, parsePrimaryToken(token, 'FODF1310', IS_ALPHABETIC), { ordinal: false });
 }
 
 describe('primary format tokens', () => {
@@ -69,6 +77,31 @@ describe('primary format tokens', () => {
 
   it('put a minus sign before negative numbers', () => {
     expect([write(-5n, 'Ww', true), write(-85n, '1', true), write(-3n, 'I')]).toEqual(['-Fifth', '-85th', '-III']);
+  });
+
+  it('write letters from their own letter with the a modifier, so i and I are letters and not roman numerals', () => {
+    expect([1n, 4n, 9n, 18n, 19n, 27n].map((value) => writeAlphabetic(value, 'i'))).toEqual([
+      'i',
+      'l',
+      'q',
+      'z',
+      'ii',
+      'iq',
+    ]);
+    expect([writeAlphabetic(4n, 'I'), writeAlphabetic(1n, 'b'), writeAlphabetic(26n, 'b')]).toEqual(['L', 'b', 'bb']);
+    expect([16n, 17n].map((value) => writeAlphabetic(value, '\u03B9'))).toEqual(['\u03C9', '\u03B9\u03B9']);
+    expect(writeAlphabetic(2n, '\u0399')).toBe('\u039A');
+  });
+
+  it('keep words, the first letters and other tokens with the a modifier', () => {
+    expect([
+      writeAlphabetic(3n, 'w'),
+      writeAlphabetic(3n, 'Ww'),
+      writeAlphabetic(28n, 'a'),
+      writeAlphabetic(12n, '#'),
+      writeAlphabetic(0n, 'i'),
+      writeAlphabetic(-4n, 'i'),
+    ]).toEqual(['three', 'Three', 'ab', '12', '0', '-l']);
   });
 
   it('read any other token as 1', () => {

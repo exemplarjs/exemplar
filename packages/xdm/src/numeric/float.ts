@@ -1,5 +1,5 @@
 import { Radix } from '@exemplarjs/xml/internal';
-import { powerOfTen } from '@/numeric/decimal';
+import { type Decimal, powerOfTen, roundedQuotient, type RoundingMode, scientificDecimal } from '@/numeric/decimal';
 import { doubleToString, formatNumber, parseDouble } from './double.ts';
 
 /** The bits of a float's significand, the implicit leading one included. */
@@ -14,23 +14,20 @@ const LARGEST_FLOAT = 3.4028234663852886e38;
 /** The most significant digits a float needs to be read back exactly. */
 const FLOAT_DIGITS = 9;
 
-/** Decimal exponents beyond which any value overflows to infinity or underflows to zero as a float. */
-const OVERFLOW_DIGITS = 40;
-const UNDERFLOW_DIGITS = -46;
-
-/** The lexical form of `xs:float` apart from INF and NaN, with its sign, digits and exponent. */
-const FLOAT_LEXICAL = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+/** Magnitudes beyond which any value rounds to infinity or to zero as a float, well past where the rounding is close. */
+const OVERFLOW_MAGNITUDE = 1e40;
+const UNDERFLOW_MAGNITUDE = 1e-46;
 
 /** How many binary digits a positive bigint has. */
 function bitLength(value: bigint): number {
   return value.toString(Radix.BINARY).length;
 }
 
-/** The quotient, remainder and scaled denominator of a fraction scaled by 2^-exponent. */
-function scaledDivision(numerator: bigint, denominator: bigint, exponent: number): [bigint, bigint, bigint] {
-  const scaledNumerator = exponent < 0 ? numerator << BigInt(-exponent) : numerator;
-  const scaledDenominator = exponent > 0 ? denominator << BigInt(exponent) : denominator;
-  return [scaledNumerator / scaledDenominator, scaledNumerator % scaledDenominator, scaledDenominator];
+/** The quotient of a fraction scaled by 2^-exponent, rounded by a mode. */
+function scaledQuotient(numerator: bigint, denominator: bigint, exponent: number, mode: RoundingMode): bigint {
+  return exponent < 0
+    ? roundedQuotient(numerator << BigInt(-exponent), denominator, mode)
+    : roundedQuotient(numerator, denominator << BigInt(exponent), mode);
 }
 
 /**
@@ -40,11 +37,8 @@ function scaledDivision(numerator: bigint, denominator: bigint, exponent: number
 function positiveFractionToFloat(numerator: bigint, denominator: bigint): number {
   // An exponent that puts the quotient in [2^23, 2^25), one bit too many at worst, and never below 2^-149.
   let exponent = Math.max(bitLength(numerator) - bitLength(denominator) - SIGNIFICAND_BITS, SMALLEST_EXPONENT);
-  let [quotient, remainder, scaledDenominator] = scaledDivision(numerator, denominator, exponent);
-  if (quotient >= SIGNIFICAND_LIMIT)
-    [quotient, remainder, scaledDenominator] = scaledDivision(numerator, denominator, ++exponent);
-  const twiceRemainder = remainder * 2n;
-  if (twiceRemainder > scaledDenominator || (twiceRemainder === scaledDenominator && quotient % 2n === 1n)) quotient++;
+  if (scaledQuotient(numerator, denominator, exponent, 'floor') >= SIGNIFICAND_LIMIT) exponent++;
+  const quotient = scaledQuotient(numerator, denominator, exponent, 'half-even');
   const value = Number(quotient) * Radix.BINARY ** exponent;
   return value > LARGEST_FLOAT ? Number.POSITIVE_INFINITY : value;
 }
@@ -57,29 +51,23 @@ export function fractionToFloat(numerator: bigint, denominator: bigint): number 
     : positiveFractionToFloat(numerator, denominator);
 }
 
+/** The float nearest a decimal. */
+export function decimalToFloat({ digits, scale }: Decimal): number {
+  return fractionToFloat(digits, powerOfTen(scale));
+}
+
 /** The float a lexical form of `xs:float` names, rounded once to the nearest float; undefined when it is not one. */
 export function parseFloat32(text: string): number | undefined {
   // Validity, INF, NaN and values beyond any double are as for doubles.
   const asDouble = parseDouble(text);
-  if (asDouble === undefined || !Number.isFinite(asDouble)) return asDouble;
-  const [, sign = '', whole = '', fraction = '', exponentText = '0'] = FLOAT_LEXICAL.exec(text) as RegExpExecArray;
-  const digits = `${whole}${fraction}`.replace(/^0+/, '');
-  const negative = sign === '-';
-  const exponent = Number(exponentText) - fraction.length;
-  // The value lies below 10^magnitude and at or above a tenth of it.
-  const magnitude = digits.length + exponent;
-  if (digits === '' || magnitude <= UNDERFLOW_DIGITS) return negative ? -0 : 0;
-  if (magnitude > OVERFLOW_DIGITS) return negative ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
-  const significand = BigInt(digits);
-  const value =
-    exponent >= 0
-      ? fractionToFloat(significand * powerOfTen(exponent), 1n)
-      : fractionToFloat(significand, powerOfTen(-exponent));
-  return negative ? -value : value;
+  if (asDouble === undefined) return undefined;
+  const magnitude = Math.abs(asDouble);
+  const needsExactValue = magnitude > UNDERFLOW_MAGNITUDE && magnitude < OVERFLOW_MAGNITUDE;
+  return needsExactValue ? decimalToFloat(scientificDecimal(text)) : Math.fround(asDouble);
 }
 
 /** The decimals of some significant digits nearest a value: the nearest, then one unit above and below in the last digit. */
-function candidatesNear(value: number, digits: number): number[] {
+function nearestCandidates(value: number, digits: number): number[] {
   const [mantissa = '', exponent = '0'] = value.toExponential(digits - 1).split('e');
   const significand = BigInt(mantissa.replace('.', ''));
   const scale = Number(exponent) - (digits - 1);
@@ -92,7 +80,7 @@ function candidatesNear(value: number, digits: number): number[] {
  */
 export function shortestFloat(value: number): number {
   for (let digits = 1; digits < FLOAT_DIGITS; digits++) {
-    const found = candidatesNear(value, digits).find((candidate) => Math.fround(candidate) === value);
+    const found = nearestCandidates(value, digits).find((candidate) => Math.fround(candidate) === value);
     if (found !== undefined) return found;
   }
   return Number(value.toPrecision(FLOAT_DIGITS));

@@ -5,8 +5,8 @@ import { utf16 } from '@exemplarjs/test-support';
 const UTF8 = new TextEncoder();
 
 /** Concatenates byte arrays. */
-function bytes(...parts: (Uint8Array | readonly number[])[]): Uint8Array {
-  return Uint8Array.from(parts.flatMap((part) => [...part]));
+function bytes(...arrays: (Uint8Array | readonly number[])[]): Uint8Array {
+  return Uint8Array.from(arrays.flatMap((array) => [...array]));
 }
 
 describe('SAX agrees with the cursor on documents given as bytes (§4.3.3, appendix F)', () => {

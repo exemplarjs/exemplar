@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { NodeKind } from '@exemplarjs/xdm';
 import { built } from '../../helpers/build.ts';
 import { expectOutcomes } from '../../helpers/outcomes.ts';
 
@@ -28,7 +29,7 @@ describe('a sequence', () => {
     );
   });
 
-  it('evaluates an operand that may wait for a resource first, however far it is read', () => {
+  it('evaluates an operand that may be async first, however far it is read', () => {
     expectOutcomes([
       ['(1, unparsed-text("http://example.org/none.txt"))[1]', 'error FOUT1170'],
       ['(1, abs#1(-2))[1]', 'xs:integer 1'],
@@ -37,7 +38,8 @@ describe('a sequence', () => {
   });
 
   it('has the type its operands share', () => {
-    expect(built('(a, b)').type).toEqual({ items: 'nodes', cardinality: 'many' });
+    expect(built('(a, b)').type).toEqual({ items: 'nodes', cardinality: 'many', nodeKind: NodeKind.ELEMENT });
+    expect(built('(a, @b)').type).toEqual({ items: 'nodes', cardinality: 'many' });
     expect(built('(1, 2)').type.atomicType?.toString()).toBe('xs:integer');
     expect(built('(1, "a")').type).toEqual({ items: 'atomic', cardinality: 'many' });
     expect(built('(1, a)').type).toEqual({ items: 'any', cardinality: 'many' });

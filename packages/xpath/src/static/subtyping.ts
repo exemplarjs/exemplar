@@ -4,11 +4,14 @@ import {
   type FunctionSignature,
   type ItemShape,
   MAP_SIGNATURE,
-  ONE_ATOMIC,
-  ONE_INTEGER,
+  type NodeShape,
   sequenceMatcher,
   type SequenceTypeMatcher,
+  SequenceTypes,
 } from './matchers.ts';
+
+// Module-level constants, so V8 can inline them; an imported binding is read again on every use.
+const { ONE_ATOMIC, ONE_INTEGER } = SequenceTypes;
 
 /** The occurrence indicators that allow no items. */
 const ALLOWS_NONE: ReadonlySet<Occurrence> = new Set([Occurrence.ZERO_OR_ONE, Occurrence.ZERO_OR_MORE]);
@@ -22,11 +25,9 @@ function occurrenceSubtype(from: Occurrence, to: Occurrence): boolean {
 
 /** Whether every value of one sequence type is a value of another (XPath §2.5.6.1). */
 export function isSubtype(from: SequenceTypeMatcher, to: SequenceTypeMatcher): boolean {
-  const toAllowsNone = to.itemType === undefined || ALLOWS_NONE.has(to.occurrence);
-  if (from.itemType === undefined) return toAllowsNone;
-  // A type of no items, such as xs:error?, holds at most the empty sequence.
-  if (from.itemType.shape.kind === 'nothing') return !ALLOWS_NONE.has(from.occurrence) || toAllowsNone;
-  if (to.itemType === undefined) return false;
+  // A type of no items, such as xs:error? or empty-sequence(), holds at most the empty sequence.
+  if (from.itemType.shape.kind === 'nothing')
+    return !ALLOWS_NONE.has(from.occurrence) || ALLOWS_NONE.has(to.occurrence);
   return occurrenceSubtype(from.occurrence, to.occurrence) && isItemSubtype(from.itemType.shape, to.itemType.shape);
 }
 
@@ -39,9 +40,6 @@ export function isSignatureSubtype(from: FunctionSignature, to: FunctionSignatur
     isSubtype(from.returnType, to.returnType)
   );
 }
-
-/** The shape of a node test. */
-type NodeShape = Extract<ItemShape, { kind: 'node' }>;
 
 /** The shapes of function types: functions, maps and arrays. */
 type FunctionShape = Extract<ItemShape, { kind: 'function' | 'map' | 'array' }>;
@@ -65,13 +63,18 @@ const SCHEMA_BASES: Readonly<Record<string, string>> = {
   untypedAtomic: 'anyAtomicType',
 };
 
+/** Whether a schema type an element or attribute test can name is another or derives from it. */
+export function schemaTypeDerivesFrom(typeName: string, ancestor: string): boolean {
+  for (let type: string | undefined = typeName; type !== undefined; type = SCHEMA_BASES[type])
+    if (type === ancestor) return true;
+  return false;
+}
+
 /** Whether a node test's schema type is a subtype of another's: derived from it, and nillable only if it is. */
 function schemaTypeSubtype(from: NodeShape, to: NodeShape): boolean {
   if (to.typeName === undefined) return true;
   if (from.typeName === undefined || (from.nillable && !to.nillable)) return false;
-  for (let type: string | undefined = from.typeName; type !== undefined; type = SCHEMA_BASES[type])
-    if (type === to.typeName) return true;
-  return false;
+  return schemaTypeDerivesFrom(from.typeName, to.typeName);
 }
 
 /** Whether one node test is a subtype of another: of its kind, with its name, a derived type and the same other constraints. */
@@ -92,7 +95,7 @@ const NUMERIC_MEMBERS = [XS.decimal, XS.float, XS.double];
 
 /** A sequence type that also allows the empty sequence, as a map's value does for a missing key. */
 function orEmpty(type: SequenceTypeMatcher): SequenceTypeMatcher {
-  if (type.itemType === undefined || ALLOWS_NONE.has(type.occurrence)) return type;
+  if (ALLOWS_NONE.has(type.occurrence)) return type;
   const occurrence = ALLOWS_MANY.has(type.occurrence) ? Occurrence.ZERO_OR_MORE : Occurrence.ZERO_OR_ONE;
   return sequenceMatcher(type.itemType, occurrence);
 }

@@ -380,8 +380,10 @@ export class Document extends Node {
   /** Drops an adopted element's defaulted attributes, adopts the rest, and gives it this document's defaults. */
   #adoptAttributes(element: Element): void {
     // In place, as the element's attribute map holds the array.
-    const specified = element._attributes.filter((attr) => attr._specified);
-    element._ownAttributes().splice(0, element._attributes.length, ...specified);
+    const attributes = element._ownAttributes();
+    let specifiedCount = 0;
+    for (const attr of attributes) if (attr._specified) attributes[specifiedCount++] = attr;
+    attributes.length = specifiedCount;
     for (const attr of element._attributes) this._adopt(attr);
     this._applyDefaults(element);
   }

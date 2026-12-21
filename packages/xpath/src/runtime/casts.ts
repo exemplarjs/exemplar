@@ -9,10 +9,10 @@ import {
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
-import { isTextType } from '@exemplarjs/xdm/internal';
+import { isTextType, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { splitWhitespace } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import type { NamespaceContext } from '@/static/static-context';
+import type { EvaluationContext } from '@/static/static-context';
 import { type UnionTypeName, unionTypeNamed } from '@/static/type-resolution';
 import { atomizeOptional } from './atomization.ts';
 
@@ -20,11 +20,9 @@ import { atomizeOptional } from './atomization.ts';
 export type CastTarget = AtomicType | UnionTypeName | { readonly listOf: AtomicType };
 
 /** The list types a cast can target, by local name, with the type of their items. */
-export const LIST_TYPES: ReadonlyMap<string, AtomicType> = new Map([
-  ['NMTOKENS', XS.NMTOKEN],
-  ['IDREFS', XS.IDREF],
-  ['ENTITIES', XS.ENTITY],
-]);
+const LIST_TYPES: ReadonlyMap<string, AtomicType> = new Map(
+  Object.entries({ NMTOKENS: XS.NMTOKEN, IDREFS: XS.IDREF, ENTITIES: XS.ENTITY })
+);
 
 /**
  * The target of the constructor function with a local name in the XML Schema namespace: any
@@ -48,20 +46,21 @@ function castToList(value: XdmAtomicValue, itemType: AtomicType): XdmValue {
   const tokens = splitWhitespace(String(value.value));
   if (tokens.length === 0)
     return dynamicError(XPathErrorCode.INVALID_VALUE_FOR_CAST, 'A list must have at least one item');
-  return tokens.map((token) => castAs(XdmAtomicValue.string(token), itemType));
+  return sequenceOf(tokens.map((token) => castAs(XdmAtomicValue.string(token), itemType)));
 }
 
 /** One value cast to a target: to `xs:numeric` a number as it is and anything else as a double, nothing to `xs:error`, a list item by item. */
 function castOne(value: XdmAtomicValue, target: CastTarget, options: CastOptions): XdmValue {
-  if (target === 'xs:numeric') return [isNumericType(value.type) ? value : castAs(value, XS.double, options)];
+  if (target === 'xs:numeric')
+    return new SingletonSequence(isNumericType(value.type) ? value : castAs(value, XS.double, options));
   if (target === 'xs:error')
     return dynamicError(XPathErrorCode.INVALID_VALUE_FOR_CAST, 'No value can be cast to xs:error');
   if ('listOf' in target) return castToList(value, target.listOf);
-  return [castAs(value, target, options)];
+  return new SingletonSequence(castAs(value, target, options));
 }
 
 /** The options a cast in a static context uses: its namespaces resolve a cast to `xs:QName`, the default element namespace for no prefix. */
-export function castOptions(context: NamespaceContext): CastOptions {
+export function castOptions(context: EvaluationContext): CastOptions {
   return {
     resolvePrefix: (prefix) => (prefix === '' ? context.defaultElementNamespace : context.resolvePrefix(prefix)),
   };

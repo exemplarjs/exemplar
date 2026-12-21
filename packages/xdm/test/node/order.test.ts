@@ -56,11 +56,7 @@ describe('document order of lists of nodes', () => {
 
   it('finds a node among nodes in document order', () => {
     const nodes = [a, x, c];
-    expect([includesNode(nodes, x), includesNode(nodes, XdmNode.of(c.tree, c.index)), includesNode(nodes, b)]).toEqual([
-      true,
-      true,
-      false,
-    ]);
+    expect([x, XdmNode.of(c.tree, c.index), b].map((node) => includesNode(nodes, node))).toEqual([true, true, false]);
     expect(includesNode([], a)).toBe(false);
   });
 });

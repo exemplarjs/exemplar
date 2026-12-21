@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isNcName, isNmtoken, isXmlName, lexicalQNameParts, localPartOf, prefixOf, splitQName } from '@/util/names';
+import { isNcName, isNmtoken, isXmlName, splitLexicalQName, localPartOf, prefixOf, splitQName } from '@/util/names';
 
 describe('names (§2.3 [5], [7], Namespaces [4])', () => {
   it.each([
@@ -66,8 +66,8 @@ describe('qualified names (Namespaces [7])', () => {
     ['p:', undefined],
     ['p:a:b', undefined],
     [':', undefined],
-  ])('splits %j into %j', (name, parts) => {
-    expect(splitQName(name)).toEqual(parts);
+  ])('splits %j into %j', (name, expected) => {
+    expect(splitQName(name)).toEqual(expected);
   });
 
   it("gives a name's prefix and local part, the whole name being local when it has no colon", () => {
@@ -76,14 +76,14 @@ describe('qualified names (Namespaces [7])', () => {
   });
 });
 
-describe('lexicalQNameParts', () => {
+describe('splitLexicalQName', () => {
   it.each([
     ['xs:element', ['xs', 'element']],
     ['element', ['', 'element']],
     ['1x:element', undefined],
     ['xs:1element', undefined],
     [':element', undefined],
-  ])('splits %j into %j', (text, parts) => {
-    expect(lexicalQNameParts(text)).toEqual(parts);
+  ])('splits %j into %j', (text, expected) => {
+    expect(splitLexicalQName(text)).toEqual(expected);
   });
 });

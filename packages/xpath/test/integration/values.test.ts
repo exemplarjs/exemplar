@@ -8,8 +8,9 @@ import {
   XdmNode,
   XMLGregorianCalendar,
 } from '@exemplarjs/xdm';
-import { InvalidArgumentError } from '@exemplarjs/xml';
+import { Attribute, InvalidArgumentError, QName } from '@exemplarjs/xml';
 import { type Converters, XPathCompiler, XPathException } from '@/index';
+import { SYNCHRONOUS } from '@/runtime/awaitable';
 import { BOOKS, fixtureOptions } from './fixtures.ts';
 import { METHODS } from './methods.ts';
 import { COMPILER_OPTIONS, valueText } from './regimes.ts';
@@ -17,11 +18,15 @@ import { COMPILER_OPTIONS, valueText } from './regimes.ts';
 const compiler = new XPathCompiler(COMPILER_OPTIONS);
 
 /** The first book, a node a variable can take. */
-const DUNE = compiler.compile('//book[1]').selectNodes(BOOKS, fixtureOptions(false))[0] as XdmNode;
+const DUNE = compiler.compile('//book[1]').selectNodes(BOOKS, fixtureOptions(SYNCHRONOUS))[0] as XdmNode;
 
 /** A function item and an array, made by XPath, which variables can take. */
 const [UPPER_CASE] = compiler.compile('upper-case#1').evaluate();
 const [PAIR] = compiler.compile('[1, (2, 3)]').evaluate();
+
+/** An event at the epoch, and a name in a namespace, as the classes that hold them. */
+const EPOCH = new Date(0);
+const TITLE = new QName('urn:books', 'title', 'b');
 
 /** An amount of money in cents, as a class the compiler's converters know. */
 class Money {
@@ -74,6 +79,9 @@ describe.each(METHODS)('typed variables, $name', (methods) => {
     ['array(xs:integer)', [[1, 2]], ['[xs:integer 1, xs:integer 2]']],
     ['array(*)', PAIR, ['[xs:integer 1, (xs:integer 2, xs:integer 3)]']],
     ['function(xs:string?) as xs:string', UPPER_CASE, ['function fn:upper-case#1']],
+    ['xs:QName', TITLE, ['xs:QName b:title']],
+    ['xs:QName?', 'title', ['xs:QName title']],
+    ['document-node()', BOOKS, ['document']],
   ] as const)('binds %s from %o', async (type, value, expected) => {
     const executable = compiler.compile('$v', { variables: { v: type } });
     const options = { variables: { v: value } as Record<string, unknown> };
@@ -85,11 +93,165 @@ describe.each(METHODS)('typed variables, $name', (methods) => {
     const value = await methods.call('evaluate', executable, null, {
       variables: { a: [1, 'x'], 'dc:b': 2n, c: undefined },
     });
-    expect(valueText(value)).toEqual(['xs:double 1', 'xs:string x', 'xs:integer 2']);
+    expect(valueText(value)).toEqual(['xs:integer 1', 'xs:string x', 'xs:integer 2']);
+  });
+
+  it.each<[string, unknown, readonly string[]]>([
+    ['a whole number', 1_234_567, ['xs:integer 1234567']],
+    ['a negative whole number', -3, ['xs:integer -3']],
+    ['the largest whole number held exactly', Number.MAX_SAFE_INTEGER, ['xs:integer 9007199254740991']],
+    ['a whole number too large to be held exactly', 2 ** 53, ['xs:double 9.007199254740992E15']],
+    ['negative zero', -0, ['xs:double -0']],
+    ['a number with a fraction', 0.5, ['xs:double 0.5']],
+    ['NaN', Number.NaN, ['xs:double NaN']],
+    ['infinity', Number.POSITIVE_INFINITY, ['xs:double INF']],
+    ['a bigint', 10n ** 20n, ['xs:integer 100000000000000000000']],
+    ['a string of digits', '10', ['xs:string 10']],
+    ['a boolean', false, ['xs:boolean false']],
+    ['a Date', EPOCH, ['xs:dateTime 1970-01-01T00:00:00Z']],
+    ['bytes', new Uint8Array([1, 2]), ['xs:base64Binary AQI=']],
+    ['a QName', TITLE, ['xs:QName b:title']],
+    ['null', null, []],
+    ['a list', [1, 'x', null, true], ['xs:integer 1', 'xs:string x', 'xs:boolean true']],
+    ['a list in a list', [[1, 2.5]], ['[xs:integer 1, xs:double 2.5]']],
+    [
+      'a plain object',
+      { a: 1, b: [2, 3] },
+      ['map{xs:string a: xs:integer 1, xs:string b: (xs:integer 2, xs:integer 3)}'],
+    ],
+    ['a Map', new Map([[1, 'x']]), ['map{xs:integer 1: xs:string x}']],
+  ])('gives %s the type its value has, for a variable with no type', async (_, value, expected) => {
+    const executable = compiler.compile('$v', { variables: ['v'] });
+    expect(valueText(await methods.call('evaluate', executable, null, { variables: { v: value } }))).toEqual(expected);
   });
 
   it.each([
-    ['xs:integer', 'abc', 'FORG0001', '"abc" is not a valid xs:integer'],
+    ['item()', 5, 'xs:integer 5'],
+    ['xs:anyAtomicType', 5, 'xs:integer 5'],
+    ['xs:numeric', 5, 'xs:integer 5'],
+    ['xs:numeric', 5.5, 'xs:double 5.5'],
+    ['xs:double', 5, 'xs:double 5'],
+    ['xs:float', 5, 'xs:float 5'],
+    ['xs:decimal', 5, 'xs:decimal 5'],
+    ['xs:unsignedByte', 255, 'xs:unsignedByte 255'],
+    ['xs:double', 5n, 'xs:double 5'],
+    ['xs:decimal', '9.95', 'xs:decimal 9.95'],
+    ['xs:integer', '10', 'xs:integer 10'],
+    ['xs:double', 'INF', 'xs:double INF'],
+    ['xs:boolean', 'false', 'xs:boolean false'],
+    ['xs:token', ' a  b ', 'xs:token a b'],
+    ['xs:untypedAtomic', '5', 'xs:untypedAtomic 5'],
+    ['xs:hexBinary', 'ff', 'xs:hexBinary FF'],
+    ['xs:time', EPOCH, 'xs:time 00:00:00Z'],
+    ['xs:gYearMonth', '2024-02', 'xs:gYearMonth 2024-02'],
+    ['xs:yearMonthDuration', 'P1Y2M', 'xs:yearMonthDuration P1Y2M'],
+  ])('converts a value to the type %s, given %o', async (type, value, expected) => {
+    const executable = compiler.compile('$v', { variables: { v: type } });
+    const result = await methods.call('evaluate', executable as never, null, { variables: { v: value } });
+    expect(valueText(result)).toEqual([expected]);
+  });
+
+  it.each<[string, unknown, readonly string[]]>([
+    ['map(xs:string, xs:decimal)', { price: 9.95 }, ['map{xs:string price: xs:decimal 9.95}']],
+    ['map(xs:string, xs:double)', { rate: 2 }, ['map{xs:string rate: xs:double 2}']],
+    ['map(xs:integer, xs:string)', { 7: 'seven' }, ['map{xs:integer 7: xs:string seven}']],
+    ['map(xs:date, xs:integer)', new Map([['2024-01-31', 1]]), ['map{xs:date 2024-01-31: xs:integer 1}']],
+    ['map(xs:date, xs:integer)', new Map([[EPOCH, 1]]), ['map{xs:date 1970-01-01Z: xs:integer 1}']],
+    ['map(xs:string, xs:date)', { due: '2024-01-31' }, ['map{xs:string due: xs:date 2024-01-31}']],
+    [
+      'map(xs:string, xs:short*)',
+      { many: [1, 2], none: null, one: 3 },
+      ['map{xs:string many: (xs:short 1, xs:short 2), xs:string none: (), xs:string one: xs:short 3}'],
+    ],
+    [
+      'map(xs:string, map(xs:string, xs:date))',
+      { book: { due: '2024-01-31' } },
+      ['map{xs:string book: map{xs:string due: xs:date 2024-01-31}}'],
+    ],
+    [
+      'map(xs:string, array(xs:decimal))',
+      { prices: [[1, 2.5]] },
+      ['map{xs:string prices: [xs:decimal 1, xs:decimal 2.5]}'],
+    ],
+    ['map(xs:string, element(book))', { book: DUNE }, ['map{xs:string book: element book}']],
+    ['map(*)', {}, ['map{}']],
+    [
+      'map(xs:string, xs:short)*',
+      [{ a: 1 }, { b: 2 }],
+      ['map{xs:string a: xs:short 1}', 'map{xs:string b: xs:short 2}'],
+    ],
+    ['map(xs:string, xs:integer)?', undefined, []],
+  ])('converts the keys and values of a map to those of %s, given %o', async (type, value, expected) => {
+    const executable = compiler.compile('$v', { variables: { v: type } });
+    const result = await methods.call('evaluate', executable as never, null, { variables: { v: value } });
+    expect(valueText(result)).toEqual(expected);
+  });
+
+  it.each<[string, unknown, readonly string[]]>([
+    ['array(xs:decimal)', [[1, 2.5, '3']], ['[xs:decimal 1, xs:decimal 2.5, xs:decimal 3]']],
+    ['array(xs:date)', [['2024-01-31', EPOCH]], ['[xs:date 2024-01-31, xs:date 1970-01-01Z]']],
+    ['array(xs:short*)', [[[1, 2], null, 3]], ['[(xs:short 1, xs:short 2), (), xs:short 3]']],
+    ['array(array(xs:short))', [[[[1]], [[2, 3]]]], ['[[xs:short 1], [xs:short 2, xs:short 3]]']],
+    [
+      'array(map(xs:string, xs:short))',
+      [[{ a: 1 }, new Map([['b', 2]])]],
+      ['[map{xs:string a: xs:short 1}, map{xs:string b: xs:short 2}]'],
+    ],
+    ['array(xs:short)', [[]], ['[]']],
+    ['array(xs:short)*', [[1], [2, 3]], ['[xs:short 1]', '[xs:short 2, xs:short 3]']],
+    ['array(xs:short)?', null, []],
+    ['array(*)', [[1, 'x']], ['[xs:integer 1, xs:string x]']],
+  ])('converts the members of an array to those of %s, given %j', async (type, value, expected) => {
+    const executable = compiler.compile('$v', { variables: { v: type } });
+    const result = await methods.call('evaluate', executable as never, null, { variables: { v: value } });
+    expect(valueText(result)).toEqual(expected);
+  });
+
+  it.each(['evaluateString', 'evaluateStrings', 'evaluateNumber', 'evaluateNumbers', 'evaluateJS'] as const)(
+    'gives a whole number in full from %s',
+    async (method) => {
+      const executable = compiler.compile('$n + 1', { variables: ['n'] });
+      const result = await methods.call(method, executable, null, { variables: { n: 1_234_567 } });
+      const [value] = Array.isArray(result) ? result : [result];
+      expect(String(value)).toBe('1234568');
+    }
+  );
+
+  it('takes a whole number where XPath needs an integer, for a variable with no type', async () => {
+    const executable = compiler.compile('1 to $n', { variables: ['n'] });
+    expect(await methods.call('evaluateNumbers', executable, null, { variables: { n: 3 } })).toEqual([1, 2, 3]);
+  });
+
+  it('gives back through evaluateJS the JavaScript values of a variable, a list of lists as one sequence', async () => {
+    const values = [1, 2.5, 'x', true, new Map([['a', [[1, 2]]]]), TITLE];
+    const echo = compiler.compile('$v', { variables: ['v'] });
+    const first = await methods.call('evaluateJS', echo, null, { variables: { v: values } });
+    expect(first).toEqual([1, 2.5, 'x', true, new Map([['a', [1, 2]]]), TITLE]);
+  });
+
+  it.each([
+    ['xs:integer', 'abc', 'FORG0001', 'The variable $v: "abc" is not a valid xs:integer'],
+    ['xs:integer', 1.5, 'XPTY0004', 'The variable $v: 1.5 is not an integer'],
+    ['xs:byte', 300, 'FORG0001', 'The variable $v: 300 is outside the range of xs:byte'],
+    ['xs:decimal', Number.NaN, 'FOCA0002', 'The variable $v: NaN is not a finite number'],
+    ['xs:dateTime', '2024-01-31', 'FORG0001', 'The variable $v: "2024-01-31" is not a valid xs:dateTime'],
+    ['xs:QName', 'b:title', 'FONS0004', 'The variable $v: No namespace is bound to the prefix b'],
+    ['xs:string', 5, 'XPTY0004', 'The variable $v must be xs:string, but was given a value of type xs:integer'],
+    ['xs:boolean', 1, 'XPTY0004', 'The variable $v must be xs:boolean, but was given a value of type xs:integer'],
+    ['xs:integer', true, 'XPTY0004', 'The variable $v must be xs:integer, but was given a value of type xs:boolean'],
+    ['xs:integer', null, 'XPTY0004', 'The variable $v must be xs:integer, but was given 0 items'],
+    ['xs:integer', { a: 1 }, 'FOTY0013', 'The variable $v: A function item cannot be atomized'],
+    ['xs:integer', XdmAtomicValue.untypedAtomic('x'), 'FORG0001', 'The variable $v: "x" is not a valid xs:integer'],
+    ['map(xs:string, xs:integer)', { a: 'x' }, 'FORG0001', 'The variable $v: "x" is not a valid xs:integer'],
+    ['map(xs:integer, xs:integer)', { a: 1 }, 'FORG0001', 'The variable $v: "a" is not a valid xs:integer'],
+    [
+      'map(xs:string, xs:integer)',
+      { a: null },
+      'XPTY0004',
+      'The variable $v must be map(xs:string, xs:integer), but was given the map',
+    ],
+    ['array(xs:integer)', [[1, 'x']], 'FORG0001', 'The variable $v: "x" is not a valid xs:integer'],
+    ['array(xs:integer)', [1, 2], 'XPTY0004', 'The variable $v must be array(xs:integer), but was given 2 items'],
     ['xs:integer', [1, 2], 'XPTY0004', 'The variable $v must be xs:integer, but was given 2 items'],
     ['xs:integer+', [], 'XPTY0004', 'The variable $v must be xs:integer+, but was given 0 items'],
     ['element()', 'book', 'XPTY0004', 'The variable $v must be element(), but was given a value of type xs:string'],
@@ -102,11 +264,34 @@ describe.each(METHODS)('typed variables, $name', (methods) => {
     expect(error).toMatchObject({ code, description });
   });
 
-  it('raises an InvalidArgumentError for a value with no XPath value', async () => {
-    const executable = compiler.compile('$v', { variables: { v: 'xs:string' } });
-    await expect(
-      methods.call('evaluate', executable as never, null, { variables: { v: Symbol('s') } })
-    ).rejects.toThrow(new InvalidArgumentError('Symbol(s) has no XPath value; add a converter for it'));
+  it.each<[string, unknown, string]>([
+    ['a symbol', Symbol('s'), 'a symbol'],
+    ['a function', () => 1, 'a function'],
+    ['a Set', new Set([1]), 'an instance of Set'],
+    ['a URL', new URL('http://example.com/'), 'an instance of URL'],
+    ['an object of no named class', Object.create(Object.create(null) as object), 'an object'],
+    ['an object of a class with no name', new (class {})(), 'an object'],
+    ['an invalid Date', new Date(Number.NaN), 'an invalid Date'],
+    [
+      'an attribute, whose name would be taken for its value',
+      new Attribute('', 'id', '', 'b1', 'CDATA', true),
+      'an instance of Attribute',
+    ],
+  ])('raises an InvalidArgumentError naming the variable for %s, wherever it is', async (_, value, described) => {
+    const message = `The variable $v: ${described} has no XPath value; convert it first, as to a string`;
+    const given: readonly [string, unknown][] = [
+      ['xs:string', value],
+      ['item()*', [1, value]],
+      ['map(*)', { a: value }],
+      ['array(*)', [[value]]],
+    ];
+    for (const [type, v] of given) {
+      const executable = compiler.compile('$v', { variables: { v: type } });
+      // eslint-disable-next-line no-await-in-loop -- one evaluation at a time
+      await expect(methods.call('evaluate', executable as never, null, { variables: { v } })).rejects.toThrow(
+        new InvalidArgumentError(message)
+      );
+    }
   });
 
   it('gives atomic values as JavaScript values by default', async () => {
@@ -130,7 +315,7 @@ describe.each(METHODS)('typed variables, $name', (methods) => {
     expect(String(date)).toBe('2024-02-29');
     expect(duration).toBeInstanceOf(Duration);
     expect(String(duration)).toBe('PT1H');
-    expect(qname).toBe('dc:title');
+    expect(qname).toEqual(new QName('http://purl.org/dc/elements/1.1/', 'title', 'dc'));
   });
 
   it('gives maps as Maps and arrays as lists, their members converted in turn, and other items as they are', async () => {

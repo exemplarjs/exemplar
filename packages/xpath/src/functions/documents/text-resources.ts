@@ -1,22 +1,25 @@
-import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmMap, type XdmValue } from '@exemplarjs/xdm';
+import { EMPTY_SEQUENCE, type XdmValue } from '@exemplarjs/xdm';
 import type { ResolvedSource } from '@exemplarjs/xml';
 import {
+  absoluteURI,
   BYTE_MASK,
   BYTE_ORDER_MARK,
   Char,
+  copyStringsInGroups,
   ErrorFactory,
-  holdsNonChar,
+  containsNonChar,
+  parseURI,
+  releaseMatchedText,
   startsWithBytes,
 } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { absoluteURI, parseUri } from '@/functions/core/uri-resolution';
-import { booleanResult, optionalString, stringResult } from '@/functions/core/values';
-import { type FunctionDefinition, reading } from '@/functions/function-library';
+import { booleanResult, optionalString, propagatingEmpty, stringResult } from '@/functions/core/values';
+import type { FunctionDefinition } from '@/functions/function-library';
 import { jsonValue } from '@/functions/json/parse-json';
-import { defineWithOptions } from '@/functions/options';
-import { defineWithLast } from '@/functions/signatures';
+import { definePreparedFunction } from '@/functions/signatures';
 import { after, type Awaitable } from '@/runtime/awaitable';
 import type { CallContext } from '@/runtime/dynamic-context';
+import { stringSequenceOf } from '@/runtime/plain-values';
 import { isAvailable, readingAs, sourceAt } from './documents.ts';
 
 /** How many bytes at the start of a resource are searched for an XML declaration. */
@@ -81,15 +84,15 @@ function textOf(source: ResolvedSource, asked: string | undefined, uri: string):
     readingAs(XPathErrorCode.TEXT_NOT_DECODED, `${uri} cannot be decoded`, () =>
       decode(bytes, encodingOf(source, bytes, asked))
     );
-  if (holdsNonChar(text, false))
+  if (containsNonChar(text, false))
     return dynamicError(XPathErrorCode.TEXT_NOT_DECODED, `${uri} holds a character XML cannot hold`);
   return text;
 }
 
 /** A text resource's URI made absolute against the static base URI; FOUT1170 for one that is not valid or has a fragment. */
-function textURI(href: string, context: CallContext): string {
-  const uri = absoluteURI(href, context.environment.staticContext.baseURI);
-  if (uri === undefined || parseUri(uri)?.fragment !== undefined)
+function textURI(href: string, baseURI: string | undefined): string {
+  const uri = absoluteURI(href, baseURI);
+  if (uri === undefined || parseURI(uri)?.fragment !== undefined)
     return dynamicError(
       XPathErrorCode.TEXT_NOT_READ,
       `"${href}" is not a valid URI without a fragment that can be made absolute`
@@ -97,58 +100,80 @@ function textURI(href: string, context: CallContext): string {
   return uri;
 }
 
-/** The text a URI names, decoded, read once in an evaluation for each encoding asked for. */
-function textAt(href: string, encoding: string | undefined, context: CallContext): Awaitable<string> {
-  const uri = textURI(href, context);
+/** The text a URI, relative to a base URI, names, decoded, read once in an evaluation for each encoding asked for. */
+function textAt(
+  href: string,
+  encoding: string | undefined,
+  context: CallContext,
+  baseURI: string | undefined
+): Awaitable<string> {
+  const uri = textURI(href, baseURI);
   return context.environment.resources.answer(`text ${encoding ?? ''} ${uri}`, () =>
-    after(sourceAt(uri, XPathErrorCode.TEXT_NOT_READ, context), (source) => textOf(source, encoding, uri))
+    after(sourceAt(uri, XPathErrorCode.TEXT_NOT_READ, context.environment.resources), (source) =>
+      textOf(source, encoding, uri)
+    )
   );
 }
 
+/** A line end: a carriage return and line feed together, or either alone. */
+const LINE_END = /\r\n|\r|\n/;
+
 /** Text split into lines at each line feed, carriage return, or both together, without an empty last line. */
 function linesOf(text: string): string[] {
-  const lines = text.split(/\r\n|\r|\n/);
+  let lines: string[];
+  if (text.includes('\r')) {
+    lines = text.split(LINE_END);
+    // The pattern matched against the whole text, which the engine would keep for RegExp.input.
+    releaseMatchedText();
+  } else {
+    lines = text.split('\n');
+  }
   if (lines.at(-1) === '') lines.pop();
+  // Copied, so that a kept line does not hold the whole text.
+  copyStringsInGroups(lines);
   return lines;
 }
 
-/** What a text function does with the text a URI names, and the encoding asked for. */
-type TextImplementation = (href: string, encoding: string | undefined, context: CallContext) => Awaitable<XdmValue>;
+/**
+ * What a text function does with what reads the text its URI names, decoded in an encoding when one is given, and with
+ * the function's second argument.
+ */
+type TextImplementation = (
+  read: (encoding?: XdmValue) => Awaitable<string>,
+  secondArgument: XdmValue | undefined
+) => Awaitable<XdmValue>;
 
-/** A text function defined with and without its `$encoding` argument; the empty sequence for an empty `$href`. */
-function defineWithEncoding(
+/** A function of the text a URI, its first argument, names; `whenEmpty` for no URI. */
+function defineTextFunction(
   signature: string,
-  empty: XdmValue,
-  implementation: TextImplementation
-): FunctionDefinition[] {
-  return defineWithLast(signature, '$encoding as xs:string', ([href], encoding, context) => {
-    const uri = optionalString(href);
-    return uri === undefined ? empty : implementation(uri, optionalString(encoding), context);
-  }).map((definition) => reading(definition));
+  implementation: TextImplementation,
+  whenEmpty: XdmValue = EMPTY_SEQUENCE
+): FunctionDefinition {
+  const definition = definePreparedFunction(signature, ({ baseURI }) =>
+    propagatingEmpty(
+      (href: string, args, context) =>
+        implementation((encoding) => textAt(href, optionalString(encoding), context, baseURI), args[1]),
+      whenEmpty
+    )
+  );
+  return { ...definition, readsResource: 'text' };
 }
 
 /** `fn:unparsed-text`, `fn:unparsed-text-lines` and `fn:unparsed-text-available` (F&O §14.8), and `fn:json-doc` (§17.5). */
 export const TEXT_RESOURCE_FUNCTIONS: readonly FunctionDefinition[] = [
-  ...defineWithEncoding(
-    'fn:unparsed-text($href as xs:string?) as xs:string?',
-    EMPTY_SEQUENCE,
-    (href, encoding, context) => after(textAt(href, encoding, context), stringResult)
+  defineTextFunction('fn:unparsed-text($href as xs:string?, $encoding? as xs:string) as xs:string?', (read, encoding) =>
+    after(read(encoding), stringResult)
   ),
-  ...defineWithEncoding(
-    'fn:unparsed-text-lines($href as xs:string?) as xs:string*',
-    EMPTY_SEQUENCE,
-    (href, encoding, context) =>
-      after(textAt(href, encoding, context), (text) => linesOf(text).map((line) => XdmAtomicValue.string(line)))
+  defineTextFunction(
+    'fn:unparsed-text-lines($href as xs:string?, $encoding? as xs:string) as xs:string*',
+    (read, encoding) => after(read(encoding), (text) => stringSequenceOf(linesOf(text)))
   ),
-  ...defineWithEncoding(
-    'fn:unparsed-text-available($href as xs:string?) as xs:boolean',
-    booleanResult(false),
-    (href, encoding, context) => isAvailable(() => textAt(href, encoding, context))
+  defineTextFunction(
+    'fn:unparsed-text-available($href as xs:string?, $encoding? as xs:string) as xs:boolean',
+    (read, encoding) => isAvailable(() => read(encoding)),
+    booleanResult(false)
   ),
-  ...defineWithOptions('fn:json-doc($href as xs:string?) as item()?', ([href], options: XdmMap, context) => {
-    const uri = optionalString(href);
-    return uri === undefined
-      ? EMPTY_SEQUENCE
-      : after(textAt(uri, undefined, context), (text) => jsonValue(text, options));
-  }).map((definition) => reading(definition)),
+  defineTextFunction('fn:json-doc($href as xs:string?, $options? as map(*)) as item()?', (read, options) =>
+    after(read(), (text) => jsonValue(text, options))
+  ),
 ];

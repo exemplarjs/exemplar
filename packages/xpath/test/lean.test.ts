@@ -1,31 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { higherOrderFunctions } from '@/groups/higher-order';
 import { regexFunctions } from '@/groups/regex';
-import { XPathException } from '@/index';
+import * as index from '@/index';
 import * as lean from '@/lean';
 import { XPathCompiler } from '@/lean';
-
-/** The error compiling an expression raises. */
-function compileError(compiler: XPathCompiler, expression: string): XPathException {
-  try {
-    compiler.compile(expression);
-  } catch (error) {
-    return error as XPathException;
-  }
-  throw new Error('nothing was raised');
-}
+import { errorOf } from './helpers/evaluate.ts';
 
 describe('the lean XPathCompiler', () => {
   it('exports what the full entry exports', () => {
-    expect(Object.keys(lean).toSorted()).toEqual([
-      'InvalidArgumentError',
-      'PromiseNotAwaitedError',
-      'XPathCompiler',
-      'XPathErrorCode',
-      'XPathException',
-      'XPathExecutable',
-      'collectionMap',
-    ]);
+    expect(Object.keys(lean).toSorted()).toEqual(Object.keys(index).toSorted());
   });
 
   it('has the core functions and the groups it is given', () => {
@@ -39,13 +22,13 @@ describe('the lean XPathCompiler', () => {
   });
 
   it('raises XPST0017 for a function in a group it lacks, naming the group to add', () => {
-    const error = compileError(new XPathCompiler(), 'format-number(1, "0")');
-    expect(error.code).toBe('XPST0017');
+    const error = errorOf(() => new XPathCompiler().compile('format-number(1, "0")'));
+    expect(error).toMatchObject({ code: 'XPST0017' });
     expect(error.message).toContain(
       'it is in the formatting group; add formattingFunctions from @exemplarjs/xpath/groups/formatting'
     );
-    expect(compileError(new XPathCompiler(), 'map:size(map {})').message).toContain('the maps group');
-    expect(compileError(new XPathCompiler(), 'no-such-function()').message).not.toContain('group');
+    expect(errorOf(() => new XPathCompiler().compile('map:size(map {})')).message).toContain('the maps group');
+    expect(errorOf(() => new XPathCompiler().compile('no-such-function()')).message).not.toContain('group');
   });
 
   it('loads the groups an expression calls or names before compiling it asynchronously, each once', async () => {

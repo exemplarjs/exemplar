@@ -400,7 +400,6 @@
   },
   "overrides": [
     // The library runs on every runtime, so its source cannot use the Node standard library.
-    // Bare builtin names are a closed list: modules added since Node 18 are node:-only.
     {
       "files": [
         "packages/xml/src/**",
@@ -411,20 +410,14 @@
         "packages/validation/src/**",
         "packages/xinclude/src/**",
         "packages/catalog/src/**",
-        "packages/encodings-cjk/src/**"
+        "packages/encodings-cjk/src/**",
+        "packages/xdm/src/**",
+        "packages/xpath/src/**",
+        "packages/xslt/src/**"
       ],
+      "plugins": ["import"],
       "rules": {
-        "no-restricted-imports": [
-          "error",
-          {
-            "patterns": [
-              {
-                "regex": "^(?:node:.+|assert|assert/strict|async_hooks|buffer|child_process|cluster|console|constants|crypto|dgram|diagnostics_channel|dns|dns/promises|domain|events|fs|fs/promises|http|http2|https|inspector|inspector/promises|module|net|os|path|path/posix|path/win32|perf_hooks|process|punycode|querystring|readline|readline/promises|repl|stream|stream/consumers|stream/promises|stream/web|string_decoder|sys|timers|timers/promises|tls|trace_events|tty|url|util|util/types|v8|vm|wasi|worker_threads|zlib)$",
-                "message": "exemplar runs on Node, Bun and browsers, so its source uses web-standard APIs only. Runtime-specific code goes behind a dedicated subpath export."
-              }
-            ]
-          }
-        ],
+        "import/no-nodejs-modules": "error",
         "no-restricted-globals": [
           "error",
           {
@@ -454,8 +447,33 @@
         ]
       }
     },
-    // The one runtime-specific subpath: @exemplarjs/xml/resolvers/file reads files with the Node API, which Bun shares.
-    { "files": ["packages/xml/src/resolvers/file.ts"], "rules": { "no-restricted-imports": "off" } },
+    // The runtime-specific subpaths, @exemplarjs/xml/resolvers/file and @exemplarjs/xpath/resolvers/directory, read
+    // files with the Node API, which Bun shares.
+    {
+      "files": ["packages/xml/src/resolvers/file.ts", "packages/xpath/src/resolvers/directory.ts"],
+      "plugins": ["import"],
+      "rules": { "import/no-nodejs-modules": "off" }
+    },
+    // XSLT code that runs keeps nothing of the compiler: everything but the compiler and its API imports only types
+    // from compile/.
+    {
+      "files": ["packages/xslt/src/{instructions,runtime,functions,api}/**"],
+      "excludeFiles": ["packages/xslt/src/api/xslt-compiler.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/compile/**"],
+                "allowTypeImports": true,
+                "message": "Code that runs imports only types from compile/; move what it needs out of compile/."
+              }
+            ]
+          }
+        ]
+      }
+    },
     // Runtime environment variables are not turbo inputs.
     {
       "files": ["**/src/**", "**/test/**"],
@@ -522,6 +540,8 @@
       "env": { "node": true },
       "rules": { "no-redeclare": "error", "no-undef": "error" }
     },
+    // The console is what hears an evaluation or a transform given no listener.
+    { "files": ["packages/{xpath,xslt}/src/api/console-listener.ts"], "rules": { "no-console": "off" } },
     // Tool configs report to the terminal running them, and examples print their results.
     { "files": ["**/*.config.{ts,mts,js,mjs,cjs}", "examples/*/example.ts"], "rules": { "no-console": "off" } }
   ]

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r><x n="1" d="2020-01-01">10</x><x n="5">x</x><!--7--><x n="12"/><?p 3?></r>');
 const SETTING = {
   contextItem: TREE,
-  variables: { limit: 4, any: [1, 'b'], dates: ['2020-01-01'] },
+  variables: { limit: 4, any: [...doubles(1), 'b'], dates: ['2020-01-01'] },
   types: { limit: 'xs:integer' },
 };
 

@@ -1,30 +1,33 @@
 import {
+  EMPTY_SEQUENCE,
   inDocumentOrder,
   isNode,
-  XdmAtomicValue,
   type XdmItem,
   type XdmNode,
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
+import { itemsOf, NodeSequence, sequenceOf } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { Expression } from '@/expressions/expression';
+import { type Expression, StreamedExpression } from '@/expressions/expression';
 import { after, type Awaitable, flatMapIndexes } from '@/runtime/awaitable';
-import { type DynamicContext, READS_PLACE } from '@/runtime/dynamic-context';
-import { ArrayStream, countItems, type ItemStream } from '@/runtime/item-streams';
+import { type DynamicContext, READS_POSITION_OR_SIZE } from '@/runtime/dynamic-context';
+import type { ItemStream } from '@/runtime/item-streams';
+import { streamOf } from '@/runtime/node-streams';
+import { stringSequenceOf } from '@/runtime/plain-values';
 import { withCardinality } from '@/types/static-type';
 import { stepNode } from './path-expression.ts';
 
 /** A step's results: nodes in document order without duplicates, other items as they came; XPTY0018 for a mix. */
 function orderedResults(results: readonly XdmItem[]): XdmValue {
   const first = results[0];
-  if (first === undefined) return results;
-  const holdsNodes = isNode(first);
+  if (first === undefined) return EMPTY_SEQUENCE;
+  const areNodes = isNode(first);
   for (const item of results) {
-    if (isNode(item) !== holdsNodes)
+    if (isNode(item) !== areNodes)
       return dynamicError(XPathErrorCode.MIXED_PATH_RESULT, 'A step of a path gave both nodes and other items');
   }
-  return holdsNodes ? inDocumentOrder(results as readonly XdmNode[]) : results;
+  return sequenceOf(areNodes ? inDocumentOrder(results as readonly XdmNode[]) : results);
 }
 
 /** Moves a frame's focus to the next node of a stream, by its index where the stream holds one; false at the end. */
@@ -41,7 +44,7 @@ function advanceFocus(nodes: ItemStream, frame: DynamicContext): boolean {
  * The step is evaluated with each node before it as the focus. Where the step is known to give
  * atomic values, they are kept as they come; nodes are put in document order.
  */
-export class MappedPath extends Expression {
+export class MappedPath extends StreamedExpression {
   readonly #nodes: Expression;
   readonly #step: Expression;
   /** Whether the step gives one string for each node and reads nothing of the focus but the node. */
@@ -49,7 +52,7 @@ export class MappedPath extends Expression {
   /** Whether the step gives one integer for each node and reads nothing of the focus but the node. */
   readonly #mapsToIntegers: boolean;
   /** Whether the step's nodes from one node are in document order already, and so are the path's from one node. */
-  readonly #stepGivesOrderedNodes: boolean;
+  readonly #stepIsOrdered: boolean;
 
   /** A path from the nodes an expression gives through one step. */
   constructor(nodes: Expression, step: Expression) {
@@ -58,48 +61,53 @@ export class MappedPath extends Expression {
     this.#step = step;
     this.isAsync = nodes.isAsync || step.isAsync;
     const { cardinality, atomicType } = step.type;
-    const ofNodeAlone = cardinality === 'one' && (step.reads & READS_PLACE) === 0;
+    const ofNodeAlone = cardinality === 'one' && (step.reads & READS_POSITION_OR_SIZE) === 0;
     this.#mapsToStrings = ofNodeAlone && atomicType === XS.string;
     this.#mapsToIntegers = ofNodeAlone && atomicType === XS.integer;
-    this.#stepGivesOrderedNodes = step.type.isOrdered === true;
+    this.#stepIsOrdered = step.type.isOrdered === true;
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    if (this.#mapsToStrings) return this.evaluateAsStrings(context).map((text) => XdmAtomicValue.string(text));
+    if (this.#mapsToStrings) return stringSequenceOf(this.evaluateAsStrings(context));
     const nodes = this.#nodes.evaluate(context);
+    if (nodes.length === 1 && this.#stepIsOrdered) return this.#step.evaluate(this.#focusOnSingleNode(nodes, context));
+    return this.#flatMapNodes(nodes, context);
+  }
+
+  /** The path's value from the nodes before the step, each node's results taken in turn. */
+  #flatMapNodes(nodes: XdmValue, context: DynamicContext): XdmValue {
     const size = nodes.length;
-    if (size === 1 && this.#stepGivesOrderedNodes) return this.#step.evaluate(this.#focusOnOnly(nodes, context));
     const results: XdmItem[] = [];
     // One focus moved from node to node: each node's results are taken before the next.
     const frame = context.newFrame();
+    // A node sequence holds only nodes; the items of any other value are checked to be nodes.
+    const checksNodes = !(nodes instanceof NodeSequence);
     for (let index = 0; index < size; index++) {
-      frame.moveToItemAt(stepNode(nodes[index] as XdmItem), index + 1, size);
-      for (const result of this.#step.evaluate(frame)) results.push(result);
+      if (checksNodes) stepNode(nodes.at(index) as XdmItem);
+      frame.moveToItemIn(nodes, index, size);
+      const found = this.#step.evaluate(frame);
+      for (let position = 0; position < found.length; position++) results.push(found.at(position) as XdmItem);
     }
     return this.#ordered(results);
   }
 
   /** From one node, a step that gives nodes in order streams them as the path's. */
   override iterate(context: DynamicContext): ItemStream {
-    if (!this.#stepGivesOrderedNodes) return new ArrayStream(this.evaluate(context));
+    if (!this.#stepIsOrdered) return streamOf(this.evaluate(context));
     const nodes = this.#nodes.evaluate(context);
-    if (nodes.length !== 1) return new ArrayStream(this.evaluate(context));
-    return this.#step.iterate(this.#focusOnOnly(nodes, context));
-  }
-
-  override count(context: DynamicContext): number {
-    return countItems(this.iterate(context));
+    if (nodes.length !== 1) return streamOf(this.#flatMapNodes(nodes, context));
+    return this.#step.iterate(this.#focusOnSingleNode(nodes, context));
   }
 
   /** The focus on the only node of a value. */
-  #focusOnOnly(nodes: XdmValue, context: DynamicContext): DynamicContext {
-    return context.withFocus(stepNode(nodes[0] as XdmItem), 1, 1);
+  #focusOnSingleNode(nodes: XdmValue, context: DynamicContext): DynamicContext {
+    return context.withFocus(stepNode(nodes.at(0) as XdmItem), 1, 1);
   }
 
   /** The step's results as the path gives them: by what is known of their kind, or by what they turn out to be. */
   #ordered(results: readonly XdmItem[]): XdmValue {
-    if (this.type.items === 'atomic') return results;
-    return this.type.items === 'nodes' ? inDocumentOrder(results as XdmNode[]) : orderedResults(results);
+    if (this.type.items === 'atomic') return sequenceOf(results);
+    return this.type.items === 'nodes' ? sequenceOf(inDocumentOrder(results as XdmNode[])) : orderedResults(results);
   }
 
   override evaluateAsStrings(context: DynamicContext): string[] {
@@ -130,9 +138,11 @@ export class MappedPath extends Expression {
     if (!this.isAsync) return this.evaluate(context);
     return after(this.#nodes.evaluateAsync(context), (nodes) => {
       const size = nodes.length;
-      const step = (index: number): Awaitable<XdmValue> =>
-        this.#step.evaluateAsync(context.withFocus(stepNode(nodes[index] as XdmItem), index + 1, size));
-      return after(flatMapIndexes(size, step), (results) => this.#ordered(results));
+      const step = (index: number): Awaitable<XdmValue> => {
+        const node = stepNode(nodes.at(index) as XdmItem);
+        return this.#step.evaluateAsync(context.withFocus(node, index + 1, size));
+      };
+      return after(flatMapIndexes(size, step), (results) => this.#ordered(itemsOf(results)));
     });
   }
 }

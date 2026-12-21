@@ -1,33 +1,61 @@
-import { EMPTY_SEQUENCE, includesNode, mergeInDocumentOrder, type XdmValue } from '@exemplarjs/xdm';
-import { Expression } from '@/expressions/expression';
+import {
+  EMPTY_SEQUENCE,
+  includesNode,
+  isNode,
+  mergeInDocumentOrder,
+  type XdmItem,
+  type XdmNode,
+  type XdmValue,
+} from '@exemplarjs/xdm';
+import {
+  filterIndexes,
+  mergeIndexes,
+  nodeSequenceOf,
+  orderedIndexesOf,
+  sequenceOf,
+  sharedTree,
+} from '@exemplarjs/xdm/internal';
+import { BinaryExpression, type Expression } from '@/expressions/expression';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { nodeSetOf } from '@/runtime/node-sets';
-import { NODES } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 
 /** The set operations: `|` is `union`. */
 export type SetOperator = 'union' | 'intersect' | 'except';
 
 /** `a union b`, `a intersect b`, `a except b`: nodes in document order without duplicates; XPTY0004 for an operand that is not nodes. */
-export class SetOperation extends Expression {
-  readonly #left: Expression;
+export class SetOperation extends BinaryExpression {
   readonly #operator: SetOperator;
-  readonly #right: Expression;
 
   constructor(left: Expression, operator: SetOperator, right: Expression) {
-    super(NODES, left.reads | right.reads);
-    this.#left = left;
+    super(StaticTypes.NODES, left, right);
     this.#operator = operator;
-    this.#right = right;
   }
 
   evaluate(context: DynamicContext): XdmValue {
     const operator = this.#operator;
-    const first = nodeSetOf(this.#left.evaluate(context), operator);
-    const second = nodeSetOf(this.#right.evaluate(context), operator);
-    if (operator === 'union') return mergeInDocumentOrder(first, second);
+    const left = this.left.evaluate(context);
+    const right = this.right.evaluate(context);
+    if (left.length === 0 && right.length === 0) return EMPTY_SEQUENCE;
+    const nonEmpty = left.length === 0 ? right : left;
+    // One node united with nothing is the result as it is.
+    if (operator === 'union' && left.length + right.length === 1 && isNode(nonEmpty.at(0) as XdmItem)) return nonEmpty;
+    // Nodes of one tree, or none on one side, combine by their indexes.
+    const tree = sharedTree(nonEmpty);
+    if (tree === undefined || (right.length > 0 && sharedTree(right) !== tree))
+      return this.#combinedNodes(nodeSetOf(left, operator), right);
+    const first = orderedIndexesOf(left);
+    const second = orderedIndexesOf(right);
+    if (operator === 'union') return nodeSequenceOf(tree, mergeIndexes(first, second));
+    return nodeSequenceOf(tree, filterIndexes(first, second, operator));
+  }
+
+  /** The operation on the first operand's node set and the second operand, as nodes. */
+  #combinedNodes(first: readonly XdmNode[], right: XdmValue): XdmValue {
+    const operator = this.#operator;
+    const second = nodeSetOf(right, operator);
+    if (operator === 'union') return sequenceOf(mergeInDocumentOrder(first, second));
     const isIntersection = operator === 'intersect';
-    // With no nodes on one side, an intersection has none and a difference all of the first.
-    if (first.length === 0 || second.length === 0) return isIntersection ? EMPTY_SEQUENCE : first;
-    return first.filter((node) => includesNode(second, node) === isIntersection);
+    return sequenceOf(first.filter((node) => includesNode(second, node) === isIntersection));
   }
 }

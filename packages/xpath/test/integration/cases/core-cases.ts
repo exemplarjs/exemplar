@@ -2,6 +2,8 @@ import type { Cases } from './case.ts';
 
 /** A collation that ignores case and accents. */
 const PRIMARY = "'http://www.w3.org/2013/collation/UCA?strength=primary'";
+/** A UCA collation that compares a run of digits as a number. */
+const NUMERIC = "'http://www.w3.org/2013/collation/UCA?numeric=yes'";
 
 /** A collation that ignores the case of ASCII letters. */
 const ASCII_CASE = "'http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive'";
@@ -106,7 +108,13 @@ export const CORE_CASES: Cases = {
       "collation-key('a') eq collation-key('a'), collation-key('a') eq collation-key('b')",
       ['xs:boolean true', 'xs:boolean false'],
     ],
-    [`collation-key('a', ${PRIMARY})`, { code: 'FOCH0004' }],
+    [
+      `collation-key('abc', ${PRIMARY}) eq collation-key('ÁBC', ${PRIMARY}),
+       collation-key('abc', ${PRIMARY}) lt collation-key('abd', ${PRIMARY}),
+       map:merge((map{collation-key('A', ${PRIMARY}): 1}, map{collation-key('a', ${PRIMARY}): 2}),
+         map{'duplicates': 'use-last'})?(collation-key('A', ${PRIMARY}))`,
+      ['xs:boolean true', 'xs:boolean true', 'xs:integer 2'],
+    ],
     ["normalize-unicode('a', 'NFX')", { code: 'FOCH0003' }],
     ["compare('a', 'b', 'urn:no-such-collation')", { code: 'FOCH0002' }],
     ['codepoints-to-string(0)', { code: 'FOCH0001' }],
@@ -281,5 +289,14 @@ export const CORE_CASES: Cases = {
     ],
     ["compare('a', 'b', 'http://www.w3.org/2013/collation/UCA?nonsense=1;fallback=no')", { code: 'FOCH0002' }],
     [`contains('abc', 'B', ${PRIMARY}), contains('abc', 'd', ${PRIMARY})`, ['xs:boolean true', 'xs:boolean false']],
+    [
+      `contains('Chapter-100', 'Chapter-10', ${NUMERIC}), contains('Chapter-10 a', 'Chapter-10', ${NUMERIC}),
+       starts-with('100 a', '10', ${NUMERIC}), ends-with('a 110', '10', ${NUMERIC}), contains('a 007 b', '7', ${NUMERIC})`,
+      ['xs:boolean false', 'xs:boolean true', 'xs:boolean false', 'xs:boolean false', 'xs:boolean true'],
+    ],
+    [
+      `substring-after('Chapter-100-bis', 'Chapter-10', ${NUMERIC}), substring-before('v12 12', '12', ${NUMERIC})`,
+      ['xs:string ', 'xs:string v'],
+    ],
   ],
 };

@@ -21,7 +21,7 @@ import { fail } from './internal.ts';
 const { CHARACTERS, ENTITY_REFERENCE, NEED_INPUT } = EventType;
 
 /** The other parts of the reader that the expander works with; the stream reader hands them over. */
-export interface ExpanderParts {
+export interface ExpanderDependencies {
   readonly entities: EntityStack;
   readonly elements: ElementStack;
   readonly errors: ErrorReporter;
@@ -52,7 +52,7 @@ export class EntityExpander {
   readonly #options: ResolvedOptions;
   readonly #registry: DecoderRegistry;
   readonly #async: boolean;
-  readonly #parts: ExpanderParts;
+  readonly #dependencies: ExpanderDependencies;
   #externalReader: ExternalReader | undefined;
   #counter: EntityCounter | undefined;
   /** The entity name an ENTITY_REFERENCE event reports. */
@@ -70,11 +70,11 @@ export class EntityExpander {
   /** The document offset of that reference, where its ENTITY_REFERENCE event is reported. */
   hiddenOffset = 0;
 
-  constructor(options: ResolvedOptions, registry: DecoderRegistry, async: boolean, parts: ExpanderParts) {
+  constructor(options: ResolvedOptions, registry: DecoderRegistry, async: boolean, dependencies: ExpanderDependencies) {
     this.#options = options;
     this.#registry = registry;
     this.#async = async;
-    this.#parts = parts;
+    this.#dependencies = dependencies;
   }
 
   /** What reads external entities, made when first needed. */
@@ -109,7 +109,7 @@ export class EntityExpander {
 
   /** The value of attribute `attributeIndex` of the current start tag, normalized with its entity references expanded (§3.3.3). */
   expandedAttributeValue(attributeIndex: number, store: DeclarationStore): string {
-    const { entities, errors } = this.#parts;
+    const { entities, errors } = this.#dependencies;
     const tokenizer = entities.current;
     const valueStart = tokenizer.attributeValueStart[attributeIndex] as number;
     const context: ExpansionContext = {
@@ -135,11 +135,11 @@ export class EntityExpander {
    * when the entity's own tokenizer now reads on.
    */
   expandReference(store: DeclarationStore, offset: number): EventType | undefined {
-    const tokenizer = this.#parts.entities.current;
+    const tokenizer = this.#dependencies.entities.current;
     if (this.#options.namespaceAware && tokenizer.nameColonCount > 0) {
       this.#fail(ErrorCode.NS_COLON, 'An entity name must not contain a colon', tokenizer.nameStart);
     }
-    if (this.#parts.elements.depth === 0) {
+    if (this.#dependencies.elements.depth === 0) {
       this.#fail(ErrorCode.WF_CONTENT_OUTSIDE_ROOT, 'References are not allowed outside the root element');
     }
     const name = tokenizer.buffer.slice(tokenizer.nameStart, tokenizer.nameEnd);
@@ -150,8 +150,8 @@ export class EntityExpander {
       this.#fail(ErrorCode.WF_UNDECLARED_ENTITY, `The entity ${name} is not declared`, tokenizer.nameStart);
     }
     if (found === 'undeclared') {
-      const location = this.#parts.entities.locationIn(tokenizer, tokenizer.nameStart);
-      this.#parts.errors.error(ErrorCode.VC_ENTITY_DECLARED, `The entity ${name} is not declared`, location);
+      const location = this.#dependencies.entities.locationIn(tokenizer, tokenizer.nameStart);
+      this.#dependencies.errors.error(ErrorCode.VC_ENTITY_DECLARED, `The entity ${name} is not declared`, location);
     }
     return typeof found === 'string' ? ENTITY_REFERENCE : this.#expandEntity(found, offset);
   }
@@ -165,9 +165,9 @@ export class EntityExpander {
     if (!this.#options.replaceEntityReferences) {
       this.text = value ?? '';
       if (this.#options.validator === undefined) return ENTITY_REFERENCE;
-      if (this.#parts.processing.validatorOnlyDepth === 0) return this.#expandHidden(entity, offset);
+      if (this.#dependencies.processing.validatorOnlyDepth === 0) return this.#expandHidden(entity, offset);
     }
-    if (this.#parts.entities.isOpen(name)) {
+    if (this.#dependencies.entities.isOpen(name)) {
       this.#fail(ErrorCode.WF_RECURSIVE_ENTITY, `The entity ${name} refers to itself`);
     }
     return value === undefined ? this.#expandExternal(entity, offset) : this.#expandInternal(name, value, offset);
@@ -175,7 +175,7 @@ export class EntityExpander {
 
   /** Expands an entity for the validator alone; the caller sees the reference once the expansion ends (§3). */
   #expandHidden(entity: EntityDeclaration, offset: number): EventType | undefined {
-    const { entities, processing } = this.#parts;
+    const { entities, processing } = this.#dependencies;
     const depth = entities.depth;
     processing.validatorOnlyDepth = depth + 1;
     this.#hiddenName = entity.name;
@@ -193,7 +193,7 @@ export class EntityExpander {
   /** Expands an internal entity: text without markup becomes one CHARACTERS event, anything else is tokenized. */
   #expandInternal(name: string, value: string, offset: number): EventType | undefined {
     this.#failIfExceeded(this.counter.countGeneralExpansion(value.length));
-    const { entities, processing } = this.#parts;
+    const { entities, processing } = this.#dependencies;
     if (processing.validatorOnlyDepth === 0 && !value.includes('<') && !value.includes('&')) {
       if (value.includes(']]>')) this.#fail(ErrorCode.WF_CDATA_END_IN_TEXT, ']]> is not allowed in character data');
       processing.entityStarted(name);
@@ -204,13 +204,13 @@ export class EntityExpander {
       }
       this.countNode();
       this.literalText = value;
-      if (processing.hearsEntities) this.#literalEntityName = name;
+      if (processing.reportsEntityBoundaries) this.#literalEntityName = name;
       return CHARACTERS;
     }
     const source = stringSource(value);
     const tokenizer =
-      entities.takeSpareTokenizer()?.reset(source) ??
-      this.#parts.createTokenizer(source, { replacementText: true, version11: entities.document.version11 });
+      entities.pollPooledTokenizer()?.reset(source) ??
+      this.#dependencies.createTokenizer(source, { replacementText: true, version11: entities.document.version11 });
     this.#enter(name, tokenizer, offset, undefined);
     tokenizer.readDeclaration();
     return undefined;
@@ -219,7 +219,7 @@ export class EntityExpander {
   /** Expands an external parsed entity a resolver supplies; one that is not read is reported as a skipped entity. */
   #expandExternal(entity: EntityDeclaration, offset: number): EventType | undefined {
     if (!this.#options.supportExternalEntities) return ENTITY_REFERENCE;
-    const { entities, errors } = this.#parts;
+    const { entities, errors } = this.#dependencies;
     const referringTokenizer = entities.current;
     let resolved;
     try {
@@ -236,7 +236,7 @@ export class EntityExpander {
     const text = new CountedSource(opened.text, (size, length) =>
       this.#failIfExceeded(this.counter.countExternalText(size, length))
     );
-    const entityTokenizer = this.#parts.createTokenizer(text, { textDeclaration: true, version11 });
+    const entityTokenizer = this.#dependencies.createTokenizer(text, { textDeclaration: true, version11 });
     this.#enter(entity.name, entityTokenizer, offset, resolved.systemId);
     entityTokenizer.readDeclaration();
     if (entityTokenizer.declaration?.version === '1.1' && !version11) {
@@ -246,7 +246,7 @@ export class EntityExpander {
     const declaration = entityTokenizer.declaration;
     const problem = checkDeclaredEncoding(detection, declaration?.encoding);
     if (problem?.level === 'fatal') throw scanError(problem.code, 0, problem.message);
-    this.#parts.processing.listener?.readExternal?.(
+    this.#dependencies.processing.listener?.readExternal?.(
       entity.name,
       detection?.decoderName,
       declaration?.encoding,
@@ -257,11 +257,11 @@ export class EntityExpander {
 
   /** Starts reading an entity's text with `tokenizer`, in place of the current text. */
   #enter(name: string, tokenizer: Tokenizer, offset: number, systemId: string | undefined): void {
-    const { entities, processing } = this.#parts;
+    const { entities, processing } = this.#dependencies;
     const parent = entities.current;
     // The names and bindings so far refer to the text being left, so slice them first.
-    this.#parts.sliceBeforeLeaving(parent);
-    entities.enter(name, tokenizer, offset - parent.bufferOffset, this.#parts.elements.depth, systemId);
+    this.#dependencies.sliceBeforeLeaving(parent);
+    entities.enter(name, tokenizer, offset - parent.bufferOffset, this.#dependencies.elements.depth, systemId);
     processing.entityStarted(name);
     // The validator hears of an expansion it alone sees from the reference that ends it.
     if (entities.depth !== processing.validatorOnlyDepth) processing.validation?.entity(name);
@@ -269,9 +269,9 @@ export class EntityExpander {
 
   /** Closes the innermost entity, whose text has ended; returns ENTITY_REFERENCE when only the validator saw it expand, else undefined. */
   endEntity(): EventType | undefined {
-    const { entities, processing } = this.#parts;
+    const { entities, processing } = this.#dependencies;
     const hidden = entities.depth === processing.validatorOnlyDepth;
-    const frame = entities.leave(this.#parts.elements.depth);
+    const frame = entities.leave(this.#dependencies.elements.depth);
     if (hidden) {
       processing.validatorOnlyDepth = 0;
       this.name = this.#hiddenName;
@@ -287,7 +287,7 @@ export class EntityExpander {
     const name = this.#literalEntityName;
     if (name === undefined) return;
     this.#literalEntityName = undefined;
-    this.#parts.processing.entityEnded(name, this.#parts.entities);
+    this.#dependencies.processing.entityEnded(name, this.#dependencies.entities);
   }
 
   /** Throws when an entity limit has been passed, as `exceeded` reports. */
@@ -297,6 +297,6 @@ export class EntityExpander {
 
   /** Throws a fatal error at an index in the current text, the current token's start by default. */
   #fail(code: ErrorCode, message: string, index?: number): never {
-    return fail(this.#parts.entities.current, code, message, index);
+    return fail(this.#dependencies.entities.current, code, message, index);
   }
 }

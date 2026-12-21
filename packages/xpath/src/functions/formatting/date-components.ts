@@ -1,4 +1,4 @@
-import { type CivilDate, DAYS_PER_WEEK, dayNumber, floorModulo, MONTHS_PER_YEAR } from '@exemplarjs/xdm/internal';
+import { type CivilDate, DAYS_PER_WEEK, dayNumber, floorModulo } from '@exemplarjs/xdm/internal';
 
 /**
  * The calendar arithmetic behind the `d`, `F`, `W` and `w` components of `format-date`: days
@@ -27,24 +27,26 @@ export function isoWeekday(date: CivilDate): number {
   return Number(weekdayIndex(dayNumber(date.year, date.month, date.day))) + 1;
 }
 
-/** The week of a period starting on a day number that holds a date whose week's Thursday is `thursday`. */
-function weekFrom(periodStart: bigint, thursday: bigint): number {
-  return Number((thursday - periodStart) / DAYS_PER_WEEK) + 1;
-}
-
 /** The day number of the Thursday of a date's week. */
 function thursdayOf(date: CivilDate): bigint {
   const days = dayNumber(date.year, date.month, date.day);
   return days - weekdayIndex(days) + THURSDAY_OFFSET;
 }
 
+/** The week of a period that holds a date: counted to its week's Thursday, from the last of the periods' first days that is not after it. */
+function weekOfPeriod(date: CivilDate, periodStarts: readonly bigint[]): number {
+  const thursday = thursdayOf(date);
+  const start = periodStarts.findLast((firstDay) => firstDay <= thursday) as bigint;
+  return Number((thursday - start) / DAYS_PER_WEEK) + 1;
+}
+
 /** The ISO 8601 week of the year: week 1 holds the year's first Thursday, and earlier days are in the last week of the year before. */
 export function weekOfYear(date: CivilDate): number {
-  const thursday = thursdayOf(date);
-  let year = date.year;
-  if (thursday < dayNumber(year, 1, 1)) year--;
-  else if (thursday >= dayNumber(year + 1, 1, 1)) year++;
-  return weekFrom(dayNumber(year, 1, 1), thursday);
+  const { year } = date;
+  return weekOfPeriod(
+    date,
+    [year - 1, year, year + 1].map((each) => dayNumber(each, 1, 1))
+  );
 }
 
 /**
@@ -52,9 +54,7 @@ export function weekOfYear(date: CivilDate): number {
  * week of the month before. Later days stay in their own month, as its fifth or sixth week.
  */
 export function weekOfMonth(date: CivilDate): number {
-  const thursday = thursdayOf(date);
   const { year, month } = date;
-  if (thursday >= dayNumber(year, month, 1)) return weekFrom(dayNumber(year, month, 1), thursday);
-  const [previousYear, previousMonth] = month === 1 ? [year - 1, MONTHS_PER_YEAR] : [year, month - 1];
-  return weekFrom(dayNumber(previousYear, previousMonth, 1), thursday);
+  // Month 0 is the December of the year before.
+  return weekOfPeriod(date, [dayNumber(year, month - 1, 1), dayNumber(year, month, 1)]);
 }

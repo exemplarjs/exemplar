@@ -8,7 +8,7 @@ import {
 } from './references.ts';
 
 // Module-level constants, so V8 can inline them.
-const { HASH, LINE_FEED, LOWER_X } = Char;
+const { AMPERSAND, CARRIAGE_RETURN, HASH, LINE_FEED, LOWER_X, NEXT_LINE } = Char;
 
 /** An XML 1.1 line end: CR LF, CR NEL, a lone CR, NEL or LS. */
 const LINE_END_XML_11 = /\r[\n\u0085]?|[\u0085\u2028]/g;
@@ -78,6 +78,36 @@ export function decodeReferences(text: string): string {
   }
   return copiedTo === 0 ? text : decoded + text.slice(copiedTo);
 }
+
+/**
+ * The index in `raw`, an attribute value written from `start` to `end`, of the character at `valueIndex` once it is
+ * normalized; one from an entity of the DTD is at that entity's reference.
+ */
+export function rawIndexOf(raw: string, start: number, end: number, valueIndex: number, version11: boolean): number {
+  let index = start;
+  for (let remaining = valueIndex; remaining > 0 && index < end; remaining--) {
+    // eslint-disable-next-line prefer-code-point -- the characters sought are ASCII
+    const code = raw.charCodeAt(index);
+    if (code === AMPERSAND) {
+      const semicolon = raw.indexOf(';', index);
+      const replacement = referenceText(raw, index, semicolon);
+      if (replacement === '') return index;
+      remaining -= replacement.length - 1;
+      index = semicolon + 1;
+    } else index += code === CARRIAGE_RETURN && isLineEndPair(raw, index + 1, version11) ? LINE_END_PAIR_LENGTH : 1;
+  }
+  return index;
+}
+
+/** Whether the character at `index` ends a two-character line end begun by the CR before it. */
+function isLineEndPair(raw: string, index: number, version11: boolean): boolean {
+  // eslint-disable-next-line prefer-code-point -- the characters sought are never half a surrogate pair
+  const code = raw.charCodeAt(index);
+  return code === LINE_FEED || (version11 && code === NEXT_LINE);
+}
+
+/** How long a two-character line end is as given. */
+const LINE_END_PAIR_LENGTH = '\r\n'.length;
 
 /** What the reference from the `&` at `ampersand` to the `;` at `semicolon` stands for. */
 function referenceText(text: string, ampersand: number, semicolon: number): string {

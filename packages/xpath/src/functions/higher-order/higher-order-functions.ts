@@ -1,42 +1,37 @@
-import {
-  EMPTY_SEQUENCE,
-  type XdmArray,
-  XdmAtomicValue,
-  type XdmFunction,
-  type XdmItem,
-  type XdmValue,
-  XS,
-} from '@exemplarjs/xdm';
+import { EMPTY_SEQUENCE, type XdmArray, XdmAtomicValue, type XdmFunction, type XdmValue } from '@exemplarjs/xdm';
+import { concatenated, itemsOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import type { QName } from '@exemplarjs/xml';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { integerResult, isTrue, numberArgument, onlyItem } from '@/functions/core/values';
+import {
+  collationArgument,
+  integerResult,
+  isTrue,
+  numberArgument,
+  onlyItem,
+  qNameResult,
+} from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { defineFocusFunction, defineFunction } from '@/functions/signatures';
-import { after, mapIndexes, flatMapIndexes, filterItems, type Awaitable } from '@/runtime/awaitable';
+import { defineFunction, definePreparedFocusFunction, definePreparedFunction } from '@/functions/signatures';
+import { after, mapIndexes, type Awaitable } from '@/runtime/awaitable';
 import { READS_FOCUS } from '@/runtime/dynamic-context';
 import { callFunction } from '@/runtime/function-items';
 import { namedFunction } from '@/runtime/named-functions';
-import { defineSorts } from './sort-keys.ts';
-
-/** Each item of a sequence as a value of its own, as the functions on sequences pass items to function items. */
-function singletons(items: XdmValue): XdmValue[] {
-  return items.map((item) => [item]);
-}
+import { sortValues } from './sort-keys.ts';
 
 /** The function applied to each value in turn, a result for each. */
-export function applyToEach(values: readonly XdmValue[], action: XdmFunction): Awaitable<XdmValue[]> {
+function applyToEach(values: readonly XdmValue[], action: XdmFunction): Awaitable<XdmValue[]> {
   return mapIndexes(values.length, (index) => callFunction(action, [values[index] as XdmValue]));
 }
 
 /** The values for which a predicate is true. */
-export function keepWhere(values: readonly XdmValue[], predicate: XdmFunction): Awaitable<XdmValue[]> {
+function filterValues(values: readonly XdmValue[], predicate: XdmFunction): Awaitable<XdmValue[]> {
   return after(applyToEach(values, predicate), (results) =>
     values.filter((_, index) => isTrue(results[index] as XdmValue))
   );
 }
 
 /** The function applied to the result so far and each value, from the first; from `right`, to each value and the result, from the last. */
-export function fold(
+function fold(
   values: readonly XdmValue[],
   zero: XdmValue,
   action: XdmFunction,
@@ -56,13 +51,57 @@ export function fold(
 }
 
 /** The function applied to the values at each position of both lists, as far as the shorter goes. */
-export function applyToPairs(
+function applyToPairs(
   first: readonly XdmValue[],
   second: readonly XdmValue[],
   action: XdmFunction
 ): Awaitable<XdmValue[]> {
   const count = Math.min(first.length, second.length);
   return mapIndexes(count, (index) => callFunction(action, [first[index] as XdmValue, second[index] as XdmValue]));
+}
+
+/** What F&O defines the same functions on twice: a sequence of items in the `fn` namespace, and an array of members in the `array` one. */
+interface ValueList {
+  readonly prefix: 'fn' | 'array';
+  /** The type of the whole list, as signatures write it, and of each value in it. */
+  readonly list: string;
+  readonly value: string;
+  /** The values of an argument of the list's type. */
+  readonly valuesOf: (list: XdmValue | undefined) => readonly XdmValue[];
+  /** The list that holds some values. */
+  readonly listOf: (values: readonly XdmValue[]) => XdmValue;
+}
+
+/** The functions that call function items on the values of a list: `for-each`, `filter`, the folds, `for-each-pair` and `sort`. */
+export function defineListFunctions({ prefix, list, value, valuesOf, listOf }: ValueList): FunctionDefinition[] {
+  return [
+    defineFunction(
+      `${prefix}:for-each($list as ${list}, $action as function(${value}) as item()*) as ${list}`,
+      ([values, action]) => after(applyToEach(valuesOf(values), onlyItem(action)), listOf)
+    ),
+    defineFunction(
+      `${prefix}:filter($list as ${list}, $predicate as function(${value}) as xs:boolean) as ${list}`,
+      ([values, predicate]) => after(filterValues(valuesOf(values), onlyItem(predicate)), listOf)
+    ),
+    defineFunction(
+      `${prefix}:fold-left($list as ${list}, $zero as item()*, $action as function(item()*, ${value}) as item()*) as item()*`,
+      ([values, zero = EMPTY_SEQUENCE, action]) => fold(valuesOf(values), zero, onlyItem(action), 'left')
+    ),
+    defineFunction(
+      `${prefix}:fold-right($list as ${list}, $zero as item()*, $action as function(${value}, item()*) as item()*) as item()*`,
+      ([values, zero = EMPTY_SEQUENCE, action]) => fold(valuesOf(values), zero, onlyItem(action), 'right')
+    ),
+    defineFunction(
+      `${prefix}:for-each-pair($list1 as ${list}, $list2 as ${list}, $action as function(${value}, ${value}) as item()*) as ${list}`,
+      ([first, second, action]) => after(applyToPairs(valuesOf(first), valuesOf(second), onlyItem(action)), listOf)
+    ),
+    definePreparedFunction(
+      `${prefix}:sort($list as ${list}, $collation? as xs:string?, $key? as function(${value}) as xs:anyAtomicType*) as ${list}`,
+      (evaluationContext) =>
+        ([values, collation, key], context) =>
+          after(sortValues(valuesOf(values), collationArgument(collation, evaluationContext), key, context), listOf)
+    ),
+  ];
 }
 
 /** `fn:apply`: the function called with the members of an array as its arguments; FOAP0001 when they are not as many as its arity. */
@@ -79,63 +118,32 @@ function apply(action: XdmFunction, argumentArray: XdmArray): Awaitable<XdmValue
 /** The higher-order functions (F&O §16): on function items, and those that take functions as arguments. */
 export const HIGHER_ORDER_FUNCTIONS: readonly FunctionDefinition[] = [
   // The function it finds runs in this focus, whatever that one reads of it.
-  defineFocusFunction(
+  definePreparedFocusFunction(
     READS_FOCUS,
     'fn:function-lookup($name as xs:QName, $arity as xs:integer) as function(*)?',
-    ([name, arity], context) => {
-      const { namespaceURI, localName } = onlyItem<XdmAtomicValue>(name).value as QName;
-      const { staticContext } = context.environment;
-      const library = staticContext.functionLookupLibrary;
-      const make = namedFunction(namespaceURI, localName, numberArgument(arity), staticContext, library);
-      return make === undefined ? EMPTY_SEQUENCE : [make(context)];
-    }
+    (evaluationContext) =>
+      ([name, arity], context) => {
+        const { namespaceURI, localName } = onlyItem<XdmAtomicValue>(name).value as QName;
+        const library = evaluationContext.functionLookupLibrary;
+        const make = namedFunction(namespaceURI, localName, numberArgument(arity), evaluationContext, library);
+        return make === undefined ? EMPTY_SEQUENCE : new SingletonSequence(make(context));
+      }
   ),
   defineFunction('fn:function-name($func as function(*)) as xs:QName?', ([func]) => {
     const name = onlyItem<XdmFunction>(func).name;
-    return name === undefined ? EMPTY_SEQUENCE : [new XdmAtomicValue(XS.QName, name)];
+    return name === undefined ? EMPTY_SEQUENCE : qNameResult(name);
   }),
   defineFunction('fn:function-arity($func as function(*)) as xs:integer', ([func]) =>
     integerResult(onlyItem<XdmFunction>(func).arity)
   ),
-  defineFunction(
-    'fn:for-each($seq as item()*, $action as function(item()) as item()*) as item()*',
-    ([items = [], action]) => {
-      const each = onlyItem<XdmFunction>(action);
-      return flatMapIndexes(items.length, (index) => callFunction(each, [[items[index] as XdmItem]]));
-    }
-  ),
-  defineFunction(
-    'fn:filter($seq as item()*, $f as function(item()) as xs:boolean) as item()*',
-    ([items = [], predicate]) => {
-      const test = onlyItem<XdmFunction>(predicate);
-      return filterItems(items, (index) => after(callFunction(test, [[items[index] as XdmItem]]), isTrue));
-    }
-  ),
-  defineFunction(
-    'fn:fold-left($seq as item()*, $zero as item()*, $f as function(item()*, item()) as item()*) as item()*',
-    ([items = [], zero = [], action]) => fold(singletons(items), zero, onlyItem(action), 'left')
-  ),
-  defineFunction(
-    'fn:fold-right($seq as item()*, $zero as item()*, $f as function(item(), item()*) as item()*) as item()*',
-    ([items = [], zero = [], action]) => fold(singletons(items), zero, onlyItem(action), 'right')
-  ),
-  defineFunction(
-    'fn:for-each-pair($seq1 as item()*, $seq2 as item()*, $action as function(item(), item()) as item()*) as item()*',
-    ([first = [], second = [], action]) => {
-      const each = onlyItem<XdmFunction>(action);
-      const count = Math.min(first.length, second.length);
-      return flatMapIndexes(count, (index) =>
-        callFunction(each, [[first[index] as XdmItem], [second[index] as XdmItem]])
-      );
-    }
-  ),
+  ...defineListFunctions({
+    prefix: 'fn',
+    list: 'item()*',
+    value: 'item()',
+    valuesOf: (items = EMPTY_SEQUENCE) => itemsOf(items).map((item) => new SingletonSequence(item)),
+    listOf: concatenated,
+  }),
   defineFunction('fn:apply($function as function(*), $array as array(*)) as item()*', ([action, array]) =>
     apply(onlyItem(action), onlyItem(array))
-  ),
-  ...defineSorts(
-    'fn:sort($input as item()*) as item()*',
-    'function(item()) as xs:anyAtomicType*',
-    (items = []) => singletons(items),
-    (sorted) => sorted.flat()
   ),
 ];

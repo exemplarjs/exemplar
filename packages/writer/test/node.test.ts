@@ -35,20 +35,20 @@ function make(
 }
 
 /** Splits a qualified name into prefix and local name, the prefix null when there is none. */
-function parts(qName: string): [string | null, string] {
+function splitName(qName: string): [string | null, string] {
   const colon = qName.indexOf(':');
   return colon === -1 ? [null, qName] : [qName.slice(0, colon), qName.slice(colon + 1)];
 }
 
 /** A DOM Level 2 element, created with createElementNS. */
 function element(qName: string, uri: string | null, attributes: Node[] = [], children: Node[] = []): Node {
-  const [prefix, localName] = parts(qName);
+  const [prefix, localName] = splitName(qName);
   return make({ nodeType: 1, nodeName: qName, namespaceURI: uri, prefix, localName }, children, attributes);
 }
 
 /** A DOM Level 2 attribute, created with createAttributeNS; namespace declarations go in the xmlns namespace. */
 function attribute(qName: string, value: string, uri: string | null = null): Node {
-  const [prefix, localName] = parts(qName);
+  const [prefix, localName] = splitName(qName);
   const ns = uri ?? (qName === 'xmlns' || prefix === 'xmlns' ? XMLNS : null);
   return make({ nodeType: 2, nodeName: qName, nodeValue: value, namespaceURI: ns, prefix, localName });
 }

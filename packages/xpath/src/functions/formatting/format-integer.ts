@@ -1,8 +1,12 @@
 import { LruCache } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { optionalAtomic, stringArgument, stringResult } from '@/functions/core/values';
-import { CALL_CACHE_CAPACITY, type FunctionDefinition } from '@/functions/function-library';
-import { defineStatefulWithLast, type LastImplementation } from '@/functions/signatures';
+import {
+  CALL_CACHE_CAPACITY,
+  type FunctionDefinition,
+  type FunctionImplementation,
+} from '@/functions/function-library';
+import { definePreparedFunction } from '@/functions/signatures';
 import {
   FORMAT_MODIFIER,
   formatInteger,
@@ -32,7 +36,7 @@ function parseIntegerPicture(picture: string): IntegerPicture {
   if (!WHOLE_MODIFIER.test(modifier))
     dynamicError(XPathErrorCode.INVALID_NUMBER_PICTURE, `'${modifier}' is not a format modifier`);
   return {
-    token: parsePrimaryToken(token, XPathErrorCode.INVALID_NUMBER_PICTURE),
+    token: parsePrimaryToken(token, XPathErrorCode.INVALID_NUMBER_PICTURE, modifier.endsWith('a')),
     style: { ordinal: modifier.startsWith('o') },
   };
 }
@@ -42,7 +46,7 @@ function parseIntegerPicture(picture: string): IntegerPicture {
  * ordinals are English whatever the language asked for. Each place it is called from keeps the
  * pictures it has parsed.
  */
-function integerFormatter(): LastImplementation {
+function integerFormatter(): FunctionImplementation {
   const pictures = new LruCache<string, IntegerPicture>(CALL_CACHE_CAPACITY);
   return (args) => {
     const picture = pictures.computeIfAbsent(stringArgument(args[1]), parseIntegerPicture);
@@ -51,9 +55,10 @@ function integerFormatter(): LastImplementation {
   };
 }
 
-/** `fn:format-integer` with and without a language (F&O §4.6.1). */
-export const FORMAT_INTEGER_FUNCTIONS: readonly FunctionDefinition[] = defineStatefulWithLast(
-  'fn:format-integer($value as xs:integer?, $picture as xs:string) as xs:string',
-  '$lang as xs:string?',
-  integerFormatter
-);
+/** `fn:format-integer` (F&O §4.6.1). */
+export const FORMAT_INTEGER_FUNCTIONS: readonly FunctionDefinition[] = [
+  definePreparedFunction(
+    'fn:format-integer($value as xs:integer?, $picture as xs:string, $lang? as xs:string?) as xs:string',
+    integerFormatter
+  ),
+];

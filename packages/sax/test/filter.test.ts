@@ -250,17 +250,17 @@ describe('XMLFilterImpl (SAX2 XMLFilterImpl)', () => {
   });
 
   it('stops following a filter it no longer passes events to', () => {
-    const kept = textRecorder();
+    const inner = textRecorder();
     const dropped = textRecorder();
     const before = new XMLFilterImpl(dropped.handler);
     const outer = new XMLFilterImpl(before);
-    outer.handler = new XMLFilterImpl(kept.handler);
+    outer.handler = new XMLFilterImpl(inner.handler);
     before.handler = {};
     outer.characters('kept');
     const next = new XMLFilterImpl(before);
     before.handler = dropped.handler;
     next.characters('dropped');
-    expect(kept.calls).toEqual(['characters(kept)']);
+    expect(inner.calls).toEqual(['characters(kept)']);
     expect(dropped.calls).toEqual(['characters(dropped)']);
   });
 

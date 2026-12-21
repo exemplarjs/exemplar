@@ -15,11 +15,7 @@ describe('integers', () => {
   });
 
   it('checks the ranges of the integer types and the types they derive from', () => {
-    expect([inIntegerRange(127n, XS.byte), inIntegerRange(128n, XS.byte), inIntegerRange(-129n, XS.byte)]).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    expect([127n, 128n, -129n].map((value) => inIntegerRange(value, XS.byte))).toEqual([true, false, false]);
     expect([inIntegerRange(0n, XS.positiveInteger), inIntegerRange(-1n, XS.unsignedByte)]).toEqual([false, false]);
     expect(inIntegerRange(2n ** 70n, XS.integer)).toBe(true);
   });

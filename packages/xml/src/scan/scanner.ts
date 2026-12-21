@@ -117,7 +117,7 @@ export function scanError(code: string, index: number, message: string): ScanErr
 const SLICE_COMPARE_LENGTH = 16;
 
 /** Whether `text` holds `expected` at `start`; faster than `startsWith` with a position. */
-export function holdsAt(text: string, start: number, expected: string): boolean {
+export function matchesAt(text: string, start: number, expected: string): boolean {
   const length = expected.length;
   if (length > SLICE_COMPARE_LENGTH) {
     // The last character rejects most mismatches before a slice.

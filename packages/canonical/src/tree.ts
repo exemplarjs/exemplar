@@ -6,7 +6,7 @@ import {
   localPartOf,
   type NodeLike,
   NodeType,
-  NOWHERE,
+  NO_LOCATION,
   prefixDeclaredBy,
   prefixOf,
   XML_NAMESPACE,
@@ -43,7 +43,7 @@ export function isNode(value: unknown): value is CanonicalNode {
 
 /** Fails canonicalization of a tree, which has no location to report. */
 function fail(code: ErrorCode, message: string): never {
-  throw ErrorFactory.create(XMLError, code, message, NOWHERE);
+  throw ErrorFactory.create(XMLError, code, message, NO_LOCATION);
 }
 
 /**
@@ -86,7 +86,7 @@ export class TreeCanonicalizer extends Canonicalizer {
 
   /** The markup of a comment or processing instruction; anything else outside the root element has no canonical form. */
   #commentOrPIMarkup(node: CanonicalNode): string {
-    if (node.nodeType === COMMENT_NODE) return this.keepsComments ? this.commentMarkup(node.nodeValue ?? '') : '';
+    if (node.nodeType === COMMENT_NODE) return this.retainsComments ? this.commentMarkup(node.nodeValue ?? '') : '';
     return node.nodeType === PROCESSING_INSTRUCTION_NODE ? this.piMarkup(node.nodeName, node.nodeValue ?? '') : '';
   }
 

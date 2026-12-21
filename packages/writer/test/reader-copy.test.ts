@@ -97,7 +97,7 @@ describe('StreamWriter.copy', () => {
     ]);
   });
 
-  it('refuses a reader that has to wait for its input', () => {
+  it('refuses an asynchronous reader whose input is pending', () => {
     const writer = new XMLOutputFactory().createStreamWriter(new StringSink());
     const reader = new XMLInputFactory().createAsyncStreamReader();
     expect(() => writer.copy(reader)).toThrow(
@@ -113,7 +113,7 @@ describe('StreamWriter.copyAsync', () => {
     for (let at = 0; at < bytes.length; at += size) yield bytes.subarray(at, at + size);
   }
 
-  it('writes a document as its input arrives, waiting for the destination before each wait for input', async () => {
+  it("writes a document as its input arrives, awaiting the destination's drain() before each fill()", async () => {
     const { sink, text, waits } = countingSink();
     const writer = new XMLOutputFactory().createStreamWriter(sink);
     const reader = new XMLInputFactory({ replaceEntityReferences: false }).createAsyncStreamReader(

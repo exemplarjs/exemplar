@@ -1,4 +1,4 @@
-import { holdsAt, sameSpan } from '@/scan/scanner';
+import { matchesAt, sameSpan } from '@/scan/scanner';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
 
 /**
@@ -68,7 +68,7 @@ export class ElementStack {
   endTagMatches(elementDepth: number, tokenizer: Tokenizer): boolean {
     const length = tokenizer.nameEnd - tokenizer.nameStart;
     const name = this.names[elementDepth];
-    if (name !== undefined) return name.length === length && holdsAt(tokenizer.buffer, tokenizer.nameStart, name);
+    if (name !== undefined) return name.length === length && matchesAt(tokenizer.buffer, tokenizer.nameStart, name);
     const start = (this.nameStarts[elementDepth] as number) - tokenizer.bufferOffset;
     return (
       (this.nameEnds[elementDepth] as number) - tokenizer.bufferOffset - start === length &&
@@ -95,7 +95,7 @@ export class ElementStack {
   }
 
   /** Whether the last change was leaving an element, which can then be put back. */
-  get justLeft(): boolean {
+  get canReenter(): boolean {
     return this.depth === this.#previousDepth - 1;
   }
 

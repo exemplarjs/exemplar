@@ -1,5 +1,5 @@
 /** A URI reference's parts (RFC 3986 Appendix B), without its fragment; an absent part is undefined. */
-interface URIParts {
+interface URIComponents {
   readonly scheme: string | undefined;
   readonly authority: string | undefined;
   readonly path: string;
@@ -7,11 +7,11 @@ interface URIParts {
 }
 
 /** Matches a URI reference's scheme, authority, path and query (RFC 3986 Appendix B). */
-const URI_PARTS = /^(?:([A-Za-z][\d+.A-Za-z-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?/;
+const URI_PATTERN = /^(?:([A-Za-z][\d+.A-Za-z-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?/;
 
 /** Splits a URI reference into its parts. */
-function splitURI(uri: string): URIParts {
-  const [, scheme, authority, path = '', query] = URI_PARTS.exec(uri) as RegExpExecArray;
+function splitURI(uri: string): URIComponents {
+  const [, scheme, authority, path = '', query] = URI_PATTERN.exec(uri) as RegExpExecArray;
   return { scheme, authority, path, query };
 }
 
@@ -33,25 +33,25 @@ export function removeDotSegments(path: string): string {
   const collapsed = path.replaceAll(/\/{2,}/g, '/');
   const absolute = collapsed.startsWith('/');
   const segments = (absolute ? collapsed.slice(1) : collapsed).split('/');
-  const kept: string[] = [];
+  const output: string[] = [];
   for (const segment of segments) {
-    if (segment === '..') applyParentSegment(kept, absolute);
-    else if (segment !== '.') kept.push(segment);
+    if (segment === '..') applyParentSegment(output, absolute);
+    else if (segment !== '.') output.push(segment);
   }
   // A path ending in a dot segment names a directory.
   const last = segments.at(-1);
-  if (last === '.' || last === '..') kept.push('');
-  return (absolute ? '/' : '') + kept.join('/');
+  if (last === '.' || last === '..') output.push('');
+  return (absolute ? '/' : '') + output.join('/');
 }
 
 /** Applies a `..` segment: removes the segment before it, or keeps the `..` when a relative path has none to remove. */
-function applyParentSegment(kept: string[], absolute: boolean): void {
-  if (kept.length > 0 && kept.at(-1) !== '..') kept.pop();
-  else if (!absolute) kept.push('..');
+function applyParentSegment(output: string[], absolute: boolean): void {
+  if (output.length > 0 && output.at(-1) !== '..') output.pop();
+  else if (!absolute) output.push('..');
 }
 
 /** Merges a relative path onto a base path (RFC 3986 §5.2.3): the path replaces the base's last segment. */
-function mergePaths(base: URIParts, basePath: string, path: string): string {
+function mergePaths(base: URIComponents, basePath: string, path: string): string {
   if (base.authority !== undefined && basePath === '') return `/${path}`;
   return basePath.slice(0, basePath.lastIndexOf('/') + 1) + path;
 }

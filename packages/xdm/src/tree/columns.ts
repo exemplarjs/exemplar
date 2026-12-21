@@ -2,8 +2,8 @@
 const SLAB_BYTES = 65_536;
 
 /** The most a set of columns may take from a shared buffer, an eighth of it; larger sets get a buffer of their own. */
-const MAX_CARVED_SHIFT = 3;
-const MAX_CARVED_BYTES = SLAB_BYTES >> MAX_CARVED_SHIFT;
+const MAX_SLAB_ALLOCATION_SHIFT = 3;
+const MAX_SLAB_ALLOCATION_BYTES = SLAB_BYTES >> MAX_SLAB_ALLOCATION_SHIFT;
 
 /** Trimming keeps columns that waste at most an eighth of their room. */
 const ALLOWED_WASTE_SHIFT = 3;
@@ -16,8 +16,8 @@ let slab = new ArrayBuffer(SLAB_BYTES);
 let slabUsed = 0;
 
 /** Room for `bytes` bytes: a buffer and an offset in it, carved from the shared buffer when small. */
-function room(bytes: number): [ArrayBuffer, number] {
-  if (bytes > MAX_CARVED_BYTES) return [new ArrayBuffer(bytes), 0];
+function allocate(bytes: number): [ArrayBuffer, number] {
+  if (bytes > MAX_SLAB_ALLOCATION_BYTES) return [new ArrayBuffer(bytes), 0];
   if (slabUsed + bytes > SLAB_BYTES) {
     slab = new ArrayBuffer(SLAB_BYTES);
     slabUsed = 0;
@@ -37,12 +37,12 @@ export class Columns {
   readonly int32: readonly Int32Array[];
   readonly uint8: readonly Uint8Array[];
   /** Whether the columns share a buffer with others, which trimming them would not shrink. */
-  readonly #carved: boolean;
+  readonly #isSlabAllocated: boolean;
 
   /** Columns with room for `capacity` entries each, holding a copy of `from`'s first `length` entries when given. */
   constructor(capacity: number, int32Count: number, uint8Count: number, from?: Columns, length = 0) {
     const int32Bytes = capacity * Int32Array.BYTES_PER_ELEMENT;
-    const [buffer, start] = room(int32Count * int32Bytes + uint8Count * capacity);
+    const [buffer, start] = allocate(int32Count * int32Bytes + uint8Count * capacity);
     const int32: Int32Array[] = [];
     const uint8: Uint8Array[] = [];
     for (let i = 0; i < int32Count; i++) int32.push(new Int32Array(buffer, start + i * int32Bytes, capacity));
@@ -55,7 +55,7 @@ export class Columns {
     this.capacity = capacity;
     this.int32 = int32;
     this.uint8 = uint8;
-    this.#carved = buffer === slab;
+    this.#isSlabAllocated = buffer === slab;
   }
 
   /** The Int32 column at an index. */
@@ -71,7 +71,7 @@ export class Columns {
   /** Columns of `length` entries: these, when carved or wasting at most an eighth of their room, or else a copy. */
   trimmed(length: number): Columns {
     const wasted = this.capacity - length;
-    if (this.#carved || wasted <= this.capacity >> ALLOWED_WASTE_SHIFT) return this;
+    if (this.#isSlabAllocated || wasted <= this.capacity >> ALLOWED_WASTE_SHIFT) return this;
     return this.resized(length, length);
   }
 

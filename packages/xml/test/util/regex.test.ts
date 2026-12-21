@@ -47,6 +47,39 @@ describe('translateRegex', () => {
     expect(translateRegex('[a-z-[aeiou]]+', 'i', 'xpath').regex.test('XYZ')).toBe(true);
   });
 
+  it('keeps the match positions the d flag records only on the expression that needs them, built once', () => {
+    const translated = translateRegex('a', '', 'xpath');
+    expect([translated.regex.flags, translated.global.flags, translated.withIndices.flags]).toEqual(['v', 'gv', 'dgv']);
+    expect(translated.withIndices).toBe(translated.withIndices);
+  });
+
+  it.each([
+    ['/', '', '/'],
+    ['a-b', 'sm', 'a-b'],
+    [String.raw`a\.b\n`, '', 'a.b\n'],
+    ['a b', 'x', 'ab'],
+    ['a.b', 'q', 'a.b'],
+    ['a b', 'qx', 'a b'],
+    ['a.b', '', undefined],
+    [String.raw`\s`, '', undefined],
+    ['a*', '', undefined],
+    ['a|b', '', undefined],
+    ['(a)', '', undefined],
+    ['[a]', '', undefined],
+    ['^a', '', undefined],
+    [String.raw`(a)\1`, '', undefined],
+    ['a\uD800', '', undefined],
+    ['a\uD800', 'q', undefined],
+    ['a', 'i', undefined],
+    ['a', 'qi', undefined],
+  ])('gives the pattern %j with the flags %j as plain text: %j', (pattern, flags, expected) => {
+    expect(translateRegex(pattern, flags, 'xpath').plainText).toBe(expected);
+  });
+
+  it('gives no XSD pattern as plain text, as it must match the whole string', () => {
+    expect(translateRegex('abc', '', 'xsd').plainText).toBeUndefined();
+  });
+
   it('translates XSD patterns, which match the whole string', () => {
     expect(translateRegex(String.raw`\d{3}`, '', 'xsd').regex.test('123')).toBe(true);
     expect(translateRegex(String.raw`\d{3}`, '', 'xsd').regex.test('1234')).toBe(false);

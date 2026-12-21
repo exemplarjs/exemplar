@@ -9,7 +9,7 @@ import {
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
-import { isStringLike } from '@exemplarjs/xdm/internal';
+import { isStringLike, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import type { SequenceTypeMatcher } from '@/static/matchers';
 import type { StaticType } from '@/types/static-type';
@@ -36,10 +36,18 @@ export function stringValueOf(item: XdmItem): string {
   return dynamicError(XPathErrorCode.FUNCTION_HAS_NO_STRING, 'A function item has no string value');
 }
 
+/** The string value of every item of a value. */
+export function stringValuesOf(value: XdmValue): string[] {
+  const strings: string[] = [];
+  for (let position = 0; position < value.length; position++)
+    strings.push(stringValueOf(value.at(position) as XdmItem));
+  return strings;
+}
+
 /** The plain kind a declared type is passed as: `xs:string?` as a string, `xs:string*` as strings, `xs:integer` as a number. */
 export function plainKindOf({ itemType, occurrence }: SequenceTypeMatcher): PlainKind {
-  const shape = itemType?.shape;
-  if (shape?.kind !== 'atomic') return 'value';
+  const shape = itemType.shape;
+  if (shape.kind !== 'atomic') return 'value';
   const isList = occurrence === Occurrence.ZERO_OR_MORE || occurrence === Occurrence.ONE_OR_MORE;
   if (shape.type === XS.string) return isList ? 'strings' : 'string';
   // A list of integers is plain only in a form of its own, which can do without one too large for a number.
@@ -51,7 +59,7 @@ export function plainKindOf({ itemType, occurrence }: SequenceTypeMatcher): Plai
 
 /** An XDM value, already of its declared type, as the plain value of a kind. */
 export function toPlain(kind: PlainKind, value: XdmValue): unknown {
-  const first = value[0];
+  const first = value.at(0);
   switch (kind) {
     case 'string': {
       return first === undefined ? undefined : stringValueOf(first);
@@ -64,7 +72,7 @@ export function toPlain(kind: PlainKind, value: XdmValue): unknown {
       return first === undefined ? undefined : Number((first as XdmAtomicValue).value);
     }
     case 'strings': {
-      return value.map((item) => stringValueOf(item));
+      return stringValuesOf(value);
     }
     default: {
       return value;
@@ -72,24 +80,29 @@ export function toPlain(kind: PlainKind, value: XdmValue): unknown {
   }
 }
 
+/** Strings as a sequence of `xs:string` values. */
+export function stringSequenceOf(texts: readonly string[]): XdmValue {
+  return sequenceOf(texts.map((text) => XdmAtomicValue.string(text)));
+}
+
 /** A plain value of a kind as an XDM value; none for undefined. */
 export function fromPlain(kind: PlainKind, plain: unknown): XdmValue {
   if (plain === undefined) return EMPTY_SEQUENCE;
   switch (kind) {
     case 'string': {
-      return [XdmAtomicValue.string(plain as string)];
+      return new SingletonSequence(XdmAtomicValue.string(plain as string));
     }
     case 'boolean': {
       return booleanResult(plain as boolean);
     }
     case 'integer': {
-      return [XdmAtomicValue.integer(plain as number)];
+      return new SingletonSequence(XdmAtomicValue.integer(plain as number));
     }
     case 'number': {
-      return [XdmAtomicValue.double(plain as number)];
+      return new SingletonSequence(XdmAtomicValue.double(plain as number));
     }
     case 'strings': {
-      return (plain as readonly string[]).map((text) => XdmAtomicValue.string(text));
+      return stringSequenceOf(plain as readonly string[]);
     }
     default: {
       return plain as XdmValue;
@@ -103,8 +116,8 @@ export function fromPlain(kind: PlainKind, plain: unknown): XdmValue {
  * `declared` is the parameter's own kind, which a wider type such as `item()?` does not have. A
  * boolean, a list of integers and an XDM value are never asked for so.
  */
-export function givesPlain(kind: PlainKind, declared: PlainKind, isRequired: boolean, given: StaticType): boolean {
-  const { items, cardinality, atomicType } = given;
+export function canReadPlain(kind: PlainKind, declared: PlainKind, isRequired: boolean, actual: StaticType): boolean {
+  const { items, cardinality, atomicType } = actual;
   if (kind !== 'strings' && cardinality !== 'one' && (isRequired || cardinality === 'many')) return false;
   if (kind === 'string' || kind === 'strings') {
     // A node's string value is its untyped value as a string; a wider parameter takes any atomic value's string.

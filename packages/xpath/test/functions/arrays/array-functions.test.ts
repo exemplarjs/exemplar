@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { errorCode, evaluate, strings } from '../../helpers/evaluate.ts';
-import { stringsBothWays } from '../../helpers/resources.ts';
+import { expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const CASE_BLIND = '"http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive"';
 
@@ -183,19 +183,15 @@ describe('array:flatten', () => {
   });
 });
 
-describe('array functions whose function pauses for a resource', () => {
-  it('call it for each member in turn, waiting for each', async () => {
+describe('array functions with an async function argument', () => {
+  it('call it for each member in turn, awaiting each result', async () => {
     const read = 'function($i) { doc("u:" || $i || ".xml")/x/string() }';
-    const calls = [
-      `array:for-each([1, 2], ${read})?*`,
-      `array:filter([1, 2], function($i) { doc("u:" || $i || ".xml") = 2 })?*`,
-      `array:fold-left([1, 2], "", function($all, $i) { $all || ${read}($i) })`,
-      `array:for-each-pair([1], [2], function($a, $b) { ${read}($a) || ${read}($b) })?*`,
-      `array:sort([2, 1], (), ${read})?*`,
-    ].join(', ');
-    expect(await stringsBothWays(calls)).toEqual([
-      ['1', '2', '2', '12', '12', '1', '2'],
-      ['1', '2', '2', '12', '12', '1', '2'],
+    await expectResourceOutcomes([
+      [`array:for-each([1, 2], ${read})?*`, '1, 2', '1, 2'],
+      [`array:filter([1, 2], function($i) { doc("u:" || $i || ".xml") = 2 })?*`, '2', '2'],
+      [`array:fold-left([1, 2], "", function($all, $i) { $all || ${read}($i) })`, '12', '12'],
+      [`array:for-each-pair([1], [2], function($a, $b) { ${read}($a) || ${read}($b) })?*`, '12', '12'],
+      [`array:sort([2, 1], (), ${read})?*`, '1, 2', '1, 2'],
     ]);
   });
 });

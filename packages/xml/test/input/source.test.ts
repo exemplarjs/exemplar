@@ -38,8 +38,10 @@ function drain(text: TextSource): (string | null | Error)[] {
 
 /** The text a source decodes to, joined, and the code of the error that stops it. */
 function decoded(source: Source, decoders = registry): string {
-  const parts = drain(openSource(source, decoders).text);
-  return parts.map((part) => (part instanceof Error ? `!${(part as DecodingFailureError).code}` : part)).join('');
+  const results = drain(openSource(source, decoders).text);
+  return results
+    .map((result) => (result instanceof Error ? `!${(result as DecodingFailureError).code}` : result))
+    .join('');
 }
 
 /** An async iterable over chunks. */
@@ -151,16 +153,16 @@ describe('reading bytes as text', () => {
     function* reused(size: number): Generator<Uint8Array> {
       const buffer = new Uint8Array(size);
       for (let start = 0; start < doc.length; start += size) {
-        const part = doc.subarray(start, start + size);
-        buffer.set(part);
-        yield buffer.subarray(0, part.length);
+        const chunk = doc.subarray(start, start + size);
+        buffer.set(chunk);
+        yield buffer.subarray(0, chunk.length);
       }
     }
     for (const size of [1, 2, 7, 64])
       expect(decoded(reused(size))).toBe('<?xml version="1.0" encoding="UTF-8"?><a>é</a>');
   });
 
-  it('decodes a document shorter than four bytes, waiting for the end only while it may begin a wider form', () => {
+  it('decodes a document under four bytes, leaving the encoding pending only while it may begin a wider form', () => {
     const waiting = openSource(utf8('<'), registry).text;
     expect(drain(waiting)).toEqual(['<']);
     const text = openSource(utf8('<a>'), registry).text;
@@ -286,21 +288,21 @@ describe('ChunkQueue', () => {
     expect(() => queue.push(bytes(1))).toThrow('Input has already ended');
   });
 
-  it('resolves a wait at once when a chunk or the end is there, and otherwise when one arrives', async () => {
+  it('resolves the `ready()` promise at once when a chunk or the end is there, else when one arrives', async () => {
     const queue = new ChunkQueue();
-    let woken = 0;
-    const waiting = queue.wait().then(() => woken++);
+    let resolved = 0;
+    const ready = queue.ready().then(() => resolved++);
     await Promise.resolve();
-    expect(woken).toBe(0);
+    expect(resolved).toBe(0);
     queue.push(bytes(1));
-    await waiting;
-    expect(woken).toBe(1);
-    await queue.wait();
+    await ready;
+    expect(resolved).toBe(1);
+    await queue.ready();
     queue.next();
-    const ending = queue.wait();
+    const ending = queue.ready();
     queue.end();
     await ending;
-    await queue.wait();
+    await queue.ready();
   });
 });
 

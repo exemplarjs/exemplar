@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse(
   '<r k="1"><x n="1" t="a"><y n="2"/><y n="3" t="b"/></x><x n="4"><y n="5"/></x><z><x n="6" t="a"/></z>text</r>'
@@ -79,8 +79,8 @@ describe('an attribute step after //', () => {
     expect(built('.//@n').reads).toBe(built('.').reads);
   });
 
-  it('waits for the nodes before it', async () => {
-    await expectOutcomesWaiting([
+  it('awaits the nodes before it', async () => {
+    await expectResourceOutcomes([
       ['doc("u:" || "c.xml")//@k/string()', '1, 2', '1, 2'],
       ['count(doc("u:" || "c.xml")//@*)', '2', '2'],
       ['doc("u:" || "a.xml")//@k', '', ''],

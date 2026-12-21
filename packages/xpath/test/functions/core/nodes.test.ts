@@ -133,4 +133,8 @@ describe('node functions', () => {
     expect(errorCode('id("a", .)', elementRoot())).toBe('FODC0001');
     expect(errorCode('id("a")')).toBe('XPDY0002');
   });
+
+  it('find elements by a list of more IDs than a call can take as arguments', () => {
+    expect(strings('id(string-join((1 to 300000) ! "x", " ") || " b")/@id', IDS)).toEqual(['b']);
+  });
 });

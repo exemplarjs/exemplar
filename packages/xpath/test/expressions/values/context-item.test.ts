@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { XdmNode } from '@exemplarjs/xdm';
+import type { XdmItem, XdmNode } from '@exemplarjs/xdm';
+import { XPathCompiler } from '@/api/xpath-compiler';
 import { ContextItem } from '@/expressions/values/context-item';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
-import { ONE_NODE } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 import { parse } from '../../helpers/evaluate.ts';
 import { expectOutcomes } from '../../helpers/outcomes.ts';
 
@@ -22,12 +23,12 @@ describe('the context item', () => {
     );
     expectOutcomes(
       [
-        ['.', 'function (anonymous)#undefined'],
+        ['.', 'function fn:name#0'],
         ['count(.)', 'xs:integer 1'],
         ['string(.)', 'error FOTY0014'],
         ['. = 5', 'error FOTY0013'],
       ],
-      { contextItem: 5 as never }
+      { contextItem: new XPathCompiler().compile('name#0').evaluate().at(0) as XdmItem }
     );
   });
 
@@ -47,9 +48,9 @@ describe('the context item', () => {
 
   it('answers of a node held by index from the tree', () => {
     const node = TREE.children()[0]?.children()[0] as XdmNode;
-    const item = new ContextItem(ONE_NODE);
-    expect(item.type).toEqual(ONE_NODE);
-    expect(new ContextItem(undefined).type).toEqual({ items: 'any', cardinality: 'one' });
+    const item = new ContextItem(StaticTypes.ONE_NODE);
+    expect(item.type).toEqual(StaticTypes.ONE_NODE);
+    expect(new ContextItem(undefined).type).toEqual(StaticTypes.ONE_ITEM);
     const focus = new DynamicContext(node, 1, 1, [], {} as Environment);
     expect(item.effectiveBooleanValue(focus)).toBe(true);
     expect(item.evaluateAsString(focus)).toBe('one');

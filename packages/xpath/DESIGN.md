@@ -2,7 +2,7 @@
 
 This document is for developers new to the package. It explains what is built, how the parts fit together, and why they
 are built the way they are. It follows the life of one expression, from the text a user gives to the result they get
-back, and adds one idea at a time. How the package sits among the others is in [docs/design.md](../../docs/design.md).
+back, and adds one idea at a time.
 
 ## What the package does
 
@@ -85,9 +85,10 @@ The data comes from `@exemplarjs/xdm`, and two facts about it shape this package
 at that index. An `XdmNode` object is only a view of an index in a tree, made when someone asks for one. So code that
 walks a tree can work on indexes and make node objects only for what it returns.
 
-**A value is an array of items.** An `XdmValue` is an array; one item is an array of length one. An atomic value, such
-as a string or an integer, is an `XdmAtomicValue` object. Integers are exact at any size, and decimals have no rounding
-error.
+**A value is a sequence of items.** An `XdmValue` is a small object read with `length`, `at()` and iteration. It takes
+one of three forms: one item, an array of items, or a node sequence, which holds a tree and its nodes' indexes and makes
+each node object only when it is read. An atomic value, such as a string or an integer, is an `XdmAtomicValue` object.
+Integers are exact at any size, and decimals have no rounding error.
 
 Making an object for every item is often the largest cost of an expression. Much of the design is about not making them
 when nobody needs them.
@@ -120,7 +121,7 @@ span of text it came from, for errors.
 
 The parser knows the grammar and nothing else. XPath reserves no keywords, so the lexer leaves `div` and `if` as names
 and the parser decides from where they stand. Abbreviations are expanded: `//` becomes a `descendant-or-self::node()`
-step, and `@id` an attribute step.
+step, `@id` an attribute step, `a => f(b)` the call `f(a, b)`, and `?key` the lookup `.?key`.
 
 ### The static context
 
@@ -129,10 +130,15 @@ The `StaticContext` holds everything an expression may depend on that is known b
 - the namespaces in scope, and the default element namespace;
 - the base URI and the default collation;
 - the functions that can be called, as a `FunctionLibrary`;
-- the declared variables, with their slots and types;
 - whether XPath 1.0 compatibility mode is on;
 - the **compiler state**, which holds what every expression of one compiler shares, such as the collations their URIs
   name.
+
+What belongs to the place an expression is written (its namespaces, default element namespace, base URI, default
+collation and decimal formats) the static context takes from an `EvaluationContext`, which the functions it prepares
+keep. It also carries what the compiler shares with them: the compiler state, and the library `function-lookup` finds
+functions in. A host shares one among the expressions written in one place: the `XPathCompiler` makes one for all it
+compiles, and the XSLT compiler one for each element of a stylesheet that changes what its parent's holds.
 
 Names are resolved against it while building. Sequence types, such as `xs:integer*` or `element(book)`, become
 **matchers**: objects that test a value against the type, and that keep the type's shape so that one type can be
@@ -333,11 +339,10 @@ the span starts.
 Each method of `XPathExecutable` does the same three things:
 
 1. **Makes a dynamic context.** It converts each variable the caller gives from JavaScript to XDM, to the declared type,
-   and puts it in its slot. It makes an **environment** for the evaluation: the static context, the current date and
-   time, the implicit timezone, and a **resource pool** for the documents it reads. The clock is read when an expression
-   first asks for the date or time, which then stays the same for the whole evaluation. The pool makes its tables when a
-   resource is first read. Most expressions do neither, so an evaluation of a small expression costs little more than
-   the expression.
+   and puts it in its slot. It makes an **environment** for the evaluation: the current date and time, the implicit
+   timezone, and a **resource pool** for the documents it reads. The clock is read when an expression first asks for the
+   date or time, which then stays the same for the whole evaluation. The pool makes its tables when a resource is first
+   read. Most expressions do neither, so an evaluation of a small expression costs little more than the expression.
 2. **Asks the top expression for its result**, in the form that fits the method (see "Forms").
 3. **Converts the result** for the caller: to strings, numbers, a boolean, or JavaScript values. **Converters**, given
    to the compiler by type name, change how atomic values cross between JavaScript and XDM in both directions.
@@ -387,9 +392,9 @@ whose items are already made. The one result that outlives its item's turn is a 
 
 ### Forms: asking for a result in the shape it is needed
 
-The simplest way to run an expression is to ask for its whole value: an array of items, each an object. That is often
-more than the caller needs. `count(//para)` needs a number, not the paragraphs. `xsl:if test="@id"` needs to know
-whether there is an `id`, not to have one. `xsl:value-of select="@id"` needs text.
+The simplest way to run an expression is to ask for its whole value: a sequence of items, each read as an object. That
+is often more than the caller needs. `count(//para)` needs a number, not the paragraphs. `xsl:if test="@id"` needs to
+know whether there is an `id`, not to have one. `xsl:value-of select="@id"` needs text.
 
 So an expression can be asked for its result in several **forms**. Each is a method of `Expression`:
 
@@ -422,10 +427,10 @@ plain values let a chain of expressions pass strings and numbers from one to the
 `sum(//text()/string-length(.))` runs this way:
 
 ```
- IntegersToIntegerCall         sum, adding plain integers
+ PlainCall                     sum, adding plain integers
  └─ MappedPath                 one plain integer for each node, asked of its last step
     ├─ PathExpression          //text(), on node indexes
-    └─ StringToIntegerCall     string-length, from the node's text to a number
+    └─ PlainCall               string-length, from the node's text to a number
 ```
 
 No value object is made for any text node's length, and none for the sum until the end.
@@ -456,9 +461,14 @@ Paths are built to use the tree's indexes:
   at the start, a literal position straight after them, and whatever is left. The conditions are asked of each node as
   the axis reaches it, so a node that fails is never made. The position stops the walk as soon as it is reached:
   `following-sibling::item[@type = 'a'][1]` stops at the first matching sibling.
-- **`//name` is one walk.** `//para` is built as `descendant::para`, which gives the same nodes without sorting. When
-  the step after `//` reads a position, as in `//x[1]`, `ChildrenOfDescendants` walks the descendants once and counts
-  each node among its siblings.
+- **`//name` is one walk, or none.** `//para` is built as `descendant::para`, which gives the same nodes without
+  sorting. When the step after `//` reads a position, as in `//x[1]`, `ChildrenOfDescendants` walks the descendants once
+  and counts each node among its siblings.
+- **Elements of one name are read from the tree's list of them.** A tree can hold its elements by name, each name's in
+  document order. A descendant or following step for one element name then reads the part of that list inside its range,
+  found by a search, and counts it without stepping through it: `//index` on a tree with no `index` element costs two
+  comparisons. A tree collects the list only once name steps have walked several times its size, as one `//item` over a
+  new document is cheaper walked.
 - **Attributes are runs of indexes.** An element's attributes have consecutive indexes, so `@*` is a run from a first
   index to a limit. `X//@a` reads the attributes in the subtrees of `X` as one run for each subtree
   (`AttributesOfDescendants`).
@@ -555,26 +565,31 @@ defineFunction('fn:abs($arg as xs:numeric?) as xs:numeric?', ([arg = []]) => ...
 definePlainFunction('fn:upper-case($arg as xs:string?) as xs:string', (_, text = '') => ...);
 ```
 
-The signature is parsed with the parser's own sequence types. With `defineFunction`, the arguments reach the
-implementation as XDM values, already converted to the parameters' types unless the builder showed they already fit.
-With `definePlainFunction`, the implementation is given the dynamic context and then its arguments as plain values, by
-the plain kinds of its signature, and gives its result as one ("Calls on plain values", above). A definition can also
-say:
+The signature is parsed with the parser's own sequence types. One definition covers every number of arguments a function
+takes: a last parameter written `$collation? as xs:string` is optional, and its argument is undefined when it is not
+given. With `defineFunction`, the arguments reach the implementation as XDM values, already converted to the parameters'
+types unless the builder showed they already fit. With `definePlainFunction`, the implementation is given the dynamic
+context and then its arguments as plain values, by the plain kinds of its signature, and gives its result as one ("Calls
+on plain values", above). A definition can also say:
 
-| What it says                                | Helper or field              | Example                   |
-| ------------------------------------------- | ---------------------------- | ------------------------- |
-| It reads the focus                          | `defineFocusFunction`        | `name()`, `string()`      |
-| It reads only the start of its argument     | `defineLazyFunction`         | `exists`, `head`, `count` |
-| Its result is its argument's truth          | `argumentTruth`              | `boolean`, `not`          |
-| A plain form narrower than the function     | `withPlainForm`              | `sum`, `distinct-values`  |
-| It is also a function of the context item   | `definePlainWithContextForm` | `normalize-space`         |
-| It keeps state where it is called from      | `defineStatefulFunction`     | `matches`, `format-date`  |
-| It reads a resource by URI                  | `reading`                    | `doc`, `unparsed-text`    |
-| Each call must be made, for its side effect | `callingEachTime`            | `trace`                   |
+| What it says                              | Helper or field          | Example                   |
+| ----------------------------------------- | ------------------------ | ------------------------- |
+| It reads the focus                        | `defineFocusFunction`    | `name()`, `string()`      |
+| It reads only the start of its argument   | `defineLazyFunction`     | `exists`, `head`, `count` |
+| Its result is its argument's truth        | `argumentTruth`          | `boolean`, `not`          |
+| A plain form narrower than the function   | `plain`                  | `sum`, `distinct-values`  |
+| It is also a function of the context item | `withContextOverload`    | `normalize-space`, `name` |
+| It is set up where it is called from      | `definePreparedFunction` | `matches`, `resolve-uri`  |
+| It reads a resource by URI                | `readsResource`          | `doc`, `unparsed-text`    |
+| Each call must run, for its side effect   | `preventsCaching`        | `trace`                   |
 
-A **stateful** function works something out from an argument and keeps it. `matches` translates its pattern, and
-`format-date` parses its picture. Its definition makes a new implementation, with its own small cache, for each place it
-is called from, so two calls in different expressions do not share or evict each other's entries.
+A **prepared** function is set up once for each place it is called from, when that call is compiled, and every
+evaluation of the call reuses the setup. The setup is given the evaluation context of that place, and the host's value
+for the expression, so a function that reads its base URI, namespaces or default collation, as `resolve-uri` and
+`compare` do, reads the ones where it is written. It can also keep a small cache of what it works out from an argument,
+as `matches` keeps its translated patterns and `format-date` its parsed pictures; two calls in different expressions do
+not share or evict each other's entries. Comparisons take the default collation when they are built. Nothing reads a
+static context while an expression runs.
 
 Regular expressions are translated to JavaScript ones with the `v` flag, by the translator in `@exemplarjs/xml`.
 Collations, including the Unicode Collation Algorithm through `Intl.Collator`, are resolved by URI and kept in the
@@ -621,6 +636,7 @@ the process.
 | Compiled executables, by text and variables                             | The compiler                   | Up to 256, least recent dropped |
 | A function's parsed patterns or pictures                                | One place it is called from    | That expression's life          |
 | A name test's number for a tree                                         | The step                       | Until it meets another tree     |
+| A tree's elements by name, once name steps have walked it several times | The tree                       | The tree's life                 |
 | A part that is the same each time                                       | A slot of the evaluation       | One run of its region           |
 | Documents and text read                                                 | The evaluation's resource pool | One evaluation                  |
 
@@ -645,6 +661,11 @@ The host can also answer two questions through the static context. Each answer i
 - `compileMissingCall`: a call of a function the library does not have, which XSLT's backwards-compatible mode turns
   into an error raised only if the call is made.
 
+It can also give the static context a `host` value of its own, which XPath passes, unread, to each function it prepares
+(`implementationForCall(evaluationContext, host)`): XSLT gives each expression the frame of the instructions around it
+and its `current()` slot this way. A `functionErrorLocator` locates the errors leaving an inline function where the host
+says the expression is written.
+
 ### How the XSLT compiler uses it
 
 The XSLT compiler compiles every `select`, `test`, value template and pattern predicate with `buildExpression`. It then
@@ -656,9 +677,10 @@ asks each expression for the form its instruction needs:
 | `xsl:value-of`, a value template, of one item | A plain string |
 | Every other instruction                       | The value      |
 
-The XSLT compiler's own producers of values are `Expression` subclasses too, in its `runtime/expressions.ts`. Examples
-are a sequence constructor's items, a global variable, a value converted to a declared type, and an expression whose
-errors are given their place in the stylesheet. So the forms pass through them in the same way.
+The XSLT compiler's own producers of values are `Expression` subclasses too, in its
+`runtime/expressions/expressions.ts`. Examples are a sequence constructor's items, a global variable, a value converted
+to a declared type, and an expression whose errors are given their location in the stylesheet. So the forms pass through
+them in the same way.
 
 ## What is still worked out at run time
 

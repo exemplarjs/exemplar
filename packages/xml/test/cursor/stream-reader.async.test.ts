@@ -85,7 +85,7 @@ describe('the asynchronous cursor (Aalto’s non-blocking reader)', () => {
     }).toThrow(expect.objectContaining({ code: 'WF_UNCLOSED_ELEMENT' }));
   });
 
-  it('waits for more input after an unfinished tag, failing only when told the input has ended', () => {
+  it('returns NEED_INPUT after an unfinished tag, failing only when told the input has ended', () => {
     const reader = new XMLInputFactory().createAsyncStreamReader();
     reader.feed(encoder.encode('<root><child/'));
     const seen: EventType[] = [];
@@ -113,7 +113,7 @@ describe('the asynchronous cursor (Aalto’s non-blocking reader)', () => {
     expect(lengths).toEqual([16_384, 16_384, 16_384, 16_384, 16_384]);
   });
 
-  it('reports an error in a fed chunk as soon as the chunk shows it, without waiting for the end', () => {
+  it('reports an error in a fed chunk as soon as the chunk shows it, before the input ends', () => {
     const reader = new XMLInputFactory().createAsyncStreamReader();
     reader.feed(encoder.encode('<r/><second>'));
     expect(() => {
@@ -132,7 +132,7 @@ describe('the asynchronous cursor (Aalto’s non-blocking reader)', () => {
     expect(() => sync.endOfInput()).toThrow('Only an asynchronous reader created without a source can be fed');
   });
 
-  it('resolves fill() at once for a synchronous reader, which never waits', async () => {
+  it('resolves fill() at once for a synchronous reader, which never needs more input', async () => {
     // @ts-expect-error -- a synchronous reader has no fill(); called anyway, it does not wait
     await expect(new XMLInputFactory().createStreamReader('<a/>').fill()).resolves.toBeUndefined();
   });
@@ -178,7 +178,7 @@ async function* trickle(xml: string, size = 3): AsyncGenerator<Uint8Array> {
   for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
 }
 
-describe('waiting for input', () => {
+describe('pending input', () => {
   it('throws, rather than return NEED_INPUT for ever, when next() is called again without fill()', () => {
     const reader = asyncReader(trickle('<a/>'));
     expect(reader.next()).toBe(EventType.NEED_INPUT);
@@ -262,7 +262,7 @@ describe('nextTagAsync and elementTextAsync', () => {
     await expect(notStart.elementTextAsync()).rejects.toThrow('elementTextAsync() needs a START_ELEMENT');
   });
 
-  it('are what nextTag and elementText name when an asynchronous reader has to wait', async () => {
+  it('are what nextTag and elementText name when input is pending in an asynchronous reader', async () => {
     const tag = asyncReader(trickle('<a> <b/></a>'));
     await tag.nextTagAsync();
     expect(() => tag.nextTag()).toThrow(
@@ -286,7 +286,7 @@ describe('skipElementAsync', () => {
     expect([await reader.nextTagAsync(), reader.localName()]).toEqual([EventType.START_ELEMENT, 'e']);
   });
 
-  it('needs a START_ELEMENT, and skipElement cannot wait for input', async () => {
+  it('needs a START_ELEMENT, and skipElement throws when input is pending', async () => {
     await expect(asyncReader('<a/>').skipElementAsync()).rejects.toThrow('skipElementAsync() needs a START_ELEMENT');
     const waiting = asyncReader(trickle('<a>some text</a>'));
     await waiting.nextTagAsync();
@@ -338,7 +338,7 @@ describe('resolvers in the asynchronous cursor', () => {
     entityResolver: { resolveEntity: answer as never },
   });
 
-  it('waits for a promise, then expands what it gives', async () => {
+  it('awaits a promise, then expands what it gives', async () => {
     const options = resolving(() => Promise.resolve({ text: '<b/>' }));
     expect(await drive(asyncReader(`${ENTITY}<a>&x;&x;</a>`, options))).toEqual([
       '7 ',
@@ -353,7 +353,7 @@ describe('resolvers in the asynchronous cursor', () => {
     ]);
   });
 
-  it('uses a resolver that answers at once without waiting', async () => {
+  it('uses a resolver that answers at once without returning NEED_INPUT', async () => {
     const options = resolving(() => ({ text: '<b/>' }));
     expect(await drive(asyncReader(`${ENTITY}<a>&x;</a>`, options))).not.toContain('NEED');
   });

@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { ANY_NAME, Axis, axisIterator, NodeKind, type XdmNode } from '@exemplarjs/xdm';
+import { ANY_NAME, Axis, axisIterator, NodeKind, type XdmNode, XdmValue } from '@exemplarjs/xdm';
+import { NodeSequence } from '@exemplarjs/xdm/internal';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { allItems, countItems } from '@/runtime/item-streams';
 import {
-  anyAttributeInRunsMatches,
   AttributeStream,
   AxisStream,
   FilteredStream,
   NamedAttributeStream,
-  IndexListStream,
+  indexListStream,
+  streamOf,
 } from '@/runtime/node-streams';
 import { parse } from '../helpers/evaluate.ts';
 
@@ -16,7 +17,7 @@ const document = parse('<r a="1" b="2"><x c="3"/><y/><x d="4"/></r>');
 const tree = document.tree;
 const ELEMENTS = { kind: NodeKind.ELEMENT, name: ANY_NAME };
 const ATTRIBUTES = { kind: NodeKind.ATTRIBUTE, name: ANY_NAME };
-const names = (nodes: readonly unknown[]) => nodes.map((node) => (node as XdmNode).nodeName?.localName);
+const names = (nodes: Iterable<unknown>) => Array.from(nodes, (node) => (node as XdmNode).nodeName?.localName);
 
 describe('axis streams', () => {
   it('make the nodes an axis gives as they are read, and count the rest without making them', () => {
@@ -31,7 +32,7 @@ describe('streams of tree nodes', () => {
     const frame = new DynamicContext(undefined, 1, 1, [], {} as Environment);
     const axis = new AxisStream(tree, axisIterator(tree, 0, Axis.DESCENDANT, ELEMENTS));
     expect([axis.advanceFocus(frame), frame.node, axis.skip(), axis.nextStringValue()]).toEqual([true, 1, true, '']);
-    const numbers = new IndexListStream(tree, [1, 2]);
+    const numbers = indexListStream(tree, [1, 2]);
     expect([numbers.advanceFocus(frame), frame.node, numbers.nextStringValue(), numbers.nextStringValue()]).toEqual([
       true,
       1,
@@ -41,7 +42,7 @@ describe('streams of tree nodes', () => {
     expect(numbers.advanceFocus(frame)).toBe(false);
     const ended = new AxisStream(tree, axisIterator(tree, 2, Axis.CHILD, ELEMENTS));
     expect(ended.advanceFocus(frame)).toBe(false);
-    const skipped = new IndexListStream(tree, [1]);
+    const skipped = indexListStream(tree, [1]);
     expect([skipped.skip(), skipped.skip()]).toEqual([true, false]);
     expect(new AxisStream(tree, axisIterator(tree, 2, Axis.CHILD, ELEMENTS)).nextStringValue()).toBeUndefined();
   });
@@ -49,9 +50,28 @@ describe('streams of tree nodes', () => {
 
 describe('number streams', () => {
   it('make the nodes of node indexes as they are read, and count the rest', () => {
-    const stream = new IndexListStream(tree, [1, 2]);
+    const stream = indexListStream(tree, [1, 2]);
     expect(names([stream.next()])).toEqual(['r']);
     expect([stream.count(), stream.next(), stream.count()]).toEqual([1, undefined, 0]);
+  });
+
+  it('give their remaining nodes as a sequence of indexes', () => {
+    const indexes = [1, 2];
+    expect((indexListStream(tree, indexes).remaining() as NodeSequence).indexes).toEqual(indexes);
+    const stream = indexListStream(tree, [0, 1, 2]);
+    stream.next();
+    const rest = stream.remaining();
+    expect([names(rest.toArray()), stream.next()]).toEqual([['r', 'x'], undefined]);
+  });
+});
+
+describe('streams of values', () => {
+  it('read a node sequence by its indexes and any other value by its items', () => {
+    const nodes = streamOf(new NodeSequence(tree, [1, 2]));
+    expect(nodes).toBeInstanceOf(AxisStream);
+    expect(names(allItems(nodes))).toEqual(['r', 'x']);
+    const items = XdmValue.of(document);
+    expect(allItems(streamOf(items))).toBe(items);
   });
 });
 
@@ -78,14 +98,14 @@ describe('attribute streams', () => {
     expect(countItems(counted)).toBe(1);
     const named = { kind: NodeKind.ATTRIBUTE, name: tree.names.lookup('', 'c') };
     const noneNamedD = new NamedAttributeStream(tree, all, named, isLocal('d'));
-    expect(allItems(noneNamedD)).toEqual([]);
+    expect(allItems(noneNamedD).toArray()).toEqual([]);
   });
 
-  it('say whether any attribute of the runs passes a test', () => {
+  it('pass an attribute only where one of the runs passes a test', () => {
     const named = (local: string) => ({ kind: NodeKind.ATTRIBUTE, name: tree.names.lookup('', local) });
-    expect(anyAttributeInRunsMatches(tree, all, named('c'))).toBe(true);
-    expect(anyAttributeInRunsMatches(tree, all, named('z'))).toBe(false);
-    expect(anyAttributeInRunsMatches(tree, [], ATTRIBUTES)).toBe(false);
+    expect(new AttributeStream(tree, all, named('c')).skip()).toBe(true);
+    expect(new AttributeStream(tree, all, named('z')).skip()).toBe(false);
+    expect(new AttributeStream(tree, [], ATTRIBUTES).skip()).toBe(false);
   });
 
   it('move a frame to their attributes by index', () => {
@@ -134,10 +154,10 @@ describe('attribute streams', () => {
     expect(new AttributeStream(shared, runs, k).count()).toBe(2);
     const byName = new NamedAttributeStream(shared, runs, k, () => true);
     expect(names(allItems(byName))).toEqual(['k', 'k']);
-    expect(anyAttributeInRunsMatches(shared, runs, k)).toBe(true);
+    expect(new AttributeStream(shared, runs, k).skip()).toBe(true);
     const onlyC = [shared.firstAttribute(3) + 1, shared.attributeLimit(3)];
-    expect(anyAttributeInRunsMatches(shared, onlyC, k)).toBe(false);
-    expect(anyAttributeInRunsMatches(shared, runs, ELEMENTS)).toBe(false);
+    expect(new AttributeStream(shared, onlyC, k).skip()).toBe(false);
+    expect(new AttributeStream(shared, runs, ELEMENTS).skip()).toBe(false);
     expect(new AttributeStream(shared, runs, ELEMENTS).count()).toBe(0);
   });
 

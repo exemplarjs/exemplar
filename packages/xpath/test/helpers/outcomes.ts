@@ -1,8 +1,9 @@
 import { expect } from 'vitest';
-import { isNode, type XdmItem, type XdmNode } from '@exemplarjs/xdm';
+import { isNode, XdmAtomicValue, type XdmItem, type XdmNode } from '@exemplarjs/xdm';
 import { XPathCompiler, type XPathCompilerOptions } from '@/index';
+import { ASYNC, SYNCHRONOUS } from '@/runtime/awaitable';
 import { describeItem, LIBRARY } from './evaluate.ts';
-import { PAUSING_DOCUMENTS, readingWith, resolverOf } from './resources.ts';
+import { DOCUMENTS_BY_URI, createEvaluationOptions, resolverOf } from './resources.ts';
 
 /** What an expression is evaluated with: its context item, the values of its variables, and the compiler's options. */
 export interface Setting {
@@ -11,6 +12,11 @@ export interface Setting {
   /** The sequence types the variables are declared with, by name; undeclared when left out. */
   readonly types?: Readonly<Record<string, string>>;
   readonly options?: XPathCompilerOptions;
+}
+
+/** Whole numbers as `xs:double` values, which a variable with no type would otherwise take as integers. */
+export function doubles(...numbers: readonly number[]): XdmAtomicValue[] {
+  return numbers.map((number) => XdmAtomicValue.double(number));
 }
 
 /** An item as an outcome shows it: a node by its description and its place in its tree, any other item described. */
@@ -31,7 +37,10 @@ export function outcomeOf(expression: string, setting: Setting = {}): string {
   try {
     const compiled = new XPathCompiler(options).compile(expression, { variables: declarationsOf(setting) });
     const value = compiled.evaluate(contextItem, { variables } as never);
-    return value.map((item) => identify(item)).join(', ');
+    return value
+      .toArray()
+      .map((item) => identify(item))
+      .join(', ');
   } catch (error) {
     return `error ${(error as { code?: string }).code ?? (error as Error).message}`;
   }
@@ -45,12 +54,12 @@ export function expectOutcomes(
   for (const [expression, outcome] of cases) expect(outcomeOf(expression, setting), expression).toBe(outcome);
 }
 
-/** What an expression that reads the pausing documents gives: its strings, or the code of the error it raises. */
-async function outcomeWaiting(expression: string, waits: boolean): Promise<string> {
-  const options = readingWith(resolverOf(PAUSING_DOCUMENTS, waits));
+/** What an expression that reads `DOCUMENTS_BY_URI` gives: its strings, or the code of the error it raises. */
+async function resourceOutcomeOf(expression: string, isAsync: boolean): Promise<string> {
+  const options = createEvaluationOptions(resolverOf(DOCUMENTS_BY_URI, isAsync));
   try {
     const compiled = new XPathCompiler().compile(expression);
-    const strings = waits
+    const strings = isAsync
       ? await compiled.evaluateStringsAsync(null, options)
       : compiled.evaluateStrings(null, options);
     return strings.join(', ');
@@ -61,13 +70,13 @@ async function outcomeWaiting(expression: string, waits: boolean): Promise<strin
 
 /**
  * Expects each expression that reads resources to give its outcomes: when the resolver answers at
- * once, and when it answers with a promise that the evaluation waits for.
+ * once, and when it answers with a promise that the evaluation awaits.
  */
-export async function expectOutcomesWaiting(
-  cases: readonly (readonly [expression: string, atOnce: string, waiting: string])[]
+export async function expectResourceOutcomes(
+  cases: readonly (readonly [expression: string, synchronousOutcome: string, asyncOutcome: string])[]
 ): Promise<void> {
-  for (const [expression, atOnce, waiting] of cases) {
-    expect(await outcomeWaiting(expression, false), `${expression}, at once`).toBe(atOnce);
-    expect(await outcomeWaiting(expression, true), `${expression}, waiting`).toBe(waiting);
+  for (const [expression, synchronousOutcome, asyncOutcome] of cases) {
+    expect(await resourceOutcomeOf(expression, SYNCHRONOUS), `${expression}, synchronous`).toBe(synchronousOutcome);
+    expect(await resourceOutcomeOf(expression, ASYNC), `${expression}, async`).toBe(asyncOutcome);
   }
 }

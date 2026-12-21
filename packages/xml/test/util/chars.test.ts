@@ -7,7 +7,7 @@ import {
   codePointLabel,
   codePointOf,
   highSurrogateOf,
-  holdsNonChar,
+  containsNonChar,
   isAsciiDigit,
   isChar,
   isHighSurrogate,
@@ -178,7 +178,7 @@ describe('characters (§2.2 [2], XML 1.1 §2.2 [2])', () => {
   });
 });
 
-describe('holdsNonChar', () => {
+describe('containsNonChar', () => {
   const nul = String.fromCharCode(0x00);
   const soh = String.fromCharCode(0x01);
   const lone = String.fromCharCode(0xd8_00);
@@ -186,15 +186,15 @@ describe('holdsNonChar', () => {
 
   it('finds a character outside Char, or a lone surrogate, in either version', () => {
     for (const version11 of [false, true]) {
-      expect(holdsNonChar(`a${nul}`, version11)).toBe(true);
-      expect(holdsNonChar(`a${lone}b`, version11)).toBe(true);
-      expect(holdsNonChar(fffe, version11)).toBe(true);
-      expect(holdsNonChar(`a\tb${String.fromCodePoint(0x1_f6_00)}`, version11)).toBe(false);
+      expect(containsNonChar(`a${nul}`, version11)).toBe(true);
+      expect(containsNonChar(`a${lone}b`, version11)).toBe(true);
+      expect(containsNonChar(fffe, version11)).toBe(true);
+      expect(containsNonChar(`a\tb${String.fromCodePoint(0x1_f6_00)}`, version11)).toBe(false);
     }
   });
 
   it('allows the C0 controls but NUL only in XML 1.1', () => {
-    expect([holdsNonChar(soh, false), holdsNonChar(soh, true)]).toEqual([true, false]);
+    expect([containsNonChar(soh, false), containsNonChar(soh, true)]).toEqual([true, false]);
   });
 });
 

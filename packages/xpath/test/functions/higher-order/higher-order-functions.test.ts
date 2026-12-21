@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { errorCode, evaluate, strings } from '../../helpers/evaluate.ts';
-import { stringsBothWays } from '../../helpers/resources.ts';
+import { expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const CASE_BLIND = '"http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive"';
 
@@ -118,33 +118,25 @@ describe('sort', () => {
   });
 });
 
-describe('higher-order functions whose function pauses for a resource', () => {
-  it('call it for each item in turn, waiting for each', async () => {
+describe('higher-order functions with an async function argument', () => {
+  it('call it for each item in turn, awaiting each result', async () => {
     const read = 'function($i) { doc("u:" || $i || ".xml")/x/string() }';
-    const calls = [
-      `for-each((1, 2), ${read})`,
-      `filter((1, 2), function($i) { doc("u:" || $i || ".xml") = 2 })`,
-      `fold-left((1, 2), "", function($all, $i) { $all || ${read}($i) })`,
-      `fold-right((1, 2), "", function($i, $all) { $all || ${read}($i) })`,
-      `for-each-pair((1, 2), (2, 1), function($a, $b) { ${read}($a) || ${read}($b) })`,
-      `sort((2, 1), (), ${read})`,
-      `apply(${read}, [2])`,
-    ].join(', ');
-    expect(await stringsBothWays(calls)).toEqual([
-      ['1', '2', '2', '12', '21', '12', '21', '1', '2', '2'],
-      ['1', '2', '2', '12', '21', '12', '21', '1', '2', '2'],
+    await expectResourceOutcomes([
+      [`for-each((1, 2), ${read})`, '1, 2', '1, 2'],
+      [`filter((1, 2), function($i) { doc("u:" || $i || ".xml") = 2 })`, '2', '2'],
+      [`fold-left((1, 2), "", function($all, $i) { $all || ${read}($i) })`, '12', '12'],
+      [`fold-right((1, 2), "", function($i, $all) { $all || ${read}($i) })`, '21', '21'],
+      [`for-each-pair((1, 2), (2, 1), function($a, $b) { ${read}($a) || ${read}($b) })`, '12, 21', '12, 21'],
+      [`sort((2, 1), (), ${read})`, '1, 2', '1, 2'],
+      [`apply(${read}, [2])`, '2', '2'],
     ]);
   });
 
-  it('fold, waiting at each step for the function to read its document first', async () => {
+  it('fold, awaiting the function at each step', async () => {
     const read = 'doc("u:" || $i || ".xml")/x/string()';
-    expect(await stringsBothWays(`fold-left((1, 2), "", function($all, $i) { $all || ${read} })`)).toEqual([
-      ['12'],
-      ['12'],
-    ]);
-    expect(await stringsBothWays(`fold-right((1, 2), "", function($i, $all) { $all || ${read} })`)).toEqual([
-      ['21'],
-      ['21'],
+    await expectResourceOutcomes([
+      [`fold-left((1, 2), "", function($all, $i) { $all || ${read} })`, '12', '12'],
+      [`fold-right((1, 2), "", function($i, $all) { $all || ${read} })`, '21', '21'],
     ]);
   });
 });

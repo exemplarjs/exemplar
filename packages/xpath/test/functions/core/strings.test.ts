@@ -68,13 +68,25 @@ describe('string functions', () => {
     expect(errorCode('contains("abc", "b", "::")', null, { baseURI: 'not a base' })).toBe('FOCH0002');
   });
 
-  it('change case character by character', () => {
+  it('change case by the default case operations, a word-final sigma lower-cased as ς (F&O §5.4.7, §5.4.8)', () => {
     expect(strings('upper-case("abß"), lower-case("ÀB")')).toEqual(['ABSS', 'àb']);
-    expect(strings('string-to-codepoints(lower-case("ΑΣ"))')).toEqual(['945', '963']);
+    expect(strings('lower-case("ΟΔΟΣ Σ ΣΑ")')).toEqual(['οδος σ σα']);
+    expect(strings('string-to-codepoints(lower-case("ΑΣ"))')).toEqual(['945', '962']);
   });
 
   it('translate characters, removing those with no counterpart', () => {
     expect(strings('translate("bar", "abc", "ABC"), translate("--aaa--", "abc-", "ABC")')).toEqual(['BAr', 'AAA']);
+    expect(strings('translate("aba", "aba", "xyz"), translate("", "a", "b"), translate("abc", "", "x")')).toEqual([
+      'xyx',
+      '',
+      'abc',
+    ]);
+    expect(strings('translate("a\u{1F600}b", "\u{1F600}b", "b\u{1F601}")')).toEqual(['ab\u{1F601}']);
+  });
+
+  it('translate by the map and translation of each evaluation', () => {
+    expect(strings('for $map in ("a", "b", "b") return translate("ab", $map, "x")')).toEqual(['xb', 'ax', 'ax']);
+    expect(strings('for $to in ("x", "y", "") return translate("ab", "a", $to)')).toEqual(['xb', 'yb', 'b']);
   });
 
   it('convert between strings and code points', () => {

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { XS_NAMESPACE } from '@exemplarjs/xdm';
+import { sequenceTypeFromText } from '@/static/type-resolution';
 import { LIBRARY, parse, strings } from '../helpers/evaluate.ts';
 
 describe('compileItemType', () => {
+  it('names an atomic type with the xs prefix, however it is written', () => {
+    const textOf = (type: string): string => sequenceTypeFromText(type, () => XS_NAMESPACE).text;
+    expect(textOf('Q{http://www.w3.org/2001/XMLSchema}string?')).toBe('xs:string?');
+    expect(textOf('map(xsd:string, xsd:integer*)')).toBe('map(xs:string, xs:integer*)');
+  });
+
   it('matches nodes only against node tests', () => {
     expect(
       strings('map {} instance of node(), 1 instance of element(), //book[1] instance of element()', LIBRARY)

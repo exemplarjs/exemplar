@@ -1,24 +1,19 @@
+import { InvalidArgumentError } from '@exemplarjs/xml';
 import { ErrorFactory } from '@exemplarjs/xml/internal';
 import { XPathErrorCode, xdmError } from '@/errors';
 import { Decimal } from '@/numeric/decimal';
-import type { CalendarKind, DurationKind } from '@/types/built-in-types';
+import type { CalendarKind } from '@/types/built-in-types';
 import {
   civilDate,
   dayNumber,
   daysInMonth,
   HOURS_PER_DAY,
+  inRange,
+  isClockTime,
   isTimezone,
-  LAST_HOUR,
   LAST_MINUTE,
-  LAST_SECOND,
   MINUTES_PER_HOUR,
-  MONTHS_PER_YEAR,
-  safeCount,
   checkYear,
-  SECONDS_PER_DAY,
-  SECONDS_PER_HOUR,
-  SECONDS_PER_MINUTE,
-  TIMEZONE_LIMIT,
 } from './gregorian.ts';
 
 /** Each field of XML Schema's seven-property model, by the type its value has. */
@@ -48,7 +43,7 @@ export function invalidValue(typeName: string, reason: string): never {
 const YEAR = String.raw`(?<year>-?(?:[1-9]\d{3,}|0\d{3}))`;
 const MONTH = '(?<month>0[1-9]|1[0-2])';
 const DAY = String.raw`(?<day>0[1-9]|[12]\d|3[01])`;
-const TIME = String.raw`(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?<fraction>\.\d+)?`;
+const TIME = String.raw`(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?<fractionalSecond>\.\d+)?`;
 const TIMEZONE = String.raw`(?<timezone>Z|[+-]\d{2}:\d{2})?`;
 const DATE_TIME = new RegExp(`^${YEAR}-${MONTH}-${DAY}T${TIME}${TIMEZONE}$`);
 
@@ -66,16 +61,7 @@ const LEXICAL: Readonly<Record<CalendarKind, RegExp>> = {
 };
 
 /** The named groups of a lexical form, each undefined where the kind lacks it or the text leaves it out. */
-interface LexicalGroups {
-  readonly year?: string;
-  readonly month?: string;
-  readonly day?: string;
-  readonly hour?: string;
-  readonly minute?: string;
-  readonly second?: string;
-  readonly fraction?: string;
-  readonly timezone?: string;
-}
+type LexicalGroups = { readonly [Field in keyof FieldTypes]?: string };
 
 /** Which fields each kind has: year, month, day, and the time of day. */
 export const KIND_FIELDS: Readonly<
@@ -102,35 +88,32 @@ const END_OF_DAY_HOUR = HOURS_PER_DAY;
 const YEAR_DIGITS = 4;
 const FIELD_DIGITS = 2;
 
-/** A timezone's minutes from `Z` or `+hh:mm`, or undefined when it is out of range. */
+/** A timezone's minutes from `Z` or `+hh:mm`, or undefined when it is of another form or out of range. */
 function timezoneMinutes(text: string): number | undefined {
   if (text === 'Z') return 0;
-  // The text is `+hh:mm` or `-hh:mm`.
-  const [hourText = '', minuteText = ''] = text.slice(1).split(':');
-  const hours = Number(hourText);
-  const minutes = Number(minuteText);
-  const offset = hours * MINUTES_PER_HOUR + minutes;
-  if (minutes > LAST_MINUTE || offset > TIMEZONE_LIMIT) return undefined;
+  const match = /^([+-])(\d{2}):(\d{2})$/.exec(text);
+  if (match === null) return undefined;
+  const [, sign, hours, minutes] = match;
+  const offset = Number(hours) * MINUTES_PER_HOUR + Number(minutes);
+  if (!inRange(Number(minutes), 0, LAST_MINUTE) || !isTimezone(offset)) return undefined;
   // `-00:00` is 0, not -0.
-  if (text.startsWith('-') && offset !== 0) return -offset;
-  return offset;
+  return sign === '-' && offset !== 0 ? -offset : offset;
 }
 
-/** Reads a time of day; undefined for one out of range. `24:00:00` reads as hour 24, which `endOfDay` resolves. */
-function timeOf(
-  hourText: string,
-  minuteText: string,
-  secondText: string,
-  fractionText: string | undefined
-): Pick<CalendarFields, 'hour' | 'minute' | 'second' | 'fractionalSecond'> | undefined {
-  const hour = Number(hourText);
-  const minute = Number(minuteText);
-  const second = Number(secondText);
-  const fractionalSecond = fractionText === undefined ? Decimal.ZERO : (Decimal.parse(`0${fractionText}`) as Decimal);
-  const isMidnightAtEnd = minute === 0 && second === 0 && fractionalSecond.isZero();
-  const isClockTime = hour <= LAST_HOUR && minute <= LAST_MINUTE && second <= LAST_SECOND;
-  const inRange = hour === END_OF_DAY_HOUR ? isMidnightAtEnd : isClockTime;
-  return inRange ? { hour, minute, second, fractionalSecond } : undefined;
+/**
+ * Reads a time of day, with no fields where the kind has none; undefined for one out of range.
+ * `24:00:00` reads as hour 24, which `endOfDay` resolves.
+ */
+function timeOf(groups: LexicalGroups): CalendarFields | undefined {
+  if (groups.hour === undefined) return {};
+  const hour = Number(groups.hour);
+  const minute = Number(groups.minute);
+  const second = Number(groups.second);
+  const fraction = groups.fractionalSecond;
+  const fractionalSecond = fraction === undefined ? Decimal.ZERO : Decimal.from(`0${fraction}`);
+  const isExactHour = minute === 0 && second === 0 && fractionalSecond.isZero();
+  const isTimeOfDay = hour === END_OF_DAY_HOUR ? isExactHour : isClockTime(hour, minute, second);
+  return isTimeOfDay ? { hour, minute, second, fractionalSecond } : undefined;
 }
 
 /** Fields with a time of `24:00:00` moved to midnight, the next day where the kind has a date. */
@@ -154,10 +137,7 @@ export function parseCalendarFields(text: string, kind: CalendarKind): CalendarF
   const month = groups.month === undefined ? undefined : Number(groups.month);
   const day = groups.day === undefined ? undefined : Number(groups.day);
   if (day !== undefined && day > daysInMonth(year, month ?? 1)) return undefined;
-  const time =
-    groups.hour === undefined
-      ? {}
-      : timeOf(groups.hour, groups.minute as string, groups.second as string, groups.fraction);
+  const time = timeOf(groups);
   if (time === undefined) return undefined;
   const zoneText = groups.timezone;
   const timezone = zoneText === undefined ? undefined : timezoneMinutes(zoneText);
@@ -189,9 +169,11 @@ function secondsText(second: number, fraction: Decimal): string {
   return fraction.isZero() ? twoDigits(second) : `${twoDigits(second)}${fraction.toString().slice(1)}`;
 }
 
-/** A date as `yyyy-mm-dd`. */
-function dateText(fields: CalendarFields): string {
-  return `${yearText(fields.year as number)}-${twoDigits(fields.month as number)}-${twoDigits(fields.day as number)}`;
+/** A date as its kind writes it, `2024-02-29`, `2024-02` or `--02-29`: a hyphen stands for each field missing before the last. */
+function dateText({ year, month, day }: CalendarFields): string {
+  const formattedYear = year === undefined ? '-' : yearText(year);
+  if (day === undefined) return month === undefined ? formattedYear : `${formattedYear}-${twoDigits(month)}`;
+  return `${formattedYear}-${month === undefined ? '' : twoDigits(month)}-${twoDigits(day)}`;
 }
 
 /** A time of day as `hh:mm:ss`, with any fraction of a second. */
@@ -201,82 +183,11 @@ function timeText(fields: CalendarFields): string {
 }
 
 /** The canonical lexical form of a date or time value, as casting it to `xs:string` writes it (F&O §19.1.2.2). */
-export function formatCalendar(kind: CalendarKind, fields: CalendarFields): string {
+export function formatCalendar(fields: CalendarFields): string {
   const zone = timezoneText(fields.timezone);
-  switch (kind) {
-    case 'dateTime':
-    case 'dateTimeStamp': {
-      return `${dateText(fields)}T${timeText(fields)}${zone}`;
-    }
-    case 'date': {
-      return `${dateText(fields)}${zone}`;
-    }
-    case 'time': {
-      return `${timeText(fields)}${zone}`;
-    }
-    case 'gYearMonth': {
-      return `${yearText(fields.year as number)}-${twoDigits(fields.month as number)}${zone}`;
-    }
-    case 'gYear': {
-      return `${yearText(fields.year as number)}${zone}`;
-    }
-    case 'gMonthDay': {
-      return `--${twoDigits(fields.month as number)}-${twoDigits(fields.day as number)}${zone}`;
-    }
-    case 'gDay': {
-      return `---${twoDigits(fields.day as number)}${zone}`;
-    }
-    default: {
-      return `--${twoDigits(fields.month as number)}${zone}`;
-    }
-  }
-}
-
-/** The parts of `xs:duration`'s lexical form (XML Schema 1.1 Part 2, §3.3.6.2), as regular expression source; seconds need digits on both sides of a point, as the spec's expression says. */
-const DURATION_DATE = String.raw`(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)D)?`;
-const DURATION_TIME = String.raw`(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?`;
-
-/** The lexical form of `xs:duration`: a sign, then years, months and days, then a time. */
-const DURATION = new RegExp(`^(-)?P${DURATION_DATE}${DURATION_TIME}$`);
-
-/** A duration's value: whole months and exact seconds, both with the duration's sign. */
-export interface DurationParts {
-  readonly months: number;
-  readonly seconds: Decimal;
-}
-
-/** Which parts each duration kind's lexical form may have. */
-const DURATION_PARTS: Readonly<Record<DurationKind, { readonly months: boolean; readonly seconds: boolean }>> = {
-  duration: { months: true, seconds: true },
-  yearMonthDuration: { months: true, seconds: false },
-  dayTimeDuration: { months: false, seconds: true },
-};
-
-/**
- * A duration's months and seconds from its lexical form, such as `-P1Y2MT3.5S`, or undefined when
- * the text is not one of the kind: at least one part, a `T` only before a time part, and for
- * `xs:yearMonthDuration` and `xs:dayTimeDuration` only their own parts.
- */
-export function parseDurationParts(text: string, kind: DurationKind): DurationParts | undefined {
-  const match = DURATION.exec(text);
-  if (match === null || text.endsWith('T') || text.endsWith('P')) return undefined;
-  const [, minus, years, months, days, hours, minutes, seconds] = match;
-  const allowed = DURATION_PARTS[kind];
-  const hasMonths = years !== undefined || months !== undefined;
-  const hasSeconds = days !== undefined || hours !== undefined || minutes !== undefined || seconds !== undefined;
-  if ((hasMonths && !allowed.months) || (hasSeconds && !allowed.seconds)) return undefined;
-  const wholeSeconds =
-    BigInt(days ?? 0) * BigInt(SECONDS_PER_DAY) +
-    BigInt(hours ?? 0) * BigInt(SECONDS_PER_HOUR) +
-    BigInt(minutes ?? 0) * BigInt(SECONDS_PER_MINUTE);
-  const total = Decimal.of(wholeSeconds).add(Decimal.parse(seconds ?? '0') as Decimal);
-  const monthCount = safeCount(BigInt(years ?? 0) * BigInt(MONTHS_PER_YEAR) + BigInt(months ?? 0), 'months');
-  // A zero duration has no sign, so `-P0D` is `PT0S`.
-  const isZero = monthCount === 0 && total.isZero();
-  if (minus === undefined || isZero) return { months: monthCount, seconds: total };
-  // Negating 0 would give -0.
-  const negatedMonths = monthCount === 0 ? 0 : -monthCount;
-  return { months: negatedMonths, seconds: total.negate() };
+  if (fields.hour === undefined) return `${dateText(fields)}${zone}`;
+  const time = `${timeText(fields)}${zone}`;
+  return fields.day === undefined ? time : `${dateText(fields)}T${time}`;
 }
 
 /** The machine's offset from UTC now, in minutes east, the implicit timezone when none is given. */
@@ -288,15 +199,13 @@ export function localTimezone(): number {
 
 /**
  * A timezone given as minutes or as an offset such as `+01:00`, `-05:00` or `Z`, the machine's
- * when none is given; RangeError for one out of range.
+ * when none is given; InvalidArgumentError for anything else.
  */
 export function timezoneFromOption(zone: number | string | undefined): number {
   if (zone === undefined) return localTimezone();
-  let minutes: number | undefined;
-  if (typeof zone === 'number') minutes = zone;
-  else if (/^(?:Z|[+-]\d{2}:\d{2})$/.test(zone)) minutes = timezoneMinutes(zone);
+  const minutes = typeof zone === 'number' ? zone : timezoneMinutes(zone);
   if (minutes === undefined || !isTimezone(minutes))
-    throw ErrorFactory.create(RangeError, `${String(zone)} is not a timezone from -14:00 to +14:00`);
+    throw ErrorFactory.create(InvalidArgumentError, `${String(zone)} is not a timezone from -14:00 to +14:00`);
   // -0 is equal to 0, so this gives 0 for either.
   return minutes === 0 ? 0 : minutes;
 }

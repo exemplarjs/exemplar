@@ -1,5 +1,5 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
 describe('a unary expression in XPath 1.0 compatibility mode', () => {
   it('takes the first value of its operand as a double, and gives NaN for an empty one', () => {
@@ -17,7 +17,7 @@ describe('a unary expression in XPath 1.0 compatibility mode', () => {
         ['-$numbers', 'xs:double -5'],
         ['+1.5', 'xs:double 1.5'],
       ],
-      { options: { xpath10Compatible: true }, variables: { numbers: [5, 6], text: 'b' } }
+      { options: { xpath10Compatible: true }, variables: { numbers: doubles(5, 6), text: 'b' } }
     );
   });
 });

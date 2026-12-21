@@ -1,20 +1,17 @@
 import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmNode, type XdmValue, XS } from '@exemplarjs/xdm';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
 import { QName } from '@exemplarjs/xml';
-import { lexicalQNameParts, trimWhitespace } from '@exemplarjs/xml/internal';
+import { splitLexicalQName, trimWhitespace } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
-import { anyURIResult, propagatingEmpty, onlyItem, optionalString, stringArgument, stringResult } from './values.ts';
-
-/** A QName as a value. */
-function qNameResult(name: QName): XdmValue {
-  return [new XdmAtomicValue(XS.QName, name)];
-}
+import { stringSequenceOf } from '@/runtime/plain-values';
+import { anyURIResult, propagatingEmpty, onlyItem, qNameResult, stringArgument } from './values.ts';
 
 /** Splits a lexical QName into prefix and local name; FOCA0002 when it is not one. */
 function splitLexical(text: string): [string, string] {
   return (
-    lexicalQNameParts(text) ?? dynamicError(XPathErrorCode.INVALID_LEXICAL_QNAME, `"${text}" is not a lexical QName`)
+    splitLexicalQName(text) ?? dynamicError(XPathErrorCode.INVALID_LEXICAL_QNAME, `"${text}" is not a lexical QName`)
   );
 }
 
@@ -29,10 +26,7 @@ function resolveQName(text: string, element: XdmNode): XdmValue {
 
 /** A function of an optional QName. */
 function qNameAccessor(name: string, returnType: string, operation: (name: QName) => XdmValue): FunctionDefinition {
-  return defineFunction(
-    `fn:${name}($arg as xs:QName?) as ${returnType}`,
-    propagatingEmpty((value) => operation(value.value as QName))
-  );
+  return defineFunction(`fn:${name}($arg as xs:QName?) as ${returnType}`, propagatingEmpty(operation));
 }
 
 /** The functions on QNames (F&O §10.2) and on an element's namespaces (§14.6). */
@@ -44,14 +38,18 @@ export const QNAME_FUNCTIONS: readonly FunctionDefinition[] = [
       return dynamicError(XPathErrorCode.INVALID_LEXICAL_QNAME, 'A QName with a prefix must have a namespace');
     return qNameResult(new QName(namespaceURI, localName, prefix));
   }),
-  defineFunction('fn:resolve-QName($qname as xs:string?, $element as element()) as xs:QName?', ([qName, element]) => {
-    const text = optionalString(qName);
-    return text === undefined ? EMPTY_SEQUENCE : resolveQName(text, onlyItem<XdmNode>(element));
-  }),
-  qNameAccessor('prefix-from-QName', 'xs:NCName?', (name) =>
-    name.prefix === '' ? EMPTY_SEQUENCE : [XdmAtomicValue.string(name.prefix, XS.NCName)]
+  defineFunction(
+    'fn:resolve-QName($qname as xs:string?, $element as element()) as xs:QName?',
+    propagatingEmpty((text: string, [, element]) => resolveQName(text, onlyItem<XdmNode>(element)))
   ),
-  qNameAccessor('local-name-from-QName', 'xs:NCName?', (name) => [XdmAtomicValue.string(name.localName, XS.NCName)]),
+  qNameAccessor('prefix-from-QName', 'xs:NCName?', (name) =>
+    name.prefix === '' ? EMPTY_SEQUENCE : new SingletonSequence(XdmAtomicValue.string(name.prefix, XS.NCName))
+  ),
+  qNameAccessor(
+    'local-name-from-QName',
+    'xs:NCName?',
+    (name) => new SingletonSequence(XdmAtomicValue.string(name.localName, XS.NCName))
+  ),
   qNameAccessor('namespace-uri-from-QName', 'xs:anyURI?', (name) => anyURIResult(name.namespaceURI)),
   defineFunction(
     'fn:namespace-uri-for-prefix($prefix as xs:string?, $element as element()) as xs:anyURI?',
@@ -63,6 +61,6 @@ export const QNAME_FUNCTIONS: readonly FunctionDefinition[] = [
   ),
   defineFunction('fn:in-scope-prefixes($element as element()) as xs:string*', ([element]) => {
     const node = onlyItem<XdmNode>(element);
-    return node.inScopeNamespaces().flatMap((binding) => stringResult(binding.prefix));
+    return stringSequenceOf(node.inScopeNamespaces().map((binding) => binding.prefix));
   }),
 ];

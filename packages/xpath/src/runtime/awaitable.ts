@@ -1,7 +1,13 @@
-import type { XdmItem, XdmValue } from '@exemplarjs/xdm';
+import type { XdmValue } from '@exemplarjs/xdm';
+import { concatenated, itemsOf, sequenceOf } from '@exemplarjs/xdm/internal';
 
 /** A value, or a promise of it while a resource it needs has yet to arrive. */
 export type Awaitable<Value> = Value | Promise<Value>;
+
+/** An `isAsync` argument for an evaluation that awaits the promises resolvers answer with. */
+export const ASYNC = true;
+/** An `isAsync` argument for an evaluation that needs every value at once. */
+export const SYNCHRONOUS = false;
 
 /** The next step after a value: at once when it is there, when it arrives when it is a promise. */
 export function after<Value, Result>(
@@ -65,48 +71,14 @@ export function anyIndexMatches(
   return false;
 }
 
-/**
- * The values of a step for each index below `count`, joined into one, as `flatMap` gives them. The
- * steps run one at a time, each waited for before the next; a promise only once a step gives one.
- */
-export function flatMapIndexes(
-  count: number,
-  step: (index: number) => Awaitable<XdmValue>,
-  joined: XdmItem[] = [],
-  from = 0
-): Awaitable<XdmValue> {
-  for (let index = from; index < count; index++) {
-    const value = step(index);
-    if (value instanceof Promise) {
-      const next = index + 1;
-      return value.then((items) => {
-        for (const item of items) joined.push(item);
-        return flatMapIndexes(count, step, joined, next);
-      });
-    }
-    for (const item of value) joined.push(item);
-  }
-  return joined;
+/** The values of a step for each index below `count`, joined into one, as `flatMap` gives them; the steps run as `mapIndexes` runs them. */
+export function flatMapIndexes(count: number, step: (index: number) => Awaitable<XdmValue>): Awaitable<XdmValue> {
+  return after(mapIndexes(count, step), concatenated);
 }
 
-/** The items whose index a test holds for, as `filter` keeps them; the tests run one at a time, each waited for before the next. */
-export function filterItems(
-  items: XdmValue,
-  test: (index: number) => Awaitable<boolean>,
-  kept: XdmItem[] = [],
-  from = 0
-): Awaitable<XdmValue> {
-  for (let index = from; index < items.length; index++) {
-    const holds = test(index);
-    if (holds instanceof Promise) {
-      const item = items[index] as XdmItem;
-      const next = index + 1;
-      return holds.then((found) => {
-        if (found) kept.push(item);
-        return filterItems(items, test, kept, next);
-      });
-    }
-    if (holds) kept.push(items[index] as XdmItem);
-  }
-  return kept;
+/** The items whose index a test holds for, as `filter` keeps them; the tests run as `mapIndexes` runs them. */
+export function filterItems(items: XdmValue, test: (index: number) => Awaitable<boolean>): Awaitable<XdmValue> {
+  return after(mapIndexes(items.length, test), (holds) =>
+    sequenceOf(itemsOf(items).filter((_, index) => holds[index]))
+  );
 }

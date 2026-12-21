@@ -1,8 +1,8 @@
 import { XPathErrorCode, xdmError } from '@/errors';
 import { isIntegerType, XS } from '@/types/built-in-types';
 import type { XdmAtomicValue } from '@/values/atomic-value';
-import { Decimal, powerOfTen } from './decimal.ts';
-import { fractionToFloat, shortestFloat } from './float.ts';
+import { Decimal } from './decimal.ts';
+import { decimalToFloat, fractionToFloat, shortestFloat } from './float.ts';
 
 /**
  * The kinds of number, in the order XPath promotes them when two meet: an integer and a decimal
@@ -34,7 +34,7 @@ export function toFloat(value: XdmAtomicValue): number {
   const content = value.value;
   if (typeof content === 'boolean') return content ? 1 : 0;
   if (typeof content === 'bigint') return fractionToFloat(content, 1n);
-  if (content instanceof Decimal) return fractionToFloat(content.digits, powerOfTen(content.scale));
+  if (content instanceof Decimal) return decimalToFloat(content);
   return Math.fround(content as number);
 }
 

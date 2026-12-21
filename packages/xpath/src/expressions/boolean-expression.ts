@@ -1,7 +1,7 @@
 import type { XdmValue } from '@exemplarjs/xdm';
 import { booleanResult } from '@/runtime/boolean-value';
 import type { DynamicContext, FocusReads } from '@/runtime/dynamic-context';
-import { ONE_BOOLEAN } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 import { Expression } from './expression.ts';
 
 /**
@@ -10,7 +10,7 @@ import { Expression } from './expression.ts';
  */
 export abstract class BooleanExpression extends Expression {
   constructor(reads: FocusReads) {
-    super(ONE_BOOLEAN, reads);
+    super(StaticTypes.ONE_BOOLEAN, reads);
   }
 
   evaluate(context: DynamicContext): XdmValue {

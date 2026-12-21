@@ -13,7 +13,7 @@ export class Declarations {
   /** The document's reader, whose DOCTYPE holds its own declarations. */
   readonly #document: { doctype(): Doctype };
   /** Fails on a declaration included content makes differently, given what it is. */
-  readonly #failOnConflict: (what: string) => never;
+  readonly #failOnConflict: (declaration: string) => never;
   /** The unparsed entities by name: the document's own, read when first needed, and those included. */
   readonly #entities = new Map<string, EntityDeclaration>();
   /** The notations by name, likewise. */
@@ -23,7 +23,7 @@ export class Declarations {
   readonly included: DtdItem[] = [];
 
   /** Reads the document's own declarations from its doctype; `failOnConflict` fails on one included differently. */
-  constructor(document: { doctype(): Doctype }, failOnConflict: (what: string) => never) {
+  constructor(document: { doctype(): Doctype }, failOnConflict: (declaration: string) => never) {
     this.#document = document;
     this.#failOnConflict = failOnConflict;
   }
@@ -48,43 +48,43 @@ export class Declarations {
     for (const notation of doctype.notations) this.#notations.set(notation.name, notation);
   }
 
-  /** Adds the unparsed entities and notations an included start tag names in its attributes, from `theirs`. */
-  addNamedBy(tag: StreamReader | AsyncStreamReader, theirs: Declarations): void {
+  /** Adds the unparsed entities and notations an included start tag names in its attributes, from `other`. */
+  addNamedBy(tag: StreamReader | AsyncStreamReader, other: Declarations): void {
     for (let i = 0; i < tag.attributeCount(); i++) {
       const type = tag.attributeType(i);
-      if (type === 'NOTATION') this.#addNotation(theirs, tag.attributeValue(i));
+      if (type === 'NOTATION') this.#addNotation(other, tag.attributeValue(i));
       if (type !== 'ENTITY' && type !== 'ENTITIES') continue;
-      for (const name of tag.attributeValue(i).split(' ')) this.#addEntity(theirs, name);
+      for (const name of tag.attributeValue(i).split(' ')) this.#addEntity(other, name);
     }
   }
 
   /** Adds an included document's unparsed entity, with its notation; one declared differently under the name is fatal. */
-  #addEntity(theirs: Declarations, name: string): void {
-    const entity = theirs.entity(name);
+  #addEntity(other: Declarations, name: string): void {
+    const entity = other.entity(name);
     if (entity === undefined) return;
-    const ours = this.entity(name);
-    if (ours === undefined) {
+    const existing = this.entity(name);
+    if (existing === undefined) {
       this.#entities.set(name, entity);
       this.included.push({ kind: 'entity', declaration: entity });
-      this.#addNotation(theirs, entity.notation as string);
+      this.#addNotation(other, entity.notation as string);
       return;
     }
-    if (!sameExternalId(ours, entity) || ours.notation !== entity.notation) {
+    if (!sameExternalId(existing, entity) || existing.notation !== entity.notation) {
       this.#failOnConflict(`The unparsed entity ${name}`);
     }
   }
 
   /** Adds an included document's notation; one declared differently under the name is fatal. */
-  #addNotation(theirs: Declarations, name: string): void {
-    const notation = theirs.notation(name);
+  #addNotation(other: Declarations, name: string): void {
+    const notation = other.notation(name);
     if (notation === undefined) return;
-    const ours = this.notation(name);
-    if (ours === undefined) {
+    const existing = this.notation(name);
+    if (existing === undefined) {
       this.#notations.set(name, notation);
       this.included.push({ kind: 'notation', declaration: notation });
       return;
     }
-    if (!sameExternalId(ours, notation)) this.#failOnConflict(`The notation ${name}`);
+    if (!sameExternalId(existing, notation)) this.#failOnConflict(`The notation ${name}`);
   }
 }
 

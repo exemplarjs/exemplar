@@ -1,7 +1,8 @@
 import { isNode, type XdmNode } from '@exemplarjs/xdm';
 import type { QName } from '@exemplarjs/xml';
+import type { NodeToString } from '@/functions/function-library';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { FunctionCall, type FunctionCallParts } from './function-call.ts';
+import { FunctionCall, type FunctionCallConfig } from './function-call.ts';
 
 /** The name of a focus held by index, a tree node's or an attribute's, read from the tree; null for none or another focus. */
 function focusName(context: DynamicContext): QName | null {
@@ -19,15 +20,11 @@ export class NodeToStringCall extends FunctionCall {
   readonly #nodeToString: (node: XdmNode) => string;
   readonly #nameToString: ((name: QName) => string) | undefined;
 
-  /** The call's parts, what the function does on a node, and what it does on a name alone when it reads nothing else. */
-  constructor(
-    parts: FunctionCallParts,
-    nodeToString: (node: XdmNode) => string,
-    nameToString?: (name: QName) => string
-  ) {
-    super(parts);
-    this.#nodeToString = nodeToString;
-    this.#nameToString = nameToString;
+  /** The call's parts, and what the function does on a node and on a name alone when it reads nothing else. */
+  constructor(cfg: FunctionCallConfig, { call, ofName }: NodeToString) {
+    super(cfg);
+    this.#nodeToString = call;
+    this.#nameToString = ofName;
   }
 
   override evaluateAsString(context: DynamicContext): string | undefined {

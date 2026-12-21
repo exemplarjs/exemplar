@@ -9,7 +9,7 @@ const EXPONENT_OFFSET = 1075;
 const DOUBLE_BITS = new DataView(new ArrayBuffer(Float64Array.BYTES_PER_ELEMENT));
 
 /** A finite double's magnitude as a significand and a power of two: the value is significand × 2^exponent. */
-export function doubleParts(value: number): [significand: bigint, exponent: number] {
+export function significandAndExponent(value: number): [significand: bigint, exponent: number] {
   DOUBLE_BITS.setFloat64(0, value);
   const bits = DOUBLE_BITS.getBigUint64(0);
   const storedExponent = Number((bits >> FRACTION_BITS) & EXPONENT_MASK);

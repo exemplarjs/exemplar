@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { type EvaluationOptions, XPathCompiler, XPathException } from '@/index';
-import { readingWith, resolverOf } from '../../helpers/resources.ts';
+import { type EvaluationOptions, XPathCompiler } from '@/index';
+import { codeOf } from '../../helpers/evaluate.ts';
+import { createEvaluationOptions, resolverOf } from '../../helpers/resources.ts';
 
 const BASE = 'http://example.org/text/';
 const compiler = new XPathCompiler({ baseURI: BASE });
@@ -11,20 +12,13 @@ function strings(expression: string, options: EvaluationOptions = {}): string[] 
 }
 
 /** The code of the error an expression raises with options. */
-function errorCode(expression: string, options: EvaluationOptions = {}): string | undefined {
-  try {
-    compiler.compile(expression).evaluate(null, options);
-    return undefined;
-  } catch (error) {
-    if (error instanceof XPathException) return error.code;
-    throw error;
-  }
-}
+const errorCode = (expression: string, options: EvaluationOptions = {}): string | undefined =>
+  codeOf(() => compiler.compile(expression).evaluate(null, options));
 
 /** Bytes from a list of byte values. */
 const bytes = (...values: number[]): Uint8Array => new Uint8Array(values);
 
-const texts = readingWith(
+const texts = createEvaluationOptions(
   resolverOf({
     [`${BASE}plain.txt`]: { bytes: new TextEncoder().encode('caf\u00E9\n') },
     [`${BASE}bom.txt`]: { bytes: bytes(0xef, 0xbb, 0xbf, 0x61) },
@@ -42,7 +36,7 @@ const texts = readingWith(
   })
 );
 
-const ascii = readingWith(resolverOf({ [`${BASE}plain.txt`]: { bytes: bytes(0x61) } }));
+const ascii = createEvaluationOptions(resolverOf({ [`${BASE}plain.txt`]: { bytes: bytes(0x61) } }));
 
 describe('unparsed-text', () => {
   it('reads a resource as text, in UTF-8 by default, its URI made absolute against the static base URI', () => {

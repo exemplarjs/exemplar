@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<orders>
+  <order ref="o-100" date="2024-02-11" customer="Ada">
+    <line book="b1" quantity="2"/>
+    <line book="b4" quantity="1"/>
+  </order>
+  <order ref="o-101" date="2024-02-12" customer="Grace">
+    <line book="b2" quantity="3"/>
+  </order>
+  <order ref="o-102" date="2024-02-14" customer="Ada">
+    <line book="b6" quantity="10"/>
+    <line book="b3" quantity="1"/>
+    <line book="b9" quantity="1"/>
+  </order>
+</orders>

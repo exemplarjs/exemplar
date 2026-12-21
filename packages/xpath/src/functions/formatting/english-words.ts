@@ -5,19 +5,17 @@
  */
 
 /** The words for zero to nineteen. */
-const UNITS = (
-  'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen ' +
-  'eighteen nineteen'
-).split(' ');
+// oxfmt-ignore
+const UNITS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven',
+  'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen'];
 
 /** The words for the tens, from twenty, by their digit. */
-const TENS = ['', '', ...'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 
 /** The names of each power of a thousand, from a thousand itself. */
-const SCALES =
-  'thousand million billion trillion quadrillion quintillion sextillion septillion octillion nonillion decillion'.split(
-    ' '
-  );
+// oxfmt-ignore
+const SCALES = ['thousand', 'million', 'billion', 'trillion', 'quadrillion', 'quintillion', 'sextillion', 'septillion',
+  'octillion', 'nonillion', 'decillion'];
 
 /** Ordinals that do not just add `th`. */
 const IRREGULAR_ORDINALS: Readonly<Record<string, string>> = {

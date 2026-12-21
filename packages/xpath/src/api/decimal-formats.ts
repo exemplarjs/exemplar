@@ -1,12 +1,12 @@
 import { InvalidArgumentError } from '@exemplarjs/xml';
-import { ErrorFactory, isNcName } from '@exemplarjs/xml/internal';
+import { ErrorFactory } from '@exemplarjs/xml/internal';
 import {
   type DecimalFormat,
   findDecimalFormatFault,
   DEFAULT_DECIMAL_FORMAT,
   isDecimalFormatValue,
 } from '@/functions/formatting/number-picture';
-import { splitEQName } from '@/static/name-resolution';
+import { toExpandedKey } from '@/static/name-resolution';
 
 /**
  * The properties of a decimal format, which `format-number` reads its picture and writes its
@@ -38,8 +38,8 @@ function createFormatError(message: string): InvalidArgumentError {
 
 /** A decimal format from the properties given, named as an error would name it. */
 function decimalFormatOf(properties: DecimalFormatProperties, name: string): DecimalFormat {
-  const format: Record<string, string | number> = { ...DEFAULT_DECIMAL_FORMAT };
-  for (const [property, value] of Object.entries(properties) as [string, string | undefined][]) {
+  const format: Record<keyof DecimalFormat, string> = { ...DEFAULT_DECIMAL_FORMAT };
+  for (const [property, value] of Object.entries(properties) as [keyof DecimalFormat, string | undefined][]) {
     if (value === undefined) continue;
     if (!Object.hasOwn(DEFAULT_DECIMAL_FORMAT, property))
       throw createFormatError(
@@ -47,22 +47,14 @@ function decimalFormatOf(properties: DecimalFormatProperties, name: string): Dec
       );
     if (!isDecimalFormatValue(property, value))
       throw createFormatError(`The ${property} of the decimal format ${name} must be one character`);
-    format[property] = property === 'zeroDigit' ? (value.codePointAt(0) as number) : value;
+    format[property] = value;
   }
-  const fault = findDecimalFormatFault(format as unknown as DecimalFormat);
+  const fault = findDecimalFormatFault(format);
   if (fault === 'zero digit')
     throw createFormatError(`The zeroDigit of the decimal format ${name} must be a digit of value zero`);
   if (fault === 'same characters')
     throw createFormatError(`The characters the decimal format ${name} uses in a picture must all be different`);
-  return format as unknown as DecimalFormat;
-}
-
-/** The expanded key of a decimal format's name: `name`, or `Q{uri}local` for one in a namespace. */
-function decimalFormatKey(name: string): string {
-  const parts = splitEQName(name);
-  if (parts === undefined || parts.prefix !== '' || !isNcName(parts.localName))
-    throw createFormatError(`${name} is no decimal format name: write Q{uri}local for one in a namespace`);
-  return `Q{${parts.uri ?? ''}}${parts.localName}`;
+  return format;
 }
 
 /**
@@ -77,7 +69,7 @@ export function decimalFormatsOf(
   const formats = new Map<string, DecimalFormat>();
   if (defaultFormat !== undefined) formats.set('', decimalFormatOf(defaultFormat, 'decimalFormat'));
   for (const [name, properties] of Object.entries(named ?? {})) {
-    const key = decimalFormatKey(name);
+    const key = toExpandedKey(name, 'decimal format name');
     if (formats.has(key)) throw createFormatError(`The decimal format ${name} is given twice`);
     formats.set(key, decimalFormatOf(properties, name));
   }

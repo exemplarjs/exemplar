@@ -25,7 +25,7 @@ export interface FunctionSignature {
  */
 export type ItemShape =
   | { readonly kind: 'any-item' | 'numeric' }
-  /** No item: of `xs:error`, a union of no types, to which values are still atomized, or of a test no node can pass. */
+  /** No item: of `xs:error`, a union of no types, to which values are still atomized, or of a test nothing can pass. */
   | { readonly kind: 'nothing'; readonly atomic: boolean }
   | { readonly kind: 'atomic'; readonly type: AtomicType }
   | {
@@ -33,15 +33,15 @@ export type ItemShape =
       /** The node kind, undefined for `node()`. */
       readonly nodeKind: NodeKind | undefined;
       /** The name an element or attribute must have, as an expanded key, or undefined for any. */
-      readonly name: string | undefined;
+      readonly name?: string | undefined;
       /** The schema type an element or attribute test names, such as `anyType`, or undefined for other kinds. */
-      readonly typeName: string | undefined;
+      readonly typeName?: string;
       /** Whether an element test allows nilled elements, as `element(a, xs:anyType?)` does. */
-      readonly nillable: boolean;
+      readonly nillable?: boolean;
       /** The target a processing instruction must have, or undefined for any. */
-      readonly target: string | undefined;
+      readonly target?: string | undefined;
       /** The test a document's element must pass, or undefined for any document. */
-      readonly element: ItemMatcher | undefined;
+      readonly element?: ItemMatcher;
     }
   | { readonly kind: 'function'; readonly signature: FunctionSignature | undefined }
   | {
@@ -50,6 +50,9 @@ export type ItemShape =
       readonly valueType: SequenceTypeMatcher | undefined;
     }
   | { readonly kind: 'array'; readonly memberType: SequenceTypeMatcher | undefined };
+
+/** The shape of a node test. */
+export type NodeShape = Extract<ItemShape, { kind: 'node' }>;
 
 /** An item type, compiled to a test of items. */
 export interface ItemMatcher {
@@ -63,34 +66,22 @@ export interface ItemMatcher {
 /** A sequence type, compiled to a test of values. */
 export interface SequenceTypeMatcher {
   readonly text: string;
-  /** The item type; undefined for `empty-sequence()`. */
-  readonly itemType: ItemMatcher | undefined;
+  /** The item type, which matches no item for `empty-sequence()`. */
+  readonly itemType: ItemMatcher;
   readonly occurrence: Occurrence;
 
   matches(value: XdmValue): boolean;
 }
 
 /** What an item matcher tests, before its text is added. */
-export type ItemTest = Omit<ItemMatcher, 'text'>;
+type ItemTest = Omit<ItemMatcher, 'text'>;
 
-/** `empty-sequence()`. */
-export const EMPTY_SEQUENCE_TYPE: SequenceTypeMatcher = {
-  text: 'empty-sequence()',
-  itemType: undefined,
-  occurrence: Occurrence.ZERO_OR_ONE,
-  matches: (value) => value.length === 0,
-};
-
-/** A sequence type of an item type and an occurrence indicator, written `text`. */
-export function sequenceMatcher(
-  itemType: ItemMatcher,
-  occurrence: Occurrence,
-  text = `${itemType.text}${occurrence}`
-): SequenceTypeMatcher {
+/** A sequence type of an item type and an occurrence indicator. */
+export function sequenceMatcher(itemType: ItemMatcher, occurrence: Occurrence): SequenceTypeMatcher {
   // Any item matches `item()`, so only the count needs testing.
   const anyItem = itemType.shape.kind === 'any-item';
   return {
-    text,
+    text: `${itemType.text}${occurrence}`,
     itemType,
     occurrence,
     matches: anyItem
@@ -101,22 +92,9 @@ export function sequenceMatcher(
 
 /** Whether every item of a value matches an item type; an indexed loop, as this runs on every typed call. */
 function everyItemMatches(value: XdmValue, itemType: ItemMatcher): boolean {
-  for (let index = 0; index < value.length; index++) if (!itemType.matches(value[index] as XdmItem)) return false;
+  for (let index = 0; index < value.length; index++) if (!itemType.matches(value.at(index) as XdmItem)) return false;
   return true;
 }
-
-/** `item()`. */
-export const ANY_ITEM: ItemMatcher = { text: 'item()', shape: { kind: 'any-item' }, matches: () => true };
-
-/** `item()*`, any value. */
-export const ANY_SEQUENCE: SequenceTypeMatcher = sequenceMatcher(ANY_ITEM, Occurrence.ZERO_OR_MORE);
-
-/** A test that no item passes, for types no value of this processor can have; and `xs:error`'s, to which values are atomized first. */
-export const NO_ITEM: ItemTest = { shape: { kind: 'nothing', atomic: false }, matches: () => false };
-export const ERROR_ITEM: ItemTest = { shape: { kind: 'nothing', atomic: true }, matches: () => false };
-
-/** `none`, the result type of a function that never returns, such as `fn:error`: a subtype of every type. */
-export const NONE: SequenceTypeMatcher = sequenceMatcher({ text: 'none', ...NO_ITEM }, Occurrence.EXACTLY_ONE, 'none');
 
 /** An atomic type as an item type. */
 export function atomicItemType(type: AtomicType): ItemMatcher {
@@ -137,16 +115,46 @@ export function atomicTypeOf(itemType: ItemMatcher | undefined): AtomicType | un
   return itemType?.shape.kind === 'atomic' ? itemType.shape.type : undefined;
 }
 
-/** One atomic value of any type, and one integer: the parameters of a map and of an array as functions. */
-export const ONE_ATOMIC: SequenceTypeMatcher = sequenceMatcher(
-  atomicItemType(XS.anyAtomicType),
-  Occurrence.EXACTLY_ONE
-);
-export const ONE_INTEGER: SequenceTypeMatcher = sequenceMatcher(atomicItemType(XS.integer), Occurrence.EXACTLY_ONE);
+/** Item types the compiler uses without parsing them. */
+export const ItemTypes: { readonly ANY: ItemMatcher; readonly NOTHING: ItemTest; readonly ERROR: ItemTest } = {
+  /** `item()`. */
+  ANY: { text: 'item()', shape: { kind: 'any-item' }, matches: () => true },
+  /** The test no item passes, for types no value of this processor can have. */
+  NOTHING: { shape: { kind: 'nothing', atomic: false }, matches: () => false },
+  /** `xs:error`'s test, which no item passes either, but to which values are atomized first. */
+  ERROR: { shape: { kind: 'nothing', atomic: true }, matches: () => false },
+};
+
+/** Sequence types the compiler uses without parsing them. */
+export const SequenceTypes = {
+  /** `empty-sequence()`. */
+  EMPTY: {
+    ...sequenceMatcher({ text: 'none', ...ItemTypes.NOTHING }, Occurrence.ZERO_OR_ONE),
+    text: 'empty-sequence()',
+  },
+  /** `item()*`, any value. */
+  ANY_ITEMS: sequenceMatcher(ItemTypes.ANY, Occurrence.ZERO_OR_MORE),
+  /** `none`, the result type of a function that never returns, such as `fn:error`: a subtype of every type. */
+  NONE: sequenceMatcher({ text: 'none', ...ItemTypes.NOTHING }, Occurrence.EXACTLY_ONE),
+  /** `xs:anyAtomicType`. */
+  ONE_ATOMIC: sequenceMatcher(atomicItemType(XS.anyAtomicType), Occurrence.EXACTLY_ONE),
+  /** `xs:boolean`. */
+  ONE_BOOLEAN: sequenceMatcher(atomicItemType(XS.boolean), Occurrence.EXACTLY_ONE),
+  /** `xs:string`. */
+  ONE_STRING: sequenceMatcher(atomicItemType(XS.string), Occurrence.EXACTLY_ONE),
+  /** `xs:integer`. */
+  ONE_INTEGER: sequenceMatcher(atomicItemType(XS.integer), Occurrence.EXACTLY_ONE),
+} as const satisfies Record<string, SequenceTypeMatcher>;
 
 /** A map's signature as a function, `function(xs:anyAtomicType) as item()*`, and an array's, `function(xs:integer) as item()*`. */
-export const MAP_SIGNATURE: FunctionSignature = { parameterTypes: [ONE_ATOMIC], returnType: ANY_SEQUENCE };
-export const ARRAY_SIGNATURE: FunctionSignature = { parameterTypes: [ONE_INTEGER], returnType: ANY_SEQUENCE };
+export const MAP_SIGNATURE: FunctionSignature = {
+  parameterTypes: [SequenceTypes.ONE_ATOMIC],
+  returnType: SequenceTypes.ANY_ITEMS,
+};
+export const ARRAY_SIGNATURE: FunctionSignature = {
+  parameterTypes: [SequenceTypes.ONE_INTEGER],
+  returnType: SequenceTypes.ANY_ITEMS,
+};
 
 /** A function item whose signature it holds itself, as every function item but maps and arrays does. */
 export interface SignedFunction extends XdmFunction {

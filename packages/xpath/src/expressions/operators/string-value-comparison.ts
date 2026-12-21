@@ -1,82 +1,88 @@
 import {
-  type CastOptions,
+  type ComparisonOptions,
+  EMPTY_SEQUENCE,
   isAtomicValue,
-  type ComparisonOperator as ValueOperator,
   type XdmItem,
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
-import { isStringLike } from '@exemplarjs/xdm/internal';
+import { isStringLike, SingletonSequence } from '@exemplarjs/xdm/internal';
 import type { QName } from '@exemplarjs/xml';
 import { byCodePoint } from '@exemplarjs/xml/internal';
-import { BooleanExpression } from '@/expressions/boolean-expression';
-import type { Expression } from '@/expressions/expression';
+import { errorAt } from '@/api/xpath-exception';
+import { type ComparisonOperands, GeneralComparisonBase } from '@/expressions/operators/general-comparison';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { textComparesWithValue, textsCompare } from '@/runtime/general-comparison';
+import { allCompareAsText, type GeneralComparer, textValueOf } from '@/runtime/general-comparison';
 
 /**
  * A general comparison of at most one string with a value that reads nothing of the focus, as
  * `local-name() = $name` is: the string is asked for plain, or of the node when the comparison is
  * a step's condition, and compared with each item of the value until one compares true. No value
  * is made for the string, and the value is evaluated only when there is a string to compare.
+ *
+ * In XPath 1.0 compatibility mode it compares by `=` and `!=` only, as text while every item of
+ * the value is text, and by that mode's rules otherwise, as against a number or a boolean; the
+ * value is evaluated there even with no string, which compares by truth against one boolean.
  */
-export class StringValueComparison extends BooleanExpression {
-  readonly #text: Expression;
-  readonly #operator: ValueOperator;
-  readonly #value: Expression;
-  readonly #casts: CastOptions;
+export class StringValueComparison extends GeneralComparisonBase {
   /** Whether the string is untyped, which compares as a number against a number. */
   readonly #isUntyped: boolean;
-  /** Whether the string is written on the left of the operator. */
-  readonly #textOnLeft: boolean;
+  /** Whether the comparison is `eq` by code points, where a name equals one string when its text is that string. */
+  readonly #isPlainEquality: boolean;
 
-  /** A string compared with a value by a value comparison, as written; `casts` resolves a QName's prefix. */
-  constructor(text: Expression, operator: ValueOperator, value: Expression, casts: CastOptions, textOnLeft: boolean) {
-    super(text.reads);
-    this.#text = text;
-    this.#operator = operator;
-    this.#value = value;
-    this.#casts = casts;
-    this.#textOnLeft = textOnLeft;
-    this.#isUntyped = text.type.atomicType === XS.untypedAtomic;
+  constructor(operands: ComparisonOperands, comparer: GeneralComparer) {
+    super(operands, comparer);
+    this.#isUntyped = operands.operand.type.atomicType === XS.untypedAtomic;
+    this.#isPlainEquality = comparer.operator === 'eq' && comparer.compareStrings === byCodePoint;
   }
 
   effectiveBooleanValue(context: DynamicContext): boolean {
-    return this.#compares(this.#text.evaluateAsString(context), context);
+    try {
+      return this.#compares(this.operand.evaluateAsString(context), context);
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 
   /** A string that is a function of a node's name is compared by the name alone, the value evaluated once for the test. */
   override nameTest(context: DynamicContext): ((name: QName) => boolean) | undefined {
-    const { nameToString } = this.#text;
+    const { nameToString } = this.operand;
     if (nameToString === undefined) return undefined;
-    const value = this.#value.evaluate(context);
-    const only = value.length === 1 ? (value[0] as XdmItem) : undefined;
-    // By code points, a name is equal to one string when its text is the same string.
-    const isPlainEquality =
-      this.#operator === 'eq' && (context.environment.compareStrings ?? byCodePoint) === byCodePoint;
-    if (isPlainEquality && only !== undefined && isAtomicValue(only) && isStringLike(only.type)) {
-      const other = only.value as string;
-      return (name) => nameToString(name) === other;
-    }
-    return (name) => this.#textCompares(nameToString(name), value, context);
+    const value = this.value.evaluate(context);
+    if (this.comparer.isCompatible && !allCompareAsText(value)) return undefined;
+    const only = this.#plainEqualityString(value);
+    if (only !== undefined) return (name) => nameToString(name) === only;
+    const options = this.comparisonOptions(context);
+    return (name) => this.#textCompares(nameToString(name), value, options);
   }
 
-  /** Whether the string, when there is one, compares true with some item of the value. */
+  /** The one string a value is, where a text compares true with it when the two are the same; undefined for any other value. */
+  #plainEqualityString(value: XdmValue): string | undefined {
+    if (!this.#isPlainEquality || value.length !== 1) return undefined;
+    const only = value.at(0) as XdmItem;
+    return isAtomicValue(only) && isStringLike(only.type) ? (only.value as string) : undefined;
+  }
+
+  /** Whether the string compares true with some item of the value; in XPath 1.0 compatibility mode by its rules against anything but text, no string included. */
   #compares(text: string | undefined, context: DynamicContext): boolean {
-    return text !== undefined && this.#textCompares(text, this.#value.evaluate(context), context);
+    if (text === undefined && !this.comparer.isCompatible) return false;
+    return this.#comparesWithValue(text, this.value.evaluate(context), context);
   }
 
-  /** Whether a string compares true with some item of a value: as text against one string-like item, as a general comparison otherwise. */
-  #textCompares(text: string, value: XdmValue, context: DynamicContext): boolean {
-    const only = value.length === 1 ? (value[0] as XdmItem) : undefined;
-    if (only !== undefined && isAtomicValue(only) && isStringLike(only.type)) {
-      const compareStrings = context.environment.compareStrings ?? byCodePoint;
-      const other = only.value as string;
-      return this.#textOnLeft
-        ? textsCompare(text, other, this.#operator, compareStrings)
-        : textsCompare(other, text, this.#operator, compareStrings);
-    }
-    const operand = { text, untyped: this.#isUntyped, onLeft: this.#textOnLeft };
-    return textComparesWithValue(operand, value, this.#operator, context.environment, this.#casts);
+  /** `#compares` once the value is known, apart so that evaluating it takes little stack space. */
+  #comparesWithValue(text: string | undefined, value: XdmValue, context: DynamicContext): boolean {
+    const { comparer } = this;
+    if (text === undefined) return this.valuesCompare(EMPTY_SEQUENCE, value, context);
+    const only = this.#plainEqualityString(value);
+    if (only !== undefined) return text === only;
+    if (!comparer.isCompatible || allCompareAsText(value))
+      return this.#textCompares(text, value, this.comparisonOptions(context));
+    return this.valuesCompare(new SingletonSequence(textValueOf(text, this.#isUntyped)), value, context);
+  }
+
+  /** Whether a string compares true with some item of a value, as a general comparison compares them. */
+  #textCompares(text: string, value: XdmValue, options: ComparisonOptions): boolean {
+    const operand = { text, untyped: this.#isUntyped, onLeft: this.operandOnLeft };
+    return this.comparer.textComparesWithValue(operand, value, options);
   }
 }

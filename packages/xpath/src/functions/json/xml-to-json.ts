@@ -13,7 +13,8 @@ import { isAllWhitespace } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { onlyItem, stringResult } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { booleanOption, defineWithOptions } from '@/functions/options';
+import { booleanOption, optionsArgument } from '@/functions/options';
+import { defineFunction } from '@/functions/signatures';
 import { stringValueOf } from '@/runtime/plain-values';
 import { FN_NAMESPACE } from '@/static/static-context';
 import {
@@ -39,18 +40,18 @@ function invalid(message: string): never {
 /** Text as a JSON string; when it is marked as escaped, its escapes are kept, and must be valid (FOJS0007). */
 function jsonString(text: string, escaped: boolean): string {
   if (!escaped) return quotedJSON(text);
-  const kept = text.replaceAll(ESCAPE_OR_NEEDS_ESCAPE, (found) => {
+  const content = text.replaceAll(ESCAPE_OR_NEEDS_ESCAPE, (found) => {
     if (found === '\\')
       dynamicError(XPathErrorCode.INVALID_JSON_ESCAPE, `${JSON.stringify(text)} holds an escape that is not one`);
     return found.length > 1 ? found : escapeCharacter(found);
   });
-  return `"${kept}"`;
+  return `"${content}"`;
 }
 
 /** Text cast to a type; FOJS0006, naming what the text is, when it is not a value of the type. */
-function castText(text: string, type: AtomicType, what: string): XdmAtomicValue {
+function castText(text: string, type: AtomicType, role: string): XdmAtomicValue {
   return (
-    tryCastAs(XdmAtomicValue.string(text), type) ?? invalid(`${what} must be an ${type.toString()}, not "${text}"`)
+    tryCastAs(XdmAtomicValue.string(text), type) ?? invalid(`${role} must be an ${type.toString()}, not "${text}"`)
   );
 }
 
@@ -146,7 +147,7 @@ function atomicText(element: XdmNode, type: AtomicType): string {
   return stringValueOf(value);
 }
 
-/** `fn:xml-to-json`, with and without options: a document or element in the XML representation of JSON as JSON text; the empty sequence for none. */
+/** `fn:xml-to-json`: a document or element in the XML representation of JSON as JSON text; the empty sequence for none. */
 function xmlToJson(input: XdmValue, options: XdmMap): XdmValue {
   if (input.length === 0) return EMPTY_SEQUENCE;
   const node = onlyItem<XdmNode>(input);
@@ -158,7 +159,9 @@ function xmlToJson(input: XdmValue, options: XdmMap): XdmValue {
   return stringResult(valueOf(elements[0] as XdmNode, layout, 'outermost'));
 }
 
-export const XML_TO_JSON_FUNCTIONS: readonly FunctionDefinition[] = defineWithOptions(
-  'fn:xml-to-json($input as node()?) as xs:string?',
-  ([input = []], options) => xmlToJson(input, options)
-);
+export const XML_TO_JSON_FUNCTIONS: readonly FunctionDefinition[] = [
+  defineFunction(
+    'fn:xml-to-json($input as node()?, $options? as map(*)) as xs:string?',
+    ([input = EMPTY_SEQUENCE, options]) => xmlToJson(input, optionsArgument(options))
+  ),
+];

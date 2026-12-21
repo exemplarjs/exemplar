@@ -15,7 +15,7 @@ import { DEFAULT_NAMESPACES, expandedKey } from '@/static/static-context';
 import { parseXPath } from '@/syntax/parser';
 import type { UnresolvedName } from '@/syntax/syntax-tree';
 
-/** Every function the full compiler has: the core ones, the collation ones and every group's. */
+/** Every function the full compiler has: the core ones and every group's. */
 const DEFINITIONS: readonly FunctionDefinition[] = [
   ...BOOLEAN_FUNCTIONS,
   ...SEQUENCE_FUNCTIONS,
@@ -31,10 +31,25 @@ const DEFINITIONS: readonly FunctionDefinition[] = [
   ...ALL_GROUPS.flatMap((group) => group.functions),
 ];
 
+/** A number of arguments a function takes: each one it can have, a variadic function's being the fewest. */
+interface FunctionArity {
+  readonly definition: FunctionDefinition;
+  readonly arity: number;
+}
+
+/** Every number of arguments every function takes. */
+const ARITIES: readonly FunctionArity[] = DEFINITIONS.flatMap((definition) => {
+  const { minArity, parameterTypes } = definition;
+  const minimumArity = minArity ?? parameterTypes.length;
+  return Array.from({ length: parameterTypes.length - minimumArity + 1 }, (_, index) => ({
+    definition,
+    arity: minimumArity + index,
+  }));
+});
+
 /** A function's name and arity as a test reads it, such as `fn:concat#2+` for a variadic one. */
-function signatureKey(definition: FunctionDefinition): string {
+function signatureKey({ definition, arity }: FunctionArity): string {
   const prefix = Object.keys(DEFAULT_NAMESPACES).find((key) => DEFAULT_NAMESPACES[key] === definition.namespaceURI);
-  const arity = definition.parameterTypes.length;
   return `${prefix ?? expandedKey(definition)}:${definition.localName}#${arity}${definition.variadic ? '+' : ''}`;
 }
 
@@ -50,21 +65,19 @@ function nameKey(name: UnresolvedName): string {
   return expandedKey({ namespaceURI, localName: name.localName });
 }
 
-/** Adds every call, arrow call and `name#arity` a syntax tree holds to a list. */
+/** Adds every call and `name#arity` a syntax tree holds to a list. */
 function collectCalls(node: unknown, calls: WrittenCall[]): void {
   // Syntax nodes are lists and plain objects; a literal's value is neither, and is not walked.
   if (typeof node !== 'object' || node === null) return;
   if (!Array.isArray(node) && Object.getPrototypeOf(node) !== Object.prototype) return;
   const syntax = node as { kind?: string; name?: UnresolvedName; arguments?: readonly unknown[]; arity?: number };
   if (syntax.kind === 'function-call') calls.push({ key: nameKey(syntax.name!), arity: syntax.arguments!.length });
-  if (syntax.kind === 'static-arrow') calls.push({ key: nameKey(syntax.name!), arity: syntax.arguments!.length + 1 });
   if (syntax.kind === 'named-function-reference') calls.push({ key: nameKey(syntax.name!), arity: syntax.arity! });
   for (const value of Object.values(node)) collectCalls(value, calls);
 }
 
-/** Whether a written call reaches a definition: the same name, and the arity it has or, for a variadic one, more. */
-function reaches(call: WrittenCall, definition: FunctionDefinition): boolean {
-  const arity = definition.parameterTypes.length;
+/** Whether a written call reaches a function of an arity: the same name, and that arity or, for a variadic one, more. */
+function reaches(call: WrittenCall, { definition, arity }: FunctionArity): boolean {
   return call.key === expandedKey(definition) && (definition.variadic ? call.arity >= arity : call.arity === arity);
 }
 
@@ -72,7 +85,7 @@ function reaches(call: WrittenCall, definition: FunctionDefinition): boolean {
 export function functionsNotCalled(expressions: readonly string[]): string[] {
   const calls: WrittenCall[] = [];
   for (const expression of expressions) collectCalls(parseXPath(expression), calls);
-  return DEFINITIONS.filter((definition) => !calls.some((call) => reaches(call, definition))).map((definition) =>
-    signatureKey(definition)
+  return ARITIES.filter((candidate) => !calls.some((call) => reaches(call, candidate))).map((uncalled) =>
+    signatureKey(uncalled)
   );
 }

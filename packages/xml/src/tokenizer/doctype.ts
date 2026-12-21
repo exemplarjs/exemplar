@@ -4,7 +4,7 @@ import { Char, isPubidText } from '@/util/chars';
 import {
   bufferEnded,
   COMMENT_OPEN_LENGTH,
-  couldBecomeWord,
+  isWordPrefix,
   DECLARATION_OPEN_LENGTH,
   DOCTYPE_OPEN_LENGTH,
   PI_CLOSE_LENGTH,
@@ -104,7 +104,7 @@ export class DoctypeToken {
     const keyword = EXTERNAL_ID_KEYWORDS.find((word) => text.startsWith(word, keywordStart));
     if (keyword === undefined) {
       // `SYS` at the end of the buffer may yet become `SYSTEM`.
-      const partialKeyword = couldBecomeWord(tokenizer, keywordStart, EXTERNAL_ID_KEYWORDS);
+      const partialKeyword = isWordPrefix(tokenizer, keywordStart, EXTERNAL_ID_KEYWORDS);
       return partialKeyword ? MORE : keywordStart;
     }
     const keywordEnd = keywordStart + keyword.length;

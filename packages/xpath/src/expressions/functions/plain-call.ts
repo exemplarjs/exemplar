@@ -1,13 +1,15 @@
 import type { XdmValue } from '@exemplarjs/xdm';
+import { errorAt } from '@/api/xpath-exception';
 import { Expression } from '@/expressions/expression';
-import { NOT_PLAIN, type PlainForm } from '@/functions/function-library';
+import { NOT_PLAIN, type PlainImplementation } from '@/functions/function-library';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { fromPlain, type PlainKind } from '@/runtime/plain-values';
-import { STRINGS } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 
 const NO_ARGUMENTS = 0;
 const ONE_ARGUMENT = 1;
 const TWO_ARGUMENTS = 2;
+const THREE_ARGUMENTS = 3;
 
 /** What gives one argument of a plain call as a plain value of its parameter's kind. */
 export type PlainArgument = (context: DynamicContext) => unknown;
@@ -26,39 +28,65 @@ export class PlainCall extends Expression {
   readonly #arguments: readonly PlainArgument[];
   readonly #result: PlainKind;
 
-  /** The call as it is compiled in general, the function's plain form, and what gives each argument. */
-  constructor(general: Expression, plain: PlainForm, argumentList: readonly PlainArgument[]) {
-    super(plain.result === 'strings' ? STRINGS : general.type, general.reads);
-    this.#general = general;
-    this.#call = plain.forCall() as (context: DynamicContext, ...args: unknown[]) => unknown;
-    this.#arguments = argumentList;
-    this.#result = plain.result;
+  /** The call as it is compiled in general, the function's plain implementation and result kind, and what gives each argument. */
+  constructor(
+    general: Expression,
+    call: PlainImplementation,
+    result: PlainKind,
+    argumentList: readonly PlainArgument[]
+  ) {
     // Strings are known to be strings, whatever the function's declared result says of other arguments.
+    super(result === 'strings' ? StaticTypes.STRINGS : general.type, general.reads);
+    this.#general = general;
+    this.#call = call as (context: DynamicContext, ...args: unknown[]) => unknown;
+    this.#arguments = argumentList;
+    this.#result = result;
   }
 
   /** What the function gives for the arguments: a plain value of the result's kind, or NOT_PLAIN in place of an XDM value. */
   #plain(context: DynamicContext): unknown {
-    const list = this.#arguments;
-    // Up to two arguments are passed in place; a list of them made first costs as much as the call.
-    switch (list.length) {
-      case NO_ARGUMENTS: {
-        return this.#call(context);
+    try {
+      const list = this.#arguments;
+      // Up to three arguments are passed in place; a list of them made first costs as much as the call.
+      switch (list.length) {
+        case NO_ARGUMENTS: {
+          return this.#call(context);
+        }
+        case ONE_ARGUMENT: {
+          return this.#call(context, (list[0] as PlainArgument)(context));
+        }
+        case TWO_ARGUMENTS: {
+          return this.#call(context, (list[0] as PlainArgument)(context), (list[1] as PlainArgument)(context));
+        }
+        case THREE_ARGUMENTS: {
+          return this.#callTernary(context, list);
+        }
+        default: {
+          return this.#call(context, ...list.map((argument) => argument(context)));
+        }
       }
-      case ONE_ARGUMENT: {
-        return this.#call(context, (list[0] as PlainArgument)(context));
-      }
-      case TWO_ARGUMENTS: {
-        return this.#call(context, (list[0] as PlainArgument)(context), (list[1] as PlainArgument)(context));
-      }
-      default: {
-        return this.#call(context, ...list.map((argument) => argument(context)));
-      }
+    } catch (error) {
+      throw errorAt(error, this.start);
     }
   }
 
+  /** `#call` with three arguments, apart so that calls with fewer need no stack space for the third. */
+  #callTernary(context: DynamicContext, list: readonly PlainArgument[]): unknown {
+    return this.#call(
+      context,
+      (list[0] as PlainArgument)(context),
+      (list[1] as PlainArgument)(context),
+      (list[2] as PlainArgument)(context)
+    );
+  }
+
   evaluate(context: DynamicContext): XdmValue {
-    const plain = this.#plain(context);
-    return plain === NOT_PLAIN ? this.#general.evaluate(context) : fromPlain(this.#result, plain);
+    try {
+      const plain = this.#plain(context);
+      return plain === NOT_PLAIN ? this.#general.evaluate(context) : fromPlain(this.#result, plain);
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 
   override evaluateAsString(context: DynamicContext): string | undefined {

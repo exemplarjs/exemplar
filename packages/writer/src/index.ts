@@ -1,6 +1,6 @@
 /** @exemplarjs/writer: the stream and event writers, following StAX, and their sinks. */
 export { InvalidArgumentError } from '@exemplarjs/xml';
-export { type Encoder, encoderFor } from './encoders.ts';
+export { type Encoder, encoderFor, hasEncoder } from './encoders.ts';
 export { WriterError } from './error.ts';
 export { type CharacterWriter, mapCharacters } from './escape.ts';
 export { EventWriter } from './event-writer.ts';

@@ -125,7 +125,7 @@ function exactFraction(value: number): [bigint, bigint] {
 }
 
 /** The floats either side of a float, by stepping its bit pattern. */
-function neighbours(value: number): [number, number] {
+function neighbors(value: number): [number, number] {
   const float = new Float32Array([value]);
   const bits = new Int32Array(float.buffer);
   const step = (delta: number): number => {
@@ -145,8 +145,8 @@ function isNearestFloat(numerator: bigint, denominator: bigint, float: number): 
     return [difference < 0n ? -difference : difference, denominator * bottom];
   };
   const [ownTop, ownBottom] = distance(float);
-  return neighbours(float).every((neighbour) => {
-    const [top, bottom] = distance(neighbour);
+  return neighbors(float).every((neighbor) => {
+    const [top, bottom] = distance(neighbor);
     const order = ownTop * bottom - top * ownBottom;
     if (order !== 0n) return order < 0n;
     // A tie: the float with the even significand wins.

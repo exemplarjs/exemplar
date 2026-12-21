@@ -1,0 +1,7 @@
+<out xmlns:dc="http://purl.org/dc/elements/1.1/" updated="2024-03-01"><?catalog-version 2?><!-- Books for sale, by genre --><book id="b2" genre="science" lang="en">
+    <dc:title>A Brief History of Time</dc:title>
+    <author>Stephen Hawking</author>
+    <price currency="GBP">12.50</price>
+    <year>1988</year>
+    <tags>cosmology, physics</tags>
+  </book><attributes id="b3" genre="fiction" lang="fr"/><dc:title length="4">Dune</dc:title></out>

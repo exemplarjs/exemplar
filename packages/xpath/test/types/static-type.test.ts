@@ -2,16 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { NodeKind, XS, XS_NAMESPACE } from '@exemplarjs/xdm';
 import { sequenceTypeFromText } from '@/static/type-resolution';
 import {
-  ANY_ITEMS,
   mayBeNumeric,
-  NODES,
   nodesOfKind,
-  ONE_INTEGER,
-  ONE_NODE,
+  StaticTypes,
   typeOfSequenceType,
   unionOfTypes,
   withCardinality,
 } from '@/types/static-type';
+
+const { ANY_ITEMS, NODES, ONE_ATOMIC, ONE_INTEGER, ONE_ITEM, ONE_MAP_OR_ARRAY, ONE_NODE } = StaticTypes;
 
 /** The static type of a declared sequence type. */
 const declared = (text: string) =>
@@ -28,9 +27,11 @@ describe('a static type', () => {
       nodeKind: NodeKind.ATTRIBUTE,
     });
     expect(declared('node()+')).toEqual(NODES);
-    expect(declared('xs:numeric')).toEqual({ items: 'atomic', cardinality: 'one' });
+    expect(declared('xs:numeric')).toEqual(ONE_ATOMIC);
     expect(declared('item()*')).toEqual(ANY_ITEMS);
-    expect(declared('map(*)')).toEqual({ items: 'any', cardinality: 'one' });
+    expect(declared('map(*)')).toEqual(ONE_MAP_OR_ARRAY);
+    expect(declared('array(xs:string)*')).toEqual({ items: 'any', cardinality: 'many', isMapOrArray: true });
+    expect(declared('function(*)')).toEqual(ONE_ITEM);
     expect(declared('empty-sequence()')).toEqual({ items: 'any', cardinality: 'optional' });
   });
 
@@ -44,7 +45,7 @@ describe('a static type', () => {
   });
 
   it('takes another cardinality, and is itself when it has it already', () => {
-    expect(withCardinality(NODES, 'one')).toEqual({ items: 'nodes', cardinality: 'one' });
+    expect(withCardinality(NODES, 'one')).toEqual(ONE_NODE);
     expect(withCardinality(NODES, 'many')).toBe(NODES);
   });
 

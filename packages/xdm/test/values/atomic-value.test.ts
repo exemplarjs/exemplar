@@ -33,6 +33,7 @@ describe('XdmAtomicValue checks what it is given', () => {
     expect(XdmAtomicValue.integer(127n, XS.byte).value).toBe(127n);
     expect(XdmAtomicValue.string('item', XS.NCName).value).toBe('item');
     expect(XdmAtomicValue.string(' any\ttext ').value).toBe(' any\ttext ');
+    expect(new XdmAtomicValue(XS.double, 0.1).value).toBe(0.1);
     expect(new XdmAtomicValue(XS.QName, new QName('urn:x', 'a')).type).toBe(XS.QName);
     expect(new XdmAtomicValue(XS.hexBinary, new Uint8Array([1])).type).toBe(XS.hexBinary);
   });
@@ -54,7 +55,15 @@ describe('XdmAtomicValue checks what it is given', () => {
     expect(codeOf(() => new XdmAtomicValue(XS.hexBinary, [1] as unknown as Uint8Array))).toBe('XPTY0004');
     expect(codeOf(() => new XdmAtomicValue(XS.anyAtomicType, 'x'))).toBe('XPTY0004');
     expect(codeOf(() => new XdmAtomicValue(XS.boolean, 1))).toBe('XPTY0004');
+    expect(codeOf(() => XdmAtomicValue.double('1' as unknown as number))).toBe('XPTY0004');
     expect(codeOf(() => XdmAtomicValue.integer(1.5))).toBe('XPTY0004');
+  });
+
+  it('makes any text a string or untyped value, and refuses content that is not text', () => {
+    expect(XdmAtomicValue.string(' a\tb ').value).toBe(' a\tb ');
+    expect(XdmAtomicValue.untypedAtomic(' a ').value).toBe(' a ');
+    expect(codeOf(() => XdmAtomicValue.string(5 as unknown as string))).toBe('XPTY0004');
+    expect(codeOf(() => XdmAtomicValue.untypedAtomic(5 as unknown as string))).toBe('XPTY0004');
   });
 
   it('refuses a type of the wrong kind at compile time, and at run time for JavaScript callers', () => {

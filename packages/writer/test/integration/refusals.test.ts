@@ -19,7 +19,7 @@ function readerCode(xml: string): string {
 }
 
 /** A table row: what is refused, the writes, the writer's code, and the reader's code for the output written unchecked. */
-type Refusal = [string, (w: StreamWriter) => void, string, string];
+type InvalidWrite = [string, (w: StreamWriter) => void, string, string];
 
 /** Writes inside a root element, ending the document. */
 function inside(write: (w: StreamWriter) => void): (w: StreamWriter) => void {
@@ -31,7 +31,7 @@ function inside(write: (w: StreamWriter) => void): (w: StreamWriter) => void {
 }
 
 describe('the writer refuses what the reader would reject', () => {
-  it.each<Refusal>([
+  it.each<InvalidWrite>([
     ['an element name that is not a name (§2.3)', (w) => w.writeEmptyElement('1a'), 'WRITE_NAME', 'WF_NAME'],
     ['an attribute name that is not a name', inside((w) => w.writeAttribute('a b', '1')), 'WRITE_NAME', 'WF_ATTRIBUTE'],
     ['-- in a comment (§2.5)', inside((w) => w.writeComment('a--b')), 'WRITE_COMMENT', 'WF_COMMENT'],

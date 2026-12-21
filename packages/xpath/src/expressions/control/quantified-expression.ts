@@ -1,7 +1,8 @@
 import type { XdmValue } from '@exemplarjs/xdm';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
 import { BooleanExpression } from '@/expressions/boolean-expression';
 import { clearSlots } from '@/expressions/control/cached-expression';
-import { type Binding, type Expression, readsOfAll } from '@/expressions/expression';
+import { type Binding, type Expression, readsOfBindings } from '@/expressions/expression';
 import { after, type Awaitable } from '@/runtime/awaitable';
 import { booleanResult, effectiveBooleanValue } from '@/runtime/boolean-value';
 import type { DynamicContext } from '@/runtime/dynamic-context';
@@ -25,12 +26,7 @@ export class QuantifiedExpression extends BooleanExpression {
     condition: Expression,
     slots?: readonly number[]
   ) {
-    super(
-      readsOfAll(
-        bindings.map((binding) => binding.expression),
-        condition.reads
-      )
-    );
+    super(readsOfBindings(bindings, condition));
     this.#slots = slots;
     this.#isEvery = quantifier === 'every';
     this.#bindings = bindings;
@@ -39,17 +35,17 @@ export class QuantifiedExpression extends BooleanExpression {
 
   effectiveBooleanValue(context: DynamicContext): boolean {
     clearSlots(this.#slots, context);
-    return this.#isDecided(context, 0) !== this.#isEvery;
+    return this.#anyCombinationMatches(context, 0) !== this.#isEvery;
   }
 
   /** Whether some combination from the binding at `index` on decides the answer: one that holds for `some`, one that does not for `every`. */
-  #isDecided(context: DynamicContext, index: number): boolean {
+  #anyCombinationMatches(context: DynamicContext, index: number): boolean {
     const binding = this.#bindings[index];
     if (binding === undefined) return this.#condition.effectiveBooleanValue(context) !== this.#isEvery;
     const items = binding.expression.iterate(context);
     for (let item = items.next(); item !== undefined; item = items.next()) {
-      context.variables[binding.slot] = [item];
-      if (this.#isDecided(context, index + 1)) return true;
+      context.variables[binding.slot] = new SingletonSequence(item);
+      if (this.#anyCombinationMatches(context, index + 1)) return true;
     }
     return false;
   }
@@ -58,10 +54,8 @@ export class QuantifiedExpression extends BooleanExpression {
     if (!this.isAsync) return this.evaluate(context);
     clearSlots(this.#slots, context);
     const isEvery = this.#isEvery;
-    const decides = (inner: DynamicContext): Awaitable<boolean> =>
+    const test = (inner: DynamicContext): Awaitable<boolean> =>
       after(this.#condition.evaluateAsync(inner), (value) => effectiveBooleanValue(value) !== isEvery);
-    return after(anyCombinationMatches(this.#bindings, context, decides), (decided) =>
-      booleanResult(decided !== isEvery)
-    );
+    return after(anyCombinationMatches(this.#bindings, context, test), (decided) => booleanResult(decided !== isEvery));
   }
 }

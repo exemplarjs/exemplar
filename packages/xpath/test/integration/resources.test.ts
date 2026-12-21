@@ -29,11 +29,11 @@ class CountingBuilder extends XdmDocumentBuilder {
 }
 
 /** A URI resolver that refuses every URI, at once or with a rejected promise. */
-function refusingResolver(promised: boolean): URIResolver {
+function refusingResolver(isAsync: boolean): URIResolver {
   return {
     resolve: (href) => {
       const refusal = new ResolutionError('ACCESS_REFUSED', `${href} is refused`);
-      if (promised) return Promise.reject(refusal);
+      if (isAsync) return Promise.reject(refusal);
       throw refusal;
     },
   };
@@ -41,7 +41,7 @@ function refusingResolver(promised: boolean): URIResolver {
 
 describe.each(METHODS)('resources, $name', (methods) => {
   it('reads documents through the URI resolver, each once', async () => {
-    const uriResolver = fixtureResolver(methods.promised);
+    const uriResolver = fixtureResolver(methods.isAsync);
     const builder = new CountingBuilder();
     const executable = compile(
       `doc('feed.xml') is doc('${FEED_URI}'), doc-available('feed.xml'), doc('books.xml')/*/name()`
@@ -53,7 +53,7 @@ describe.each(METHODS)('resources, $name', (methods) => {
   });
 
   it('gives the documents known in advance without asking the URI resolver', async () => {
-    const uriResolver = fixtureResolver(methods.promised);
+    const uriResolver = fixtureResolver(methods.isAsync);
     const builder = new CountingBuilder();
     const resources = { uriResolver, builder, documents: new Map([[BOOKS_URI, BOOKS]]) };
     const value = await methods.call('evaluate', compile("doc('books.xml') is /"), BOOKS, { resources });
@@ -63,7 +63,7 @@ describe.each(METHODS)('resources, $name', (methods) => {
   });
 
   it('reads text through the URI resolver, once for each URI', async () => {
-    const uriResolver = fixtureResolver(methods.promised);
+    const uriResolver = fixtureResolver(methods.isAsync);
     const executable = compile(
       "unparsed-text-lines('notes.txt')[1], unparsed-text-available('notes.txt'), json-doc('config.json')?tags?*"
     );
@@ -92,7 +92,7 @@ describe.each(METHODS)('resources, $name', (methods) => {
     ["doc('feed.xml')", 'FODC0002'],
     ["unparsed-text('notes.txt')", 'FOUT1170'],
   ])('raises %s for a URI the resolver refuses, raising %s', async (expression, code) => {
-    const resources = { uriResolver: refusingResolver(methods.promised) };
+    const resources = { uriResolver: refusingResolver(methods.isAsync) };
     await expect(methods.call('evaluate', compile(expression), null, { resources })).rejects.toMatchObject({ code });
     const available = compile(`${expression.startsWith('doc') ? 'doc' : 'unparsed-text'}-available('${FEED_URI}')`);
     expect(await methods.call('evaluateBoolean', available, null, { resources })).toBe(false);
@@ -100,8 +100,8 @@ describe.each(METHODS)('resources, $name', (methods) => {
 
   it('gives the collections of a collection map, by URI, the default by its URI, and items as they are', async () => {
     const resources = {
-      uriResolver: fixtureResolver(methods.promised),
-      collectionResolver: collectionResolver(methods.promised),
+      uriResolver: fixtureResolver(methods.isAsync),
+      collectionResolver: collectionResolver(methods.isAsync),
     };
     const executable = compile(
       "collection() ! name(*), collection('mixed')[. instance of xs:string], uri-collection('mixed')"
