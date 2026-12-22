@@ -10,19 +10,19 @@ catalog:
   '@vitest/browser-playwright': 5.1.2
   '@vitest/coverage-v8': 5.1.2
   eslint-plugin-sonarjs: 4.2.3
-  eslint-plugin-turbo: 2.11.14
-  knip: 6.55.0
-  lefthook: 2.3.2
-  oxfmt: 0.82.0
+  eslint-plugin-turbo: 2.11.15
+  knip: 6.56.0
+  lefthook: 2.3.3
+  oxfmt: 0.83.0
   oxlint: 1.97.0
   oxlint-tsgolint: 7.0.2009
   playwright: 1.66.0
-  rimraf: 6.1.4
+  rimraf: 6.1.5
   rolldown: 1.5.0
   tsdown: 0.23.10
-  turbo: 2.11.14
+  turbo: 2.11.15
   typescript: 7.0.2
-  vite: 8.4.2
+  vite: 8.4.4
   vitest: 5.1.2
 
 # New dependencies must go through the catalog, at exact versions.
