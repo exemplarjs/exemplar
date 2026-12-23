@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { XPathCompiler } from '@/index';
+import { ASYNC } from '@/runtime/awaitable';
 import { errorCode, evaluate, strings } from '../../helpers/evaluate.ts';
-import { readingWith, resolverOf } from '../../helpers/resources.ts';
+import { createEvaluationOptions, resolverOf } from '../../helpers/resources.ts';
 
 /** The start of a `\uXXXX` escape, kept apart so that escapes stay as written. */
 const U = String.raw`\u`;
@@ -132,12 +133,12 @@ describe('parse-json', () => {
   });
 });
 
-describe('parse-json with a fallback that pauses for a resource', () => {
-  it('raises a TypeError, as a fallback must answer at once', async () => {
+describe('parse-json with an async fallback', () => {
+  it('raises a TypeError, as a fallback must return synchronously', async () => {
     const parse = new XPathCompiler().compile(
       String.raw`parse-json('"\u0000"', map { "fallback": function($s) { doc("u:" || "b.xml")/b/string() } })`
     );
-    const options = readingWith(resolverOf({ 'u:b.xml': '<b>3</b>' }, true));
+    const options = createEvaluationOptions(resolverOf({ 'u:b.xml': '<b>3</b>' }, ASYNC));
     await expect(parse.evaluateAsync(null, options)).rejects.toThrow(TypeError);
   });
 });

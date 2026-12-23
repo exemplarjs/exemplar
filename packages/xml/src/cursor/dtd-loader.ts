@@ -46,7 +46,7 @@ function subsetFrame(
  * The parser reads both; this class sets up their text, the access lists and the error reporting.
  *
  * An asynchronous reader may have to wait for a resolver. It then reads the DTD again from the start
- * once the answer has come (`loadAgain`), holding back the errors of the attempts that waited so that
+ * once the answer has come (`tryLoad`), holding back the errors of the attempts that waited so that
  * each is reported once.
  */
 export class DtdLoader {
@@ -101,18 +101,18 @@ export class DtdLoader {
   }
 
   /** As `load`, for an asynchronous reader, which calls it again each time a resolver answers; returns false while one has yet to. */
-  loadAgain(tokenizer: Tokenizer, store: DeclarationStore, external: ExternalReader, counter: EntityCounter): boolean {
+  tryLoad(tokenizer: Tokenizer, store: DeclarationStore, external: ExternalReader, counter: EntityCounter): boolean {
     const errors = this.#errors;
-    errors.holdErrors();
+    errors.deferErrors();
     try {
       this.load(tokenizer, store, external, counter);
       return true;
     } catch (error) {
       ErrorFactory.expect(error, ResolutionPendingError);
-      errors.discardHeldErrors();
+      errors.discardDeferredErrors();
       return false;
     } finally {
-      errors.releaseHeldErrors();
+      errors.flushDeferredErrors();
     }
   }
 

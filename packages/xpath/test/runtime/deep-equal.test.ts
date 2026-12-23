@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { XdmValue } from '@exemplarjs/xdm';
 import { deepEqual } from '@/runtime/deep-equal';
 import { errorCode, LIBRARY, parse, strings } from '../helpers/evaluate.ts';
 
 describe('deepEqual', () => {
   it('compares node text by code point when the options name no collation', () => {
     const [same, other, upper] = [parse('<r a="x">t</r>'), parse('<r a="x">t</r>'), parse('<r a="X">t</r>')];
-    expect([deepEqual([same], [other], {}), deepEqual([same], [upper], {})]).toEqual([true, false]);
+    expect([
+      deepEqual(XdmValue.of(same), XdmValue.of(other), {}),
+      deepEqual(XdmValue.of(same), XdmValue.of(upper), {}),
+    ]).toEqual([true, false]);
   });
 
   it('compares maps by their keys and values', () => {

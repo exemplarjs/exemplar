@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a range', () => {
   it('holds the integers from its first end to its last', () => {
@@ -57,7 +57,7 @@ describe('a range', () => {
         ['"1" to 3', 'error XPTY0004'],
         ['//book/price to 13', 'xs:integer 12, xs:integer 13'],
       ],
-      { options: { xpath10Compatible: true }, variables: { numbers: [5, 6], text: 'b' } }
+      { options: { xpath10Compatible: true }, variables: { numbers: doubles(5, 6), text: 'b' } }
     );
   });
 });

@@ -1,6 +1,4 @@
 import { Decimal, XdmAtomicValue } from '@exemplarjs/xdm';
-import { splitWhitespace } from '@exemplarjs/xml/internal';
-import { XPathErrorCode, xpathError } from '@/api/xpath-exception';
 import { parseExpression, parseExpressionSingle } from './parse-expressions.ts';
 import { parseSequenceType } from './parse-types.ts';
 import type {
@@ -12,13 +10,13 @@ import type {
   SequenceTypeSyntax,
 } from './syntax-tree.ts';
 import { isNcNameToken, type TokenStream } from './token-stream.ts';
-import { type Token, TokenKind } from './tokens.ts';
+import { TokenKind } from './tokens.ts';
 
 /** The names a function call or reference cannot use without a prefix, as they start other expressions (XPath A.3). */
-const RESERVED_FUNCTION_NAMES: ReadonlySet<string> = new Set(
-  splitWhitespace(`array attribute comment document-node element empty-sequence function if item map namespace-node
-    node processing-instruction schema-attribute schema-element switch text typeswitch`)
-);
+// oxfmt-ignore
+const RESERVED_FUNCTION_NAMES: ReadonlySet<string> = new Set(['array', 'attribute', 'comment', 'document-node',
+  'element', 'empty-sequence', 'function', 'if', 'item', 'map', 'namespace-node', 'node', 'processing-instruction',
+  'schema-attribute', 'schema-element', 'switch', 'text', 'typeswitch']);
 
 /** Parses a primary expression and the predicates, argument lists and lookups that follow it. */
 export function parsePostfixExpression(tokens: TokenStream): ExpressionSyntax {
@@ -39,66 +37,36 @@ export function parsePostfixExpression(tokens: TokenStream): ExpressionSyntax {
   }
 }
 
-/** Parses a primary expression: a literal, variable, parenthesized expression, `.`, call, function, constructor or unary lookup. */
+/**
+ * Parses a primary expression: a literal, variable, parenthesized expression, `.`, call, function or constructor. A
+ * unary lookup, `?key`, is `.?key`: its primary is the context item, and its `?` is left for the lookup that follows.
+ */
 function parsePrimary(tokens: TokenStream): ExpressionSyntax {
   const token = tokens.peek();
   if (token.kind === TokenKind.NAME) return parseNamedPrimary(tokens);
-  if (token.kind !== TokenKind.SYMBOL) return parseLiteral(tokens);
-  const start = token.start;
-  switch (token.text) {
-    case '$': {
-      return parseVariableReference(tokens);
-    }
-    case '(': {
-      return parseParenthesized(tokens);
-    }
-    case '.': {
-      tokens.next();
-      return { kind: 'context-item', start, end: tokens.end };
-    }
-    case '?': {
-      tokens.next();
-      const key = parseLookupKey(tokens);
-      return { kind: 'unary-lookup', key, start, end: tokens.end };
-    }
-    case '[': {
-      return parseSquareArray(tokens);
-    }
-    default: {
-      return tokens.fail('Expected an expression');
-    }
-  }
+  if (tokens.atSymbol('$')) return parseVariableReference(tokens);
+  if (tokens.atSymbol('(')) return parseParenthesized(tokens);
+  if (tokens.atSymbol('[')) return parseSquareArray(tokens);
+  if (tokens.takeSymbol('.') || tokens.atSymbol('?'))
+    return { kind: 'context-item', start: token.start, end: token.end };
+  return parseLiteral(tokens);
 }
 
-/** The value a numeric or string literal token stands for. */
-function literalValue(token: Token): XdmAtomicValue {
-  switch (token.kind) {
-    case TokenKind.INTEGER: {
-      return XdmAtomicValue.integer(BigInt(token.text));
-    }
-    case TokenKind.DECIMAL: {
-      return XdmAtomicValue.decimal(Decimal.parse(token.text) as Decimal);
-    }
-    case TokenKind.DOUBLE: {
-      return XdmAtomicValue.double(Number(token.text));
-    }
-    default: {
-      return XdmAtomicValue.string(token.text);
-    }
-  }
-}
+/** The value the text of each kind of literal token stands for. */
+const LITERAL_PARSERS: Readonly<Partial<Record<TokenKind, (text: string) => XdmAtomicValue>>> = {
+  integer: (text) => XdmAtomicValue.integer(BigInt(text)),
+  decimal: (text) => XdmAtomicValue.decimal(Decimal.parse(text) as Decimal),
+  double: (text) => XdmAtomicValue.double(Number(text)),
+  string: (text) => XdmAtomicValue.string(text),
+};
 
-/** Parses a numeric or string literal. */
+/** Parses a numeric or string literal, the last form a primary expression may have. */
 function parseLiteral(tokens: TokenStream): ExpressionSyntax {
   const token = tokens.peek();
-  if (
-    token.kind === TokenKind.END ||
-    token.kind === TokenKind.NAMESPACE_WILDCARD ||
-    token.kind === TokenKind.LOCAL_NAME_WILDCARD
-  )
-    tokens.fail('Expected an expression');
+  const parseLiteralValue = LITERAL_PARSERS[token.kind];
+  if (parseLiteralValue === undefined) return tokens.fail('Expected an expression');
   tokens.next();
-  return { kind: 'literal', value: literalValue(token), start: token.start, end: token.end };
+  return { kind: 'literal', value: parseLiteralValue(token.text), start: token.start, end: token.end };
 }
 
 /** Parses `$name`. */
@@ -109,11 +77,13 @@ function parseVariableReference(tokens: TokenStream): ExpressionSyntax {
   return { kind: 'variable-reference', name, start, end: tokens.end };
 }
 
-/** Parses `(expression)` as the expression, and `()` or `(a, b)` as a sequence spanning the parentheses. */
+/** Parses `(expression)` as the expression, marked as in parentheses, and `()` or `(a, b)` as a sequence spanning them. */
 function parseParenthesized(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   const expression = parseDelimited(tokens, '(', ')');
-  return expression.kind === 'sequence' ? { ...expression, start, end: tokens.end } : expression;
+  return expression.kind === 'sequence'
+    ? { ...expression, start, end: tokens.end }
+    : { ...expression, inParentheses: true };
 }
 
 /** Parses a primary that starts with a name: a call, a function reference, an inline function, or a map or array constructor. */
@@ -124,17 +94,11 @@ function parseNamedPrimary(tokens: TokenStream): ExpressionSyntax {
   const token = tokens.peek();
   const start = token.start;
   if (isNcNameToken(token) && RESERVED_FUNCTION_NAMES.has(token.localName))
-    xpathError(
-      XPathErrorCode.SYNTAX_ERROR,
-      `"${token.localName}" cannot name a function without a prefix`,
-      token,
-      tokens.text
-    );
+    tokens.failAt(token, `"${token.localName}" cannot name a function without a prefix`);
   const name = tokens.expectName();
   if (tokens.takeSymbol('#')) {
     const arity = tokens.peek();
-    if (arity.kind !== TokenKind.INTEGER) tokens.fail('Expected an arity');
-    tokens.next();
+    if (!tokens.takeKind(TokenKind.INTEGER)) tokens.fail('Expected an arity');
     return { kind: 'named-function-reference', name, arity: Number(arity.text), start, end: tokens.end };
   }
   const argumentList = parseArgumentList(tokens);
@@ -174,10 +138,10 @@ function parseLookupKey(tokens: TokenStream): LookupKeySyntax {
 
 /** Parses `function($a as type, ...) as type { body }`. */
 function parseInlineFunction(tokens: TokenStream): ExpressionSyntax {
-  const start = tokens.takeOpening();
+  const start = tokens.expectOpening();
   const parameters = tokens.listUntil(')', parseParameter);
   const returnType = parseTypeDeclaration(tokens);
-  const body = parseEnclosedExpression(tokens);
+  const body = parseDelimited(tokens, '{', '}');
   return { kind: 'inline-function', parameters, returnType, body, start, end: tokens.end };
 }
 
@@ -195,11 +159,6 @@ function parseTypeDeclaration(tokens: TokenStream): SequenceTypeSyntax | undefin
   return tokens.takeKeyword('as') ? parseSequenceType(tokens) : undefined;
 }
 
-/** Parses `{ expression }`, with `{}` the empty sequence. */
-function parseEnclosedExpression(tokens: TokenStream): ExpressionSyntax {
-  return parseDelimited(tokens, '{', '}');
-}
-
 /** Parses an expression between `open` and `close`, with nothing between them the empty sequence spanning both. */
 function parseDelimited(tokens: TokenStream, open: string, close: string): ExpressionSyntax {
   const start = tokens.start;
@@ -212,9 +171,7 @@ function parseDelimited(tokens: TokenStream, open: string, close: string): Expre
 
 /** Parses `map { key : value, ... }`. */
 function parseMapConstructor(tokens: TokenStream): ExpressionSyntax {
-  const start = tokens.start;
-  tokens.next();
-  tokens.expectSymbol('{');
+  const start = tokens.expectOpening('{');
   const entries = tokens.listUntil('}', (inner): MapEntrySyntax => {
     const key = parseExpressionSingle(inner);
     inner.expectSymbol(':');
@@ -235,6 +192,6 @@ function parseSquareArray(tokens: TokenStream): ExpressionSyntax {
 function parseCurlyArray(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   tokens.next();
-  const content = parseEnclosedExpression(tokens);
+  const content = parseDelimited(tokens, '{', '}');
   return { kind: 'curly-array-constructor', content, start, end: tokens.end };
 }

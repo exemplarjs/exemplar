@@ -1,7 +1,8 @@
 import type { XdmValue } from '@exemplarjs/xdm';
-import { ErrorFactory } from '@exemplarjs/xml/internal';
+import { errorAt, locateRejection } from '@/api/xpath-exception';
 import type { Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
+import { failNeededSynchronously } from '@/runtime/resources';
 import { FunctionCall } from './function-call.ts';
 
 /**
@@ -12,12 +13,12 @@ import { FunctionCall } from './function-call.ts';
 export class AsyncFunctionCall extends FunctionCall {
   override evaluate(context: DynamicContext): XdmValue {
     const result = this.call(context);
-    /* v8 ignore next -- an evaluation that waits asks by evaluateAsync, and one that does not is given no promise */
-    if (result instanceof Promise) throw ErrorFactory.create(Error, 'A plain form was given a promise');
+    // A host that compiled this call as one that cannot wait has misjudged the function.
+    if (result instanceof Promise) failNeededSynchronously(result);
     return result;
   }
 
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
-    return this.call(context);
+    return locateRejection(this.call(context), errorAt, this.start);
   }
 }

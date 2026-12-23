@@ -39,7 +39,7 @@ import {
 } from './include.ts';
 import { Inclusion } from './inclusion.ts';
 import { endTagOverlay, type NamespaceDeclaration, NO_FIXUPS, topOverlay } from './overlay.ts';
-import { parsePointer, type PointerPart, Selection } from './pointer.ts';
+import { parsePointer, type PointerScheme, Selection } from './pointer.ts';
 import {
   contentOf,
   findResource,
@@ -130,7 +130,7 @@ export class XIncludeReader extends SplicingReader {
   /** The resolver's answer the reader waits for, if any. */
   readonly #pending = new Pending();
   /** The unparsed entities and notations the document declares, and those included content has brought in. */
-  readonly #declarations = new Declarations(this, (what) => this.#declaredDifferently(what));
+  readonly #declarations = new Declarations(this, (declaration) => this.#declaredDifferently(declaration));
   /** For an isIntraDocument-document reference: what the pointer selects from this document's source, before its inclusions. */
   readonly #selection: Selection | undefined;
   /** What is in scope above the selected element, once it is found. */
@@ -149,7 +149,7 @@ export class XIncludeReader extends SplicingReader {
     registry: DecoderRegistry,
     input: AsyncOpenedSource | undefined,
     context: InclusionContext,
-    pointer: readonly PointerPart[] = []
+    pointer: readonly PointerScheme[] = []
   ) {
     super(opened, options, registry, input);
     if (!options.namespaceAware)
@@ -263,12 +263,12 @@ export class XIncludeReader extends SplicingReader {
     if (openInclude?.fallbackDepth === NO_DEPTH && event !== END_DOCUMENT) return SKIP;
     const atRoot =
       openInclude !== undefined && openInclude.parent.isRoot && this.#scopes.depth === openInclude.fallbackDepth;
-    if (atRoot && isCharacterData(event)) return this.#textBesideRoot(this.ownText());
+    if (atRoot && isCharacterData(event)) return this.#textOutsideRoot(this.ownText());
     return event;
   }
 
   /** Text beside the document element: white space, reported as the cursor reports the prolog's; anything else is fatal. */
-  #textBesideRoot(text: string): number {
+  #textOutsideRoot(text: string): number {
     if (!isAllWhitespace(text)) this.#failTextAtRoot();
     return this.#options.reportPrologWhitespace ? SPACE : SKIP;
   }
@@ -384,8 +384,8 @@ export class XIncludeReader extends SplicingReader {
   /** Gets the document a `parse="xml"` xi:include points to and opens it, failing on a loop before and after. */
   #acquireXml(include: IncludeAttributes, base: string, parent: Parent): number {
     const { href, xpointer } = include;
-    const parts = xpointer === undefined ? [] : parsePointer(xpointer);
-    if (parts === undefined) {
+    const schemes = xpointer === undefined ? [] : parsePointer(xpointer);
+    if (schemes === undefined) {
       throw ErrorFactory.create(
         ResourceError,
         `${xpointer as string} is not a well-formed XPointer`,
@@ -396,14 +396,14 @@ export class XIncludeReader extends SplicingReader {
     // Fails on an inclusion that leads back to one in the chain.
     const checkLoop = (uri: string): void => {
       const chain = this.#context.chain;
-      const looped = isIntraDocument ? isIntraDocumentLoop(chain, uri, xpointer) : isDocumentLoop(chain, uri);
-      if (looped) this.#fatal(ErrorCode.XINCLUDE_LOOP, `${uri} includes itself`);
+      const isLoop = isIntraDocument ? isIntraDocumentLoop(chain, uri, xpointer) : isDocumentLoop(chain, uri);
+      if (isLoop) this.#fatal(ErrorCode.XINCLUDE_LOOP, `${uri} includes itself`);
     };
     if (isIntraDocument) checkLoop(this.#documentURI);
     else checkLoop(resolveEscapedTargetURI(href, base || undefined));
     return this.#acquire(isIntraDocument, href, base, headersOf(include), (source, uri) => {
       checkLoop(uri);
-      this.#inclusion = this.#openInclusion(source, uri, parts, parent, inclusionKey(uri, xpointer), isIntraDocument);
+      this.#inclusion = this.#openInclusion(source, uri, schemes, parent, inclusionKey(uri, xpointer), isIntraDocument);
       return SKIP;
     });
   }
@@ -447,18 +447,18 @@ export class XIncludeReader extends SplicingReader {
   #openInclusion(
     source: ResolvedSource,
     uri: string,
-    parts: readonly PointerPart[],
+    schemes: readonly PointerScheme[],
     parent: Parent,
     key: string,
     isIntraDocument: boolean
   ): Inclusion {
     // A pointer into another document reads it after its inclusions; one into this document, its source.
-    const reader = this.#includedReader(source, uri, key, isIntraDocument ? parts : []);
-    return new Inclusion(reader, uri, parts, parent, key, isIntraDocument);
+    const reader = this.#includedReader(source, uri, key, isIntraDocument ? schemes : []);
+    return new Inclusion(reader, uri, schemes, parent, key, isIntraDocument);
   }
 
   /** A reader for an included document, which carries on the chain of inclusions and the listener for entities. */
-  #includedReader(source: ResolvedSource, uri: string, key: string, pointer: readonly PointerPart[]): XIncludeReader {
+  #includedReader(source: ResolvedSource, uri: string, key: string, pointer: readonly PointerScheme[]): XIncludeReader {
     const object = { ...source, systemId: uri };
     const opened = openSource(object, this.#registry);
     const context = { ...this.#context, chain: [...this.#context.chain, key] };
@@ -472,13 +472,13 @@ export class XIncludeReader extends SplicingReader {
   /** Gets a resource, the current document for an empty href, and goes on with it at once or once a resolver answers. */
   #acquire(isIntraDocument: boolean, href: string, base: string, headers: Headers, resume: Resume): number {
     const { uri, source: found } = isIntraDocument
-      ? this.#thisDocument()
+      ? this.#currentDocument()
       : findResource(this.#options, href, base, headers);
-    const promised = found instanceof Promise;
-    if (!promised && !isStreamOnly(found)) return resume(found, found.systemId ?? uri);
+    const isPromise = found instanceof Promise;
+    if (!isPromise && !isStreamOnly(found)) return resume(found, found.systemId ?? uri);
     if (!this.#context.async) {
-      if (promised) abandon(found);
-      const how = promised ? 'with a promise' : 'with a stream';
+      if (isPromise) abandon(found);
+      const how = isPromise ? 'with a promise' : 'with a stream';
       throw ErrorFactory.create(
         AsyncReaderRequiredError,
         `The resolver for ${uri} answers ${how}, which needs an asynchronous reader`
@@ -488,7 +488,7 @@ export class XIncludeReader extends SplicingReader {
   }
 
   /** The current document again, for an xi:include whose href is empty: from its source, or from a resolver. */
-  #thisDocument(): FoundResource {
+  #currentDocument(): FoundResource {
     const uri = this.#documentURI;
     const source = contentOf(this.#source);
     if (source !== undefined) return { uri, source };
@@ -509,7 +509,7 @@ export class XIncludeReader extends SplicingReader {
         const given = inclusion.enter();
         if (given === 'skipped') return SKIP;
         if (given === 'top') this.#fixUpIncludedTop(inclusion);
-        return this.#giveIncludedStartTag(reader);
+        return this.#emitIncludedStartTag(reader);
       }
       case END_ELEMENT: {
         const given = inclusion.leave();
@@ -535,21 +535,24 @@ export class XIncludeReader extends SplicingReader {
 
   /** Text, comments and PIs: given inside the selected element, and for a whole document at its top level too. */
   #includedContent(inclusion: Inclusion, event: EventType): number {
-    if (!inclusion.givesContent()) return SKIP;
+    if (!inclusion.includesContent()) return SKIP;
     // An included document's top-level white space is dropped, unless it now lies outside the document element.
     if (inclusion.scopes.depth > 0 || !isCharacterData(event)) return event;
-    return inclusion.parent.isRoot ? this.#textBesideRoot(inclusion.reader.text()) : SKIP;
+    return inclusion.parent.isRoot ? this.#textOutsideRoot(inclusion.reader.text()) : SKIP;
   }
 
   /** An included start tag about to be given: the unparsed entities and notations it names join this document's. */
-  #giveIncludedStartTag(reader: XIncludeReader): number {
+  #emitIncludedStartTag(reader: XIncludeReader): number {
     this.#declarations.addNamedBy(reader, reader._declarations());
     return START_ELEMENT;
   }
 
   /** Fails on a declaration the included document makes differently from this one. */
-  #declaredDifferently(what: string): never {
-    return this.#fatal(ErrorCode.XINCLUDE_DECLARATION, `${what} is declared differently in the included document`);
+  #declaredDifferently(declaration: string): never {
+    return this.#fatal(
+      ErrorCode.XINCLUDE_DECLARATION,
+      `${declaration} is declared differently in the included document`
+    );
   }
 
   /** The included document has ended: done, or a pointer found nothing, or found only what a later part identifies. */
@@ -560,17 +563,17 @@ export class XIncludeReader extends SplicingReader {
       this.#markFailed(ErrorCode.XINCLUDE_POINTER, 'The pointer identifies nothing in the included document');
       return SKIP;
     }
-    return this.#rereadForLaterPart(inclusion, outcome);
+    return this.#rereadForLaterScheme(inclusion, outcome);
   }
 
   /** Reads an included document again, to give the element at the child sequence the winning part identified. */
-  #rereadForLaterPart(inclusion: Inclusion, steps: readonly number[]): number {
+  #rereadForLaterScheme(inclusion: Inclusion, steps: readonly number[]): number {
     inclusion.reader.close();
-    const part: PointerPart = { kind: 'element', id: undefined, steps };
+    const scheme: PointerScheme = { kind: 'element', id: undefined, steps };
     const { uri, parent, key, isIntraDocument } = inclusion;
     return this.#tryInclusionStep(() =>
       this.#acquire(isIntraDocument, uri, uri, {}, (source) => {
-        this.#inclusion = this.#openInclusion(source, uri, [part], parent, key, isIntraDocument);
+        this.#inclusion = this.#openInclusion(source, uri, [scheme], parent, key, isIntraDocument);
         return SKIP;
       })
     );

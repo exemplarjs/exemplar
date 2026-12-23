@@ -5,12 +5,6 @@ import { ErrorFactory } from './errors.ts';
 import { NameCache } from './name-cache.ts';
 import { isNcName, isXmlName } from './names.ts';
 
-/** The names a check has passed: a `NameCache`, or a `Set` for a caller that hashes each name anyway. */
-interface NameSet {
-  has(name: string): boolean;
-  add(name: string): unknown;
-}
-
 /** What a checked name names. */
 type NamedKind = 'element' | 'attribute';
 
@@ -20,7 +14,7 @@ function prefixText(prefix: string): string {
 }
 
 /** Whether a qualified name is its prefix and local name joined by a colon, or its local name alone. */
-function agrees(name: string, localName: string, prefix: string): boolean {
+function isQNameOf(name: string, localName: string, prefix: string): boolean {
   if (prefix === '') return name === localName;
   return (
     name.length === prefix.length + 1 + localName.length &&
@@ -46,18 +40,12 @@ function agrees(name: string, localName: string, prefix: string): boolean {
 export class NameCheck {
   readonly #where: () => Location;
   /** The names found well formed with no prefix, and those found so with one, whose parts agreed with them. */
-  readonly #unprefixedNames: NameSet;
-  readonly #prefixedNames: NameSet;
+  readonly #unprefixedNames = new NameCache();
+  readonly #prefixedNames = new NameCache();
 
-  /**
-   * A check that fails at the location `where` gives. `makeNames` makes each of the two sets the
-   * names found well formed are cached in, a `NameCache` by default; a caller that hashes each
-   * name anyway, as a tree with a name table does, has it make a `Set`, which costs it nothing more.
-   */
-  constructor(where: () => Location, makeNames: () => NameSet = () => new NameCache()) {
+  /** A check that fails at the location `where` gives. */
+  constructor(where: () => Location) {
     this.#where = where;
-    this.#unprefixedNames = makeNames();
-    this.#prefixedNames = makeNames();
   }
 
   /** Checks a name given with namespaces off: it must be a Name. */
@@ -74,11 +62,11 @@ export class NameCheck {
       if (!isNcName(localName) || (prefix !== '' && !isNcName(prefix))) {
         this.#fail(ErrorCode.NS_QNAME, `An ${kind} with local name ${localName} and ${prefixText(prefix)}`);
       }
-      if (agrees(name, localName, prefix)) wellFormedNames.add(name);
+      if (isQNameOf(name, localName, prefix)) wellFormedNames.add(name);
     }
-    if (!agrees(name, localName, prefix)) {
-      const parts = `local name ${localName} and ${prefixText(prefix)}`;
-      this.#fail(ErrorCode.NS_QNAME, `An ${kind} named ${name} with ${parts}; a rename changes all three`);
+    if (!isQNameOf(name, localName, prefix)) {
+      const components = `local name ${localName} and ${prefixText(prefix)}`;
+      this.#fail(ErrorCode.NS_QNAME, `An ${kind} named ${name} with ${components}; a rename changes all three`);
     }
     if (prefix !== '' && uri === '') {
       this.#fail(ErrorCode.NS_UNBOUND_PREFIX, `An ${kind} named ${name}, whose prefix has no namespace`);

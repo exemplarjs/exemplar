@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b' } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b' } };
 
 describe('a partial application', () => {
   it('makes a function of its placeholders, with the other arguments fixed when it is made', () => {

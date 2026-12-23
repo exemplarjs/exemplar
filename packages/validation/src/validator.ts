@@ -119,11 +119,11 @@ class DtdValidator implements DocumentValidator {
     this.#reportInEmpty(`the entity ${name}`);
   }
 
-  /** Reports what an element declared EMPTY holds; `description` names it. */
-  #reportInEmpty(description: string): void {
+  /** Reports what an element declared EMPTY holds; `content` names it. */
+  #reportInEmpty(content: string): void {
     const frame = this.#frames.at(-1);
     if (frame?.model?.kind === 'EMPTY') {
-      this.#contentError(frame, `The element ${frame.name} is declared EMPTY and cannot hold ${description}`);
+      this.#contentError(frame, `The element ${frame.name} is declared EMPTY and cannot hold ${content}`);
     }
   }
 

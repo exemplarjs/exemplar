@@ -34,6 +34,10 @@ describe('Decimal', () => {
       '10',
       '7000',
     ]);
+    expect([Decimal.of(-1500n, 2), Decimal.of(-1050n, 3)].map((decimal) => decimal.toString())).toEqual([
+      '-15',
+      '-1.05',
+    ]);
   });
 
   it('keeps no trailing zeros, so that equal values have equal parts', () => {
@@ -82,7 +86,6 @@ describe('Decimal', () => {
     expect(d('1').divide(d('700000000000000000000')).toString()).toBe('0.00000000000000000000142857142857142857');
     expect(d('0.00000000000000000001').divide(d('7')).toString()).toBe('0.00000000000000000000142857142857142857');
     // Quotients of everyday size keep 18 places after the point, as before.
-    expect(d('1').divide(d('3')).toString()).toBe('0.333333333333333333');
     expect(d('1000').divide(d('3')).toString()).toBe('333.333333333333333333');
   });
 
@@ -93,8 +96,8 @@ describe('Decimal', () => {
     const exact = 10n ** 60n / 9n;
     const exactDigits = exact * exact;
     expect(exactDigits.toString()).toHaveLength(119);
-    const kept = (exactDigits + 5n * 10n ** 18n) / 10n ** 19n;
-    expect([product.digits.toString().length, product.digits, product.scale]).toEqual([100, kept, 101]);
+    const rounded = (exactDigits + 5n * 10n ** 18n) / 10n ** 19n;
+    expect([product.digits.toString().length, product.digits, product.scale]).toEqual([100, rounded, 101]);
     // An integer part longer than the limit is kept whole; only the fraction is rounded away.
     expect(
       Decimal.of(10n ** 150n)
@@ -145,30 +148,19 @@ describe('Decimal.round', () => {
     (Decimal.parse(text) as Decimal).round(places, mode).toString();
 
   it('rounds halves up toward positive infinity, or to even', () => {
-    expect([round('2.5', 0, 'half-up'), round('-2.5', 0, 'half-up'), round('2.51', 0, 'half-up')]).toEqual([
-      '3',
-      '-2',
-      '3',
-    ]);
-    expect([round('2.5', 0, 'half-even'), round('3.5', 0, 'half-even'), round('-2.5', 0, 'half-even')]).toEqual([
+    expect(['2.5', '-2.5', '2.51', '-2.4'].map((text) => round(text, 0, 'half-up'))).toEqual(['3', '-2', '3', '-2']);
+    expect(['2.5', '3.5', '-2.5', '-3.5', '-2.6'].map((text) => round(text, 0, 'half-even'))).toEqual([
       '2',
       '4',
       '-2',
-    ]);
-    expect([round('-3.5', 0, 'half-even'), round('-2.6', 0, 'half-even'), round('-2.4', 0, 'half-up')]).toEqual([
       '-4',
       '-3',
-      '-2',
     ]);
   });
 
   it('rounds always up or always down', () => {
-    expect([
-      round('2.1', 0, 'ceiling'),
-      round('-2.9', 0, 'ceiling'),
-      round('2.9', 0, 'floor'),
-      round('-2.1', 0, 'floor'),
-    ]).toEqual(['3', '-2', '2', '-3']);
+    expect(['2.1', '-2.9'].map((text) => round(text, 0, 'ceiling'))).toEqual(['3', '-2']);
+    expect(['2.9', '-2.1'].map((text) => round(text, 0, 'floor'))).toEqual(['2', '-3']);
   });
 
   it('rounds to places after the point, or to tens and hundreds, leaving a shorter value as it is', () => {

@@ -33,7 +33,7 @@ describe('BytesSink', () => {
 });
 
 describe('WritableStreamSink', () => {
-  it('writes each chunk to the stream and waits for them all on close', async () => {
+  it('writes each chunk to the stream and awaits them all on close', async () => {
     const chunks: number[][] = [];
     const stream = new WritableStream<Uint8Array>({
       write: async (chunk) => {

@@ -1,0 +1,46 @@
+<?catalog-version 2?><catalog xmlns:dc="http://purl.org/dc/elements/1.1/" updated="2024-03-01">
+  <!-- Books for sale, by genre -->
+  <book id="b1" genre="fiction" lang="en">
+    <dc:title>Dune</dc:title>
+    <author>Frank Herbert</author>
+    <price cur="gbp">9.99</price>
+    
+    <tags>classic, desert, politics</tags>
+  </book>
+  <book id="b2" genre="science" lang="en">
+    <dc:title>A Brief History of Time</dc:title>
+    <author>Stephen Hawking</author>
+    <price cur="gbp">12.50</price>
+    
+    <tags>cosmology, physics</tags>
+  </book>
+  <book id="b3" genre="fiction" lang="fr">
+    <dc:title>L'Étranger</dc:title>
+    <author>Albert Camus</author>
+    <price cur="eur">7.20</price>
+    
+    <tags>absurdism</tags>
+  </book>
+  <book id="b4" genre="history" lang="en">
+    <dc:title>SPQR</dc:title>
+    <author>Mary Beard</author>
+    <price cur="gbp">25</price>
+    
+    <tags>rome, antiquity, politics</tags>
+  </book>
+  <book id="b5" genre="science" lang="de">
+    <dc:title>Die Physiker</dc:title>
+    <author>Friedrich Dürrenmatt</author>
+    <author>Anon &amp; Co</author>
+    <price cur="eur">n/a</price>
+    
+    
+  </book>
+  <book id="b6" genre="fiction" lang="en">
+    <dc:title>Emma</dc:title>
+    <author>Jane Austen</author>
+    <price cur="gbp">3.5</price>
+    
+    <tags>classic, romance</tags>
+  </book>
+</catalog>

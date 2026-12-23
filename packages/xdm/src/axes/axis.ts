@@ -53,6 +53,8 @@ export const ANY_NODE: NodeTest = { kind: ANY_KIND, name: ANY_NAME };
 /** Steps through the nodes of an axis by node index; `next()` returns NO_NODE once they run out. */
 export interface NodeIterator {
   next(): number;
+  /** How many nodes are left, taking them all; only where the iterator knows without stepping through them. */
+  count?(): number;
 }
 
 /** Whether a tree node passes a test. */
@@ -117,15 +119,50 @@ class ForwardIterator implements NodeIterator {
     const { ends, kinds, nameCodes } = tree;
     const kind = this.#kind;
     const code = this.#code;
-    while (this.#next < this.#limit) {
-      const node = this.#next;
-      this.#next = this.#siblings ? (ends[node] as number) : node + 1;
+    const limit = this.#limit;
+    const siblings = this.#siblings;
+    let next = this.#next;
+    while (next < limit) {
+      const node = next;
+      next = siblings ? (ends[node] as number) : node + 1;
       if (kind !== ANY_KIND && kinds[node] !== kind) continue;
-      if (code === ANY_NAME || nameCodes[node] === code) return node;
-      if (code === SEVERAL_CODES && passes(tree, node, this.#test)) return node;
+      if (code === ANY_NAME || nameCodes[node] === code || (code === SEVERAL_CODES && passes(tree, node, this.#test))) {
+        this.#next = next;
+        return node;
+      }
     }
+    this.#next = next;
     return NO_NODE;
   }
+}
+
+/** The node indexes of a list, in its order. */
+export class IndexListIterator implements NodeIterator {
+  readonly #nodes: ArrayLike<number>;
+  #at = 0;
+
+  constructor(nodes: ArrayLike<number>) {
+    this.#nodes = nodes;
+  }
+
+  next(): number {
+    return this.#at < this.#nodes.length ? (this.#nodes[this.#at++] as number) : NO_NODE;
+  }
+
+  count(): number {
+    const left = this.#nodes.length - this.#at;
+    this.#at = this.#nodes.length;
+    return left;
+  }
+}
+
+/** Every node from `start` up to `limit` that passes a test, in document order: the tree's view of the elements of one name, or a walk. */
+function nodesBetween(tree: Tree, start: number, limit: number, test: NodeTest): NodeIterator {
+  const elements =
+    test.kind === ELEMENT && test.name !== ANY_NAME ? tree.findElementsBetween(test.name, start, limit) : undefined;
+  return elements === undefined
+    ? new ForwardIterator(tree, start, limit, false, test)
+    : new IndexListIterator(elements);
 }
 
 /** A node's preceding siblings that pass a test, nearest first, each found from the one after it. */
@@ -216,10 +253,10 @@ export function axisIterator(tree: Tree, node: number, axis: Axis, test: NodeTes
       return new ForwardIterator(tree, node + 1, tree.end(node), true, test);
     }
     case Axis.DESCENDANT: {
-      return new ForwardIterator(tree, node + 1, tree.end(node), false, test);
+      return nodesBetween(tree, node + 1, tree.end(node), test);
     }
     case Axis.DESCENDANT_OR_SELF: {
-      return new ForwardIterator(tree, node, tree.end(node), false, test);
+      return nodesBetween(tree, node, tree.end(node), test);
     }
     case Axis.SELF: {
       return new ForwardIterator(tree, node, node + 1, false, test);
@@ -235,13 +272,15 @@ export function axisIterator(tree: Tree, node: number, axis: Axis, test: NodeTes
       return new AncestorIterator(tree, node, true, test);
     }
     case Axis.FOLLOWING_SIBLING: {
-      return followingSiblings(tree, node, test);
+      // A root has no siblings.
+      const parent = tree.parent(node);
+      return parent === NO_NODE ? NOTHING : new ForwardIterator(tree, tree.end(node), tree.end(parent), true, test);
     }
     case Axis.PRECEDING_SIBLING: {
-      return precedingSiblings(tree, node, test);
+      return new PrecedingSiblingIterator(tree, node, test);
     }
     case Axis.FOLLOWING: {
-      return new ForwardIterator(tree, tree.end(node), tree.size, false, test);
+      return nodesBetween(tree, tree.end(node), tree.size, test);
     }
     case Axis.PRECEDING: {
       return new PrecedingIterator(tree, node, test);
@@ -254,18 +293,7 @@ export function axisIterator(tree: Tree, node: number, axis: Axis, test: NodeTes
 
 /** The nodes after a node in document order, its descendants first: the following axis of its attributes. */
 export function nodesAfter(tree: Tree, node: number, test: NodeTest = ANY_NODE): NodeIterator {
-  return new ForwardIterator(tree, node + 1, tree.size, false, test);
-}
-
-/** A node's following siblings; a root has none. */
-function followingSiblings(tree: Tree, node: number, test: NodeTest): NodeIterator {
-  const parent = tree.parent(node);
-  return parent === NO_NODE ? NOTHING : new ForwardIterator(tree, tree.end(node), tree.end(parent), true, test);
-}
-
-/** A node's preceding siblings, nearest first. */
-function precedingSiblings(tree: Tree, node: number, test: NodeTest): NodeIterator {
-  return tree.parent(node) === NO_NODE ? NOTHING : new PrecedingSiblingIterator(tree, node, test);
+  return nodesBetween(tree, node + 1, tree.size, test);
 }
 
 /** Whether an attribute passes a test: the attribute axis's principal kind is attribute. */
@@ -284,32 +312,13 @@ export function attributeNameCode(tree: Tree, test: NodeTest): number {
   return test.kind !== ANY_KIND && test.kind !== ATTRIBUTE ? NO_NAME : nameCodeOf(tree, test);
 }
 
-/** Whether any attribute from `first` up to `limit` passes a test, compared by its name code; no node is made. */
-export function anyAttributeMatches(
-  tree: Tree,
-  first: number,
-  limit: number,
-  test: NodeTest,
-  code = attributeNameCode(tree, test)
-): boolean {
-  if (code === ANY_NAME) return first < limit;
-  if (code === NO_NAME) return false;
-  if (code === SEVERAL_CODES) {
-    for (let attribute = first; attribute < limit; attribute++) if (attributePasses(tree, attribute, test)) return true;
-    return false;
-  }
-  const names = tree.attributeNames;
-  for (let attribute = first; attribute < limit; attribute++) if (names[attribute] === code) return true;
-  return false;
-}
-
 /** How many attributes from `first` up to `limit` pass a test, compared by its name code; no node is made. */
 export function countAttributesMatching(
   tree: Tree,
   first: number,
   limit: number,
   test: NodeTest,
-  code = attributeNameCode(tree, test)
+  code: number
 ): number {
   if (code === ANY_NAME) return limit - first;
   const names = tree.attributeNames;

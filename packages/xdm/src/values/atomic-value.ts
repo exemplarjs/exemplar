@@ -1,10 +1,10 @@
 import type { QName } from '@exemplarjs/xml';
-import { canonicalString } from '@/casting/cast-to-string';
 import type { XMLGregorianCalendar } from '@/date-time/calendar';
 import type { Duration } from '@/date-time/duration';
 import { XPathErrorCode, xdmError } from '@/errors';
 import type { Decimal } from '@/numeric/decimal';
 import { type AtomicType, isIntegerType, XS } from '@/types/built-in-types';
+import { canonicalString } from './primitive-content.ts';
 import { checkContent } from './value-checks.ts';
 
 /**
@@ -23,6 +23,9 @@ export type AtomicContent =
   | Uint8Array
   | XMLGregorianCalendar
   | Duration;
+
+// Module-level constants, so V8 can inline them; an imported binding is read again on every use.
+const { double: DOUBLE, integer: INTEGER, string: STRING, untypedAtomic: UNTYPED_ATOMIC } = XS;
 
 /** Whether the constructor checks what it is given; off only inside `uncheckedAtomicValue`. */
 let checking = true;
@@ -59,13 +62,19 @@ export class XdmAtomicValue {
   }
 
   /** An `xs:string`, or a value of a type derived from it, already in the form its whitespace handling gives. */
-  static string(text: string, type: AtomicType<'string'> = XS.string): XdmAtomicValue {
-    return new XdmAtomicValue(type, text);
+  static string(text: string, type: AtomicType<'string'> = STRING): XdmAtomicValue {
+    // Any text is an `xs:string`, so only its kind needs checking.
+    return type === STRING && typeof text === 'string'
+      ? uncheckedAtomicValue(STRING, text)
+      : new XdmAtomicValue(type, text);
   }
 
   /** An `xs:untypedAtomic`, as text in an untyped document atomizes to. */
   static untypedAtomic(text: string): XdmAtomicValue {
-    return new XdmAtomicValue(XS.untypedAtomic, text);
+    // Any text is an `xs:untypedAtomic`, so only its kind needs checking.
+    return typeof text === 'string'
+      ? uncheckedAtomicValue(UNTYPED_ATOMIC, text)
+      : new XdmAtomicValue(UNTYPED_ATOMIC, text);
   }
 
   static boolean(value: boolean): XdmAtomicValue {
@@ -73,17 +82,19 @@ export class XdmAtomicValue {
   }
 
   /** An `xs:integer`, or a value of a type derived from it; a number must be an integer. */
-  static integer(value: bigint | number, type: AtomicType<'integer'> = XS.integer): XdmAtomicValue {
+  static integer(value: bigint | number, type: AtomicType<'integer'> = INTEGER): XdmAtomicValue {
     if (typeof value === 'number' && !Number.isInteger(value)) {
       return xdmError(XPathErrorCode.TYPE_MISMATCH, `${value} is not an integer`);
     }
     // Counts and positions are mostly small: those values are made once and shared.
-    if (typeof value === 'number' && type === XS.integer && value >= 0 && value < SHARED_INTEGERS) {
+    if (typeof value === 'number' && type === INTEGER && value >= 0 && value < SHARED_INTEGERS) {
       const shared = SMALL_INTEGERS[value] ?? new XdmAtomicValue(type, BigInt(value));
       SMALL_INTEGERS[value] = shared;
       return shared;
     }
-    return new XdmAtomicValue(type, typeof value === 'bigint' ? value : BigInt(value));
+    const content = typeof value === 'bigint' ? value : BigInt(value);
+    // Any integer is an `xs:integer`, so only a derived type has a range to check.
+    return type === INTEGER ? uncheckedAtomicValue(type, content) : new XdmAtomicValue(type, content);
   }
 
   static decimal(value: Decimal): XdmAtomicValue {
@@ -91,7 +102,8 @@ export class XdmAtomicValue {
   }
 
   static double(value: number): XdmAtomicValue {
-    return new XdmAtomicValue(XS.double, value);
+    // Any number is an `xs:double`, so only its kind needs checking.
+    return typeof value === 'number' ? uncheckedAtomicValue(DOUBLE, value) : new XdmAtomicValue(DOUBLE, value);
   }
 
   /** An `xs:float`, rounded to single precision. */
@@ -111,7 +123,7 @@ export class XdmAtomicValue {
 
   /** The value as XPath casts it to `xs:string`: `5`, `1.0E6`, `true`. */
   get stringValue(): string {
-    return canonicalString(this);
+    return canonicalString(this.type, this.value);
   }
 
   /** Whether the value's type is `xs:integer` or derives from it. */

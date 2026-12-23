@@ -229,7 +229,7 @@ describe('normalizeDocument: comments and CDATA', () => {
     expect(serialize(document)).toBe('<r>xy</r>');
   });
 
-  it('turns CDATA sections into text joined to its neighbours when cdata-sections is off', () => {
+  it('turns CDATA sections into text joined to its neighbors when cdata-sections is off', () => {
     const document = build('<r>a<![CDATA[<b>]]>c</r>');
     document.domConfig.setParameter('cdata-sections', false);
     document.normalizeDocument();

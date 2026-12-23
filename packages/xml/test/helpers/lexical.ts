@@ -12,8 +12,8 @@ export function bytes(...values: number[]): Uint8Array {
 }
 
 /** Joins byte arrays. */
-export function join(...parts: Uint8Array[]): Uint8Array {
-  return bytes(...parts.flatMap((part) => [...part]));
+export function join(...arrays: Uint8Array[]): Uint8Array {
+  return bytes(...arrays.flatMap((array) => [...array]));
 }
 
 /** UTF-8 text around raw bytes, such as bytes of another encoding or bad ones. */

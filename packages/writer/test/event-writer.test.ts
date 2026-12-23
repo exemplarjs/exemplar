@@ -106,7 +106,7 @@ describe('EventWriter (XMLEventWriter)', () => {
     expect(sink.toString()).toBe('<a x="1"><b>text</b><!--c--></a>');
   });
 
-  it('waits for the destination to have room after each batch of an async copy', async () => {
+  it('awaits drain() on the destination after each batch of an async copy', async () => {
     const bytes = new TextEncoder().encode('<a x="1"><b>text</b><!--c--></a>');
     const stream = async function* () {
       for (let i = 0; i < bytes.length; i += 4) yield bytes.subarray(i, i + 4);
@@ -149,7 +149,7 @@ describe('EventWriter (XMLEventWriter)', () => {
     );
   });
 
-  it('writes the events any async iterable gives, waiting for room every so many', async () => {
+  it('writes the events any async iterable gives, awaiting drain() every so many', async () => {
     const events = new XMLEventFactory();
     async function* many(): AsyncGenerator<XMLEvent> {
       yield events.createStartElement('', '', 'a');

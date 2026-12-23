@@ -2,7 +2,7 @@ import type { AsyncStreamReader, StreamReader } from '@exemplarjs/xml';
 import { isNcName, isXmlName } from '@exemplarjs/xml/internal';
 
 /** One part of an XPointer: an `element()` pointer, a shorthand being one with no steps, or a scheme left unsupported. */
-export type PointerPart =
+export type PointerScheme =
   | { readonly kind: 'element'; readonly id: string | undefined; readonly steps: readonly number[] }
   | { readonly kind: 'unsupported'; readonly scheme: string };
 
@@ -10,7 +10,7 @@ export type PointerPart =
 const CHILD_SEQUENCE = /^(\/[1-9]\d*)+$/;
 
 /** Parses `element()` scheme data: an NCName, a child sequence such as `/1/3`, or both. */
-function parseElementPart(data: string): PointerPart | undefined {
+function parseElementScheme(data: string): PointerScheme | undefined {
   const slash = data.indexOf('/');
   const id = slash === -1 ? data : data.slice(0, slash);
   const sequence = slash === -1 ? '' : data.slice(slash);
@@ -43,9 +43,9 @@ function readSchemeData(value: string, start: number): [string, number] | undefi
 }
 
 /** Parses an `xpointer` attribute: a shorthand pointer or scheme-based parts (XPointer Framework); undefined if it is not well-formed. */
-export function parsePointer(value: string): PointerPart[] | undefined {
+export function parsePointer(value: string): PointerScheme[] | undefined {
   if (isNcName(value)) return [{ kind: 'element', id: value, steps: [] }];
-  const parts: PointerPart[] = [];
+  const schemes: PointerScheme[] = [];
   let i = 0;
   while (i < value.length) {
     while (/\s/.test(value[i] ?? '')) i++;
@@ -57,10 +57,10 @@ export function parsePointer(value: string): PointerPart[] | undefined {
     if (read === undefined) return undefined;
     const [data, after] = read;
     // An element() part whose data is not well-formed identifies nothing, as a part in an unknown scheme does.
-    parts.push((scheme === 'element' ? parseElementPart(data) : undefined) ?? { kind: 'unsupported', scheme });
+    schemes.push((scheme === 'element' ? parseElementScheme(data) : undefined) ?? { kind: 'unsupported', scheme });
     i = after;
   }
-  return parts.length === 0 ? undefined : parts;
+  return schemes.length === 0 ? undefined : schemes;
 }
 
 /** The element facts a matcher needs at a start tag: its ID values. */
@@ -83,35 +83,35 @@ function pointerElementOf(tag: StreamReader | AsyncStreamReader): PointerElement
  * part's match is only noted, in case the earlier parts identify nothing.
  */
 export class PointerMatcher {
-  readonly #parts: readonly PointerPart[];
+  readonly #schemes: readonly PointerScheme[];
   /** The child sequence of the current element: each open element's position among its siblings, from 1. */
   readonly #childSequence: number[] = [];
   /** How many children each open element, and the document, has had so far. */
   readonly #childCounts: number[] = [0];
   /** For each part with an ID, the child sequence of the element bearing it once found. */
   readonly #anchors: (number[] | undefined)[];
-  /** The first part in a scheme exemplar supports, which wins as soon as it identifies an element. */
-  readonly #firstSupportedPart: number;
+  /** The index of the first part in a scheme exemplar supports, which wins as soon as it identifies an element. */
+  readonly #firstSupportedIndex: number;
   /** For each part, the child sequence of the first element it identified, while an earlier part may still win. */
   readonly #laterMatches: (readonly number[] | undefined)[];
 
-  constructor(parts: readonly PointerPart[]) {
-    this.#parts = parts;
-    this.#anchors = parts.map(() => undefined);
-    this.#firstSupportedPart = parts.findIndex((part) => part.kind === 'element');
-    this.#laterMatches = parts.map(() => undefined);
+  constructor(schemes: readonly PointerScheme[]) {
+    this.#schemes = schemes;
+    this.#anchors = schemes.map(() => undefined);
+    this.#firstSupportedIndex = schemes.findIndex((scheme) => scheme.kind === 'element');
+    this.#laterMatches = schemes.map(() => undefined);
   }
 
   /** Enters an element; true when the winning part identifies it, noting what later parts identify. */
   select(element: PointerElement): boolean {
-    const part = this.#enterElement(element);
-    if (part === this.#firstSupportedPart) return part !== -1;
-    if (part !== -1) this.#laterMatches[part] ??= [...this.#childSequence];
+    const index = this.#enterElement(element);
+    if (index === this.#firstSupportedIndex) return index !== -1;
+    if (index !== -1) this.#laterMatches[index] ??= [...this.#childSequence];
     return false;
   }
 
   /** The child sequence of the element the leftmost later part identified, if any. */
-  get laterMatch(): readonly number[] | undefined {
+  get laterSchemeMatch(): readonly number[] | undefined {
     return this.#laterMatches.find((sequence) => sequence !== undefined);
   }
 
@@ -123,12 +123,12 @@ export class PointerMatcher {
     this.#childSequence.push(position);
     this.#childCounts[depth + 1] = 0;
     let found = -1;
-    for (const [partIndex, part] of this.#parts.entries()) {
-      if (part.kind !== 'element') continue;
-      if (part.id !== undefined && this.#anchors[partIndex] === undefined && element.ids.includes(part.id)) {
-        this.#anchors[partIndex] = [...this.#childSequence];
+    for (const [index, scheme] of this.#schemes.entries()) {
+      if (scheme.kind !== 'element') continue;
+      if (scheme.id !== undefined && this.#anchors[index] === undefined && element.ids.includes(scheme.id)) {
+        this.#anchors[index] = [...this.#childSequence];
       }
-      if (found === -1 && this.#identifies(partIndex, part)) found = partIndex;
+      if (found === -1 && this.#identifies(index, scheme)) found = index;
     }
     return found;
   }
@@ -139,16 +139,13 @@ export class PointerMatcher {
   }
 
   /** Whether a part identifies the current element: its child sequence is the anchor's, if the part has an ID, then the steps. */
-  #identifies(
-    partIndex: number,
-    part: { readonly id: string | undefined; readonly steps: readonly number[] }
-  ): boolean {
-    const anchor = part.id === undefined ? [] : this.#anchors[partIndex];
+  #identifies(index: number, scheme: { readonly id: string | undefined; readonly steps: readonly number[] }): boolean {
+    const anchor = scheme.id === undefined ? [] : this.#anchors[index];
     if (anchor === undefined) return false;
     const path = this.#childSequence;
-    if (path.length !== anchor.length + part.steps.length) return false;
+    if (path.length !== anchor.length + scheme.steps.length) return false;
     for (let i = 0; i < anchor.length; i++) if (path[i] !== anchor[i]) return false;
-    for (let i = 0; i < part.steps.length; i++) if (path[anchor.length + i] !== part.steps[i]) return false;
+    for (let i = 0; i < scheme.steps.length; i++) if (path[anchor.length + i] !== scheme.steps[i]) return false;
     return true;
   }
 }
@@ -159,8 +156,8 @@ export class Selection {
   /** The selected element's depth, undefined until it is found. */
   depth: number | undefined;
 
-  constructor(parts: readonly PointerPart[]) {
-    this.#matcher = new PointerMatcher(parts);
+  constructor(schemes: readonly PointerScheme[]) {
+    this.#matcher = new PointerMatcher(schemes);
   }
 
   /** Enters a start tag at a depth, before the selected element is found; whether it is that element. */
@@ -177,6 +174,6 @@ export class Selection {
 
   /** 'selected' once the element is found, else the child sequence of one only a later part identified. */
   outcome(): 'selected' | readonly number[] | undefined {
-    return this.depth === undefined ? this.#matcher.laterMatch : 'selected';
+    return this.depth === undefined ? this.#matcher.laterSchemeMatch : 'selected';
   }
 }

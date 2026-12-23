@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a simple map', () => {
   it('evaluates its right side for each item of its left, in order', () => {
@@ -56,8 +56,8 @@ describe('a simple map', () => {
     expect(built('. ! a').reads).toBe(built('.').reads);
   });
 
-  it('waits for its left side, and for its right side for each item', async () => {
-    await expectOutcomesWaiting([
+  it('awaits its left side, and its right side for each item', async () => {
+    await expectResourceOutcomes([
       ['doc("u:" || "a.xml")//n ! doc("u:" || . || ".xml")/x/string()', '1, 2', '1, 2'],
       ['(1, 2) ! doc("u:" || . || ".xml")/x/string()', '1, 2', '1, 2'],
       ['doc("u:" || "a.xml")//n ! string()', '1, 2', '1, 2'],

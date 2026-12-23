@@ -1,7 +1,6 @@
 import { QName } from '@exemplarjs/xml';
 import { isAllWhitespace } from '@exemplarjs/xml/internal';
 import { ANY_NODE, Axis, type NodeName, type NodeTest, passes } from '@/axes/axis';
-import { NO_NAME } from '@/names/name-table';
 import { kindName, NodeKind } from '@/node-kind';
 import { baseURI } from '@/tree/base-uri';
 import { inScopeNamespaces, type NamespaceBinding, namespaceForPrefix } from '@/tree/namespaces';
@@ -110,12 +109,9 @@ export class XdmNode {
 
   /** `dm:parent`: the element of an attribute or namespace node, otherwise the parent; null for a root, and for an attribute that belongs to no element. */
   get parent(): XdmNode | null {
-    if (this.kind === ATTRIBUTE || this.kind === NAMESPACE) {
-      // An attribute constructed on its own belongs to no element.
-      const owner = ownerOf(this);
-      return owner === NO_NODE ? null : XdmNode.of(this.tree, owner);
-    }
-    const parent = this.tree.parent(this.index);
+    // An attribute constructed on its own belongs to no element.
+    const isAttributeOrNamespace = this.kind === ATTRIBUTE || this.kind === NAMESPACE;
+    const parent = isAttributeOrNamespace ? ownerOf(this) : this.tree.parent(this.index);
     return parent === NO_NODE ? null : XdmNode.of(this.tree, parent);
   }
 
@@ -199,9 +195,14 @@ export class XdmNode {
   /** The value of an element's attribute with a local name and, when it has one, a namespace URI; undefined when there is none. */
   attribute(localName: string, namespaceURI = ''): string | undefined {
     if (this.kind !== ELEMENT) return undefined;
-    const name = this.tree.names.lookup(namespaceURI, localName);
-    const attribute = name === NO_NAME ? NO_NODE : this.tree.findAttribute(this.index, name);
-    return attribute === NO_NODE ? undefined : this.tree.attributeValue(attribute);
+    const { tree, index } = this;
+    const limit = tree.attributeLimit(index);
+    // Names are compared as text, as an element has few attributes and looking a name up hashes it.
+    for (let attribute = tree.firstAttribute(index); attribute < limit; attribute++) {
+      const name = tree.attributeName(attribute);
+      if (name.localName === localName && name.namespaceURI === namespaceURI) return tree.attributeValue(attribute);
+    }
+    return undefined;
   }
 
   /** The value of an attribute on this node or the nearest ancestor that has it, as `xml:lang` and `xml:space` apply; undefined when none has. */
@@ -270,6 +271,8 @@ export class XdmNode {
    * tree, as `fn:generate-id` gives it: ASCII letters and digits, starting with a letter.
    */
   generateId(): string {
+    // A namespace node that belongs to no element is the only node of its tree.
+    if (this.index === NO_NODE) return `t${this.tree.number}k${this.kind}`;
     const place = this.kind === NAMESPACE ? `n${namespacePosition(this)}` : '';
     return `t${this.tree.number}k${this.kind}i${this.index}${place}`;
   }

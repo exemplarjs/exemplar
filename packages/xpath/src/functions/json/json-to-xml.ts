@@ -1,113 +1,102 @@
-import {
-  AttributeFlag,
-  EMPTY_SEQUENCE,
-  NameTable,
-  TreeBuilder,
-  type XdmMap,
-  XdmNode,
-  type XdmValue,
-} from '@exemplarjs/xdm';
+import type { XdmMap, XdmValue } from '@exemplarjs/xdm';
 import { ROOT_NODE } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { optionalString } from '@/functions/core/values';
+import { propagatingEmpty } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { booleanOption, choiceOption, defineWithOptions } from '@/functions/options';
-import type { CallContext } from '@/runtime/dynamic-context';
-import { FN_NAMESPACE } from '@/static/static-context';
+import { booleanOption, choiceOption, optionsArgument } from '@/functions/options';
+import { ResultTreeWriter } from '@/functions/result-tree-writer';
+import { definePreparedFunction } from '@/functions/signatures';
 import { readJson } from './json-options.ts';
 import type { JsonEntry, JsonValue } from './json-parser.ts';
-
-/** The names of the XML representation of JSON, shared by every tree it makes. */
-const JSON_NAMES = new NameTable();
 
 /** The values of `json-to-xml`'s `duplicates` option. */
 const DUPLICATE_CHOICES = ['reject', 'use-first', 'retain'] as const;
 
-/** How the XML representation is written: the duplicates rule, and whether strings may hold escapes. */
-interface XmlWriting {
-  readonly builder: TreeBuilder;
-  readonly duplicates: (typeof DUPLICATE_CHOICES)[number];
-  readonly escaped: boolean;
-}
+/** Writes the XML representation of JSON (F&O §17.5.2). */
+class JsonTreeWriter extends ResultTreeWriter {
+  readonly #duplicates: (typeof DUPLICATE_CHOICES)[number];
+  /** Whether strings may hold escapes, which are then marked as escaped. */
+  readonly #preservesEscapes: boolean;
 
-/** Adds an attribute in no namespace. */
-function addAttribute(writing: XmlWriting, name: string, value: string): void {
-  writing.builder.attribute(writing.builder.names.code(name, ''), value, AttributeFlag.NONE);
-}
+  constructor(duplicates: (typeof DUPLICATE_CHOICES)[number], preservesEscapes: boolean) {
+    super();
+    this.#duplicates = duplicates;
+    this.#preservesEscapes = preservesEscapes;
+  }
 
-/** An object's members, as the duplicates rule keeps them: all, the first of each key, or FOJS0003 for any key twice. */
-function keptEntries(entries: readonly JsonEntry[], writing: XmlWriting): readonly JsonEntry[] {
-  if (writing.duplicates === 'retain') return entries;
-  const seen = new Set<string>();
-  return entries.filter((entry) => {
-    if (!seen.has(entry.key)) {
-      seen.add(entry.key);
-      return true;
+  /** A JSON value as a document, with a base URI if there is one. */
+  write(value: JsonValue, baseURI: string | undefined): XdmValue {
+    this.builder.startDocument(null);
+    if (baseURI !== undefined) this.builder.setBaseURI(ROOT_NODE, baseURI);
+    this.startRootElement(elementName(value));
+    this.#writeContent(value);
+    this.builder.endElement();
+    this.builder.endDocument();
+    return this.finish();
+  }
+
+  /** Writes what is inside a value's element: members, or text, none for null. */
+  #writeContent(value: JsonValue): void {
+    if (value.kind === 'object') {
+      for (const entry of this.#applyDuplicatesRule(value.entries)) this.#writeMember(entry.value, entry.key);
+    } else if (value.kind === 'array') {
+      for (const member of value.members) this.#writeMember(member, undefined);
+    } else if (value.kind !== 'null') {
+      if (value.kind === 'string') this.#markEscapes('escaped', value.text);
+      this.builder.text(value.text);
     }
-    if (writing.duplicates === 'reject')
-      dynamicError(XPathErrorCode.DUPLICATE_JSON_KEY, `The JSON object gives the key "${entry.key}" twice`);
-    return false;
-  });
-}
-
-/**
- * Writes one JSON value as an element of the XML representation (F&O §17.5.2), with its key when
- * it is in an object; the outermost element declares the namespace.
- */
-function writeValue(value: JsonValue, key: string | undefined, writing: XmlWriting): void {
-  const builder = writing.builder;
-  const outermost = builder.current === ROOT_NODE;
-  builder.startElement(builder.names.code(elementName(value), FN_NAMESPACE));
-  if (outermost) builder.namespace('', FN_NAMESPACE);
-  if (key !== undefined) {
-    addAttribute(writing, 'key', key);
-    if (writing.escaped && key.includes('\\')) addAttribute(writing, 'escaped-key', 'true');
   }
-  writeContent(value, writing);
-  builder.endElement();
-}
 
-/** The local name of the element a JSON value is written as. */
-function elementName(value: JsonValue): string {
-  return value.kind === 'object' ? 'map' : value.kind;
-}
+  /** Writes a member of an object, with its key, or of an array, as an element. */
+  #writeMember(value: JsonValue, key: string | undefined): void {
+    this.startElement(elementName(value));
+    if (key !== undefined) {
+      this.attribute('key', key);
+      this.#markEscapes('escaped-key', key);
+    }
+    this.#writeContent(value);
+    this.builder.endElement();
+  }
 
-/** Writes what is inside a value's element: members, or text, none for null. */
-function writeContent(value: JsonValue, writing: XmlWriting): void {
-  if (value.kind === 'object') {
-    for (const entry of keptEntries(value.entries, writing)) writeValue(entry.value, entry.key, writing);
-  } else if (value.kind === 'array') {
-    for (const member of value.members) writeValue(member, undefined, writing);
-  } else if (value.kind === 'string') {
-    if (writing.escaped && value.text.includes('\\')) addAttribute(writing, 'escaped', 'true');
-    writing.builder.text(value.text);
-  } else if (value.kind !== 'null') {
-    writing.builder.text(value.kind === 'boolean' ? String(value.value) : value.text);
+  /** Adds the attribute that says a text holds escapes, when it does. */
+  #markEscapes(name: string, text: string): void {
+    if (this.#preservesEscapes && text.includes('\\')) this.attribute(name, 'true');
+  }
+
+  /** An object's members, as the duplicates rule keeps them: all, the first of each key, or FOJS0003 for any key twice. */
+  #applyDuplicatesRule(entries: readonly JsonEntry[]): Iterable<JsonEntry> {
+    if (this.#duplicates === 'retain') return entries;
+    const byKey = new Map<string, JsonEntry>();
+    for (const entry of entries) {
+      if (!byKey.has(entry.key)) byKey.set(entry.key, entry);
+      else if (this.#duplicates === 'reject')
+        dynamicError(XPathErrorCode.DUPLICATE_JSON_KEY, `The JSON object gives the key "${entry.key}" twice`);
+    }
+    return byKey.values();
   }
 }
 
-/** `fn:json-to-xml`, with and without options: JSON text as a document holding its XML representation, with the static base URI; the empty sequence for none. */
-function jsonToXml(text: string | undefined, options: XdmMap, context: CallContext): XdmValue {
-  if (text === undefined) return EMPTY_SEQUENCE;
+/** The name of a value's element: its kind, or `map` for an object. */
+function elementName({ kind }: JsonValue): string {
+  return kind === 'object' ? 'map' : kind;
+}
+
+/** JSON text as a document holding its XML representation, with a base URI. */
+function jsonToXml(text: string, options: XdmMap, baseURI: string | undefined): XdmValue {
   const duplicates = choiceOption(options, 'duplicates', DUPLICATE_CHOICES, 'retain');
   if (booleanOption(options, 'validate', false))
     return dynamicError(
       XPathErrorCode.JSON_VALIDATION_UNSUPPORTED,
       'Validating the XML representation of JSON needs a schema'
     );
-  const escaped = booleanOption(options, 'escape', false);
-  const json = readJson(text, options);
-  // The tree starts at its least and grows as needed, as nodes per character of JSON vary widely.
-  const builder = new TreeBuilder({ names: JSON_NAMES, expectedNodes: 0 });
-  builder.startDocument(null);
-  const baseURI = context.environment.staticContext.baseURI;
-  if (baseURI !== undefined) builder.setBaseURI(ROOT_NODE, baseURI);
-  writeValue(json, undefined, { builder, duplicates, escaped });
-  builder.endDocument();
-  return [XdmNode.of(builder.finish(), ROOT_NODE)];
+  const writer = new JsonTreeWriter(duplicates, booleanOption(options, 'escape', false));
+  return writer.write(readJson(text, options), baseURI);
 }
 
-export const JSON_TO_XML_FUNCTIONS: readonly FunctionDefinition[] = defineWithOptions(
-  'fn:json-to-xml($json-text as xs:string?) as document-node()?',
-  ([text], options, context) => jsonToXml(optionalString(text), options, context)
-);
+/** `fn:json-to-xml`: JSON text as a document with the static base URI; the empty sequence for none. */
+export const JSON_TO_XML_FUNCTIONS: readonly FunctionDefinition[] = [
+  definePreparedFunction(
+    'fn:json-to-xml($json-text as xs:string?, $options? as map(*)) as document-node()?',
+    ({ baseURI }) => propagatingEmpty((text: string, [, options]) => jsonToXml(text, optionsArgument(options), baseURI))
+  ),
+];

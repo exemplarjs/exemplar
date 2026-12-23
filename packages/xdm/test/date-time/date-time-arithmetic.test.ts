@@ -1,12 +1,10 @@
-import { codeOf, decimal } from '@test/helpers/values';
+import { codeOf, decimal, value } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
 import { addSeconds } from '@/date-time/date-time-arithmetic';
 import { MAX_YEAR } from '@/date-time/gregorian';
 import {
   type ArithmeticOperator,
   atomicArithmetic,
-  type AtomicType,
-  castAs,
   Decimal,
   Duration,
   XdmAtomicValue,
@@ -20,8 +18,6 @@ const MINUS_FIVE_HOURS = -300;
 /** The most months a duration can have. */
 const MAX_MONTHS = Number.MAX_SAFE_INTEGER;
 
-/** A value of a type from its lexical form. */
-const value = (type: AtomicType, text: string): XdmAtomicValue => castAs(XdmAtomicValue.string(text), type);
 const date = (text: string): XdmAtomicValue => value(XS.date, text);
 const dateTime = (text: string): XdmAtomicValue => value(XS.dateTime, text);
 const time = (text: string): XdmAtomicValue => value(XS.time, text);
@@ -111,6 +107,10 @@ describe('atomicArithmetic scaling durations by numbers (F&O §8.4 examples)', (
 
   it('raises FODT0002 for more months than the safe integers hold', () => {
     expect(failure('*', yearMonth('P1Y'), double(1e300))).toBe('FODT0002');
+  });
+
+  it('raises FODT0002 for a day-time duration scaled beyond its range', () => {
+    expect(codeOf(() => apply('*', dayTime('P1D'), double(1e300)))).toBe('FODT0002');
   });
 
   it('raises XPTY0004 for xs:duration, a number divided by a duration, or a number added', () => {
@@ -224,11 +224,5 @@ describe('addSeconds', () => {
     const start = XMLGregorianCalendar.parse('2024-12-31T23:59:59.5+14:00', XS.dateTime);
     expect(addSeconds(start, decimal('0.5').value as Decimal).toString()).toBe('2025-01-01T00:00:00+14:00');
     expect(addSeconds(start, Decimal.of(-86_400n * 366n)).toString()).toBe('2023-12-31T23:59:59.5+14:00');
-  });
-});
-
-describe('atomicArithmetic, found in review', () => {
-  it('raises FODT0002 for a day-time duration scaled beyond its range', () => {
-    expect(codeOf(() => apply('*', dayTime('P1D'), double(1e300)))).toBe('FODT0002');
   });
 });

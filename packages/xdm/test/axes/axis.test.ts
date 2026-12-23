@@ -1,7 +1,6 @@
 import { parse } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
 import {
-  anyAttributeMatches,
   attributeNameCode,
   attributePasses,
   ChildIterator,
@@ -21,6 +20,7 @@ import {
   type NodeIterator,
   NodeKind,
   nodesAfter,
+  type NodeTest,
 } from '@/index';
 
 /** The node numbers an iterator gives. */
@@ -33,6 +33,79 @@ function numbers(iterator: NodeIterator): number[] {
 
 // 0 document, 1 a, 2 b, 3 "one", 4 c, 5 d, 6 "two", 7 e, 8 <?p?>, 9 f
 const tree = parse('<a><b>one</b><c><d>two</d><e/></c><?p x?><f/></a>').tree;
+
+// A document large enough for name steps to read the elements collected by name: sections of paragraphs and notes,
+// a processing instruction named as an element is, and the same local name in a namespace.
+const sections = Array.from(
+  { length: 30 },
+  (_, n) => `<section><para>${n}</para><?para x?><note><para/><x:para xmlns:x="urn:x"/></note></section>`
+).join('');
+const book = parse(`<book>${sections}<para/></book>`).tree;
+
+/** The nodes from `start` up to `limit` that pass a test, found by asking each. */
+function passing(start: number, limit: number, test: { kind: number; name: number }): number[] {
+  const found: number[] = [];
+  for (let node = start; node < limit; node++) if (passes(book, node, test)) found.push(node);
+  return found;
+}
+
+describe('name steps over a tree walked often', () => {
+  const para = { kind: NodeKind.ELEMENT, name: book.names.lookup('', 'para') };
+  const note = { kind: NodeKind.ELEMENT, name: book.names.lookup('', 'note') };
+  const prefixed = { kind: NodeKind.ELEMENT, name: book.names.lookup('urn:x', 'para') };
+  const absent = { kind: NodeKind.ELEMENT, name: book.names.lookup('', 'section') + 1000 };
+  const thirdSection = numbers(axisIterator(book, 0, Axis.DESCENDANT, note))[2] as number;
+  const origins = [0, 1, 2, thirdSection - 1, thirdSection, book.size - 2];
+
+  it('gives the same elements once they are read from the list by name as when each node is asked', () => {
+    // The first rounds walk the tree; later ones read the list, which the walks of the first have paid for.
+    for (let round = 0; round < 6; round++) {
+      for (const test of [para, note, prefixed, absent]) {
+        for (const origin of origins) {
+          const end = book.end(origin);
+          expect(numbers(axisIterator(book, origin, Axis.DESCENDANT, test))).toEqual(passing(origin + 1, end, test));
+          expect(numbers(axisIterator(book, origin, Axis.DESCENDANT_OR_SELF, test))).toEqual(
+            passing(origin, end, test)
+          );
+          expect(numbers(axisIterator(book, origin, Axis.FOLLOWING, test))).toEqual(passing(end, book.size, test));
+          expect(numbers(nodesAfter(book, origin, test))).toEqual(passing(origin + 1, book.size, test));
+        }
+      }
+    }
+  });
+
+  it('collects the elements by name only once steps have walked the tree several times over', () => {
+    const fresh = parse(`<book>${sections}</book>`).tree;
+    const name = fresh.names.lookup('', 'para');
+    expect(fresh.findElementsBetween(name, 0, fresh.size)).toBeUndefined();
+    expect(fresh.findElementsBetween(name, 0, fresh.size * 2)).toBeUndefined();
+    expect(fresh.findElementsBetween(name, 0, fresh.size)).toEqual(fresh.findElementsByName(name));
+    // Once collected, a walk long enough to be worth a search is a view: here, everything from the second section on.
+    const second = numbers(axisIterator(fresh, 1, Axis.CHILD))[1] as number;
+    const within = fresh.findElementsBetween(name, second, fresh.size);
+    const expected = fresh.findElementsByName(name).filter((node) => node >= second);
+    expect([...(within as Int32Array)]).toEqual([...expected]);
+    expect(fresh.findElementsBetween(name, second, second + 2)).toBeUndefined();
+  });
+
+  it('counts the elements left in a view without stepping through them', () => {
+    for (let round = 0; round < 6; round++) numbers(axisIterator(book, 0, Axis.DESCENDANT, para));
+    const paras = axisIterator(book, 0, Axis.DESCENDANT, para);
+    const all = passing(1, book.size, para);
+    expect(paras.next()).toBe(all[0]);
+    expect(paras.count?.()).toBe(all.length - 1);
+    expect(paras.next()).toBe(NO_NODE);
+    // A walk knows no count until it has stepped through its nodes.
+    expect(axisIterator(book, 0, Axis.DESCENDANT, { kind: NodeKind.TEXT, name: ANY_NAME }).count).toBeUndefined();
+  });
+
+  it('walks the tree for processing-instruction and any-kind tests of the name', () => {
+    const instruction = { kind: NodeKind.PROCESSING_INSTRUCTION, name: para.name };
+    const any = { kind: ANY_KIND, name: para.name };
+    expect(numbers(axisIterator(book, 0, Axis.DESCENDANT, instruction))).toHaveLength(30);
+    expect(numbers(axisIterator(book, 0, Axis.DESCENDANT, any))).toEqual(passing(1, book.size, any));
+  });
+});
 
 describe('axisIterator', () => {
   it('walks the forward axes in document order', () => {
@@ -165,7 +238,7 @@ describe('nameCodeOf and attributeNameCode', () => {
   });
 });
 
-describe('anyAttributeMatches and countAttributesMatching', () => {
+describe('countAttributesMatching', () => {
   // Attributes 0 a:x, 1 y, 2 b:x: a name two codes share, and a name with one.
   const runs = parse('<r xmlns:a="urn:x" xmlns:b="urn:x"><s a:x="1" y="3"/><s b:x="2"/></r>').tree;
   const x = { kind: NodeKind.ATTRIBUTE, name: runs.names.lookup('urn:x', 'x') };
@@ -173,17 +246,12 @@ describe('anyAttributeMatches and countAttributesMatching', () => {
   const any = { kind: NodeKind.ATTRIBUTE, name: ANY_NAME };
   const none = { kind: NodeKind.ATTRIBUTE, name: NO_NAME };
 
-  it('find and count the attributes of a run that pass a test, by name code', () => {
-    expect([x, y, any, none].map((test) => anyAttributeMatches(runs, 0, 3, test))).toEqual([true, true, true, false]);
-    expect([x, y, any, none].map((test) => anyAttributeMatches(runs, 2, 3, test))).toEqual([true, false, true, false]);
-    expect([x, y, any].map((test) => countAttributesMatching(runs, 0, 3, test))).toEqual([2, 1, 3]);
-    expect(countAttributesMatching(runs, 2, 3, y)).toBe(0);
-    expect(anyAttributeMatches(runs, 1, 2, x)).toBe(false);
-  });
-
-  it('take the code when it is already known', () => {
-    expect(anyAttributeMatches(runs, 0, 3, y, attributeNameCode(runs, y))).toBe(true);
-    expect(countAttributesMatching(runs, 0, 3, x, SEVERAL_CODES)).toBe(2);
+  it('counts the attributes of a run that pass a test, by name code', () => {
+    const count = (first: number, limit: number, test: NodeTest) =>
+      countAttributesMatching(runs, first, limit, test, attributeNameCode(runs, test));
+    expect([x, y, any, none].map((test) => count(0, 3, test))).toEqual([2, 1, 3, 0]);
+    expect([x, y, any, none].map((test) => count(2, 3, test))).toEqual([1, 0, 1, 0]);
+    expect(count(1, 2, x)).toBe(0);
   });
 });
 

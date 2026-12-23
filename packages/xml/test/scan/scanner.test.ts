@@ -3,7 +3,7 @@ import { canonical, errorOf, parseEveryWay } from '@test/helpers/parse';
 import { describe, expect, it, vi } from 'vitest';
 import { TABLES_REPLACEMENT_TEXT, TABLES_XML_10, TABLES_XML_11 } from '@/scan/classes';
 import {
-  holdsAt,
+  matchesAt,
   MORE,
   sameSpan,
   scanAttributeValue,
@@ -49,25 +49,25 @@ describe('ScanError', () => {
 
 describe('span comparison', () => {
   it('compares short and long strings at a position', () => {
-    expect(holdsAt('xxabc', 2, 'abc')).toBe(true);
-    expect(holdsAt('xxabd', 2, 'abc')).toBe(false);
+    expect(matchesAt('xxabc', 2, 'abc')).toBe(true);
+    expect(matchesAt('xxabd', 2, 'abc')).toBe(false);
     const long = 'http://www.w3.org/2000/xmlns/';
-    expect(holdsAt(` ${long}`, 1, long)).toBe(true);
-    expect(holdsAt(` ${long.slice(0, -1)}x`, 1, long)).toBe(false);
-    expect(holdsAt(` x${long.slice(1)}`, 1, long)).toBe(false);
-    expect(holdsAt(long.slice(0, -1), 0, long)).toBe(false);
-    expect(holdsAt('ab', 1, 'bc')).toBe(false);
-    expect(holdsAt('ab', 1, '')).toBe(true);
+    expect(matchesAt(` ${long}`, 1, long)).toBe(true);
+    expect(matchesAt(` ${long.slice(0, -1)}x`, 1, long)).toBe(false);
+    expect(matchesAt(` x${long.slice(1)}`, 1, long)).toBe(false);
+    expect(matchesAt(long.slice(0, -1), 0, long)).toBe(false);
+    expect(matchesAt('ab', 1, 'bc')).toBe(false);
+    expect(matchesAt('ab', 1, '')).toBe(true);
   });
 
   it('rejects a long string by its last character without slicing', () => {
     const long = 'http://www.w3.org/2000/xmlns/';
     const text = ` ${long.slice(0, -1)}x`;
     const slice = vi.spyOn(String.prototype, 'slice');
-    const held = holdsAt(text, 1, long);
+    const matched = matchesAt(text, 1, long);
     const slices = slice.mock.calls.length;
     slice.mockRestore();
-    expect([held, slices]).toEqual([false, 0]);
+    expect([matched, slices]).toEqual([false, 0]);
   });
 
   it('compares two spans of one buffer', () => {
@@ -103,7 +103,7 @@ describe('scanning character data', () => {
     expect(scanText(state('a]]'), 0)).toBe(3);
   });
 
-  it('waits for more text after ] or ]] at the end of the buffer', () => {
+  it('returns MORE after ] or ]] at the end of the buffer', () => {
     expect(scanText(state('a]', { final: false }), 0)).toBe(MORE);
     expect(scanText(state('a]]', { final: false }), 0)).toBe(MORE);
   });
@@ -120,7 +120,7 @@ describe('scanning character data', () => {
     expect(failure(() => scanText(state(`ab${bad}`), 0))).toBe('WF_INVALID_CHARACTER @2');
   });
 
-  it('takes a surrogate pair as one character, and waits for the low half at the end of the buffer', () => {
+  it('takes a surrogate pair as one character, and returns MORE for a high half at the end of the buffer', () => {
     expect(scanText(state('𝄞<'), 0)).toBe(2);
     expect(scanText(state('a\uD834', { final: false }), 0)).toBe(MORE);
     expect(failure(() => scanText(state('a\uD834'), 0))).toBe('WF_INVALID_CHARACTER @1');
@@ -242,7 +242,7 @@ describe('scanning names (§2.3 [5])', () => {
     expect(name('a\uDC00')[0]).toBe(1);
   });
 
-  it('waits for more text when a name may go on past the buffer', () => {
+  it('returns MORE when a name may go on past the buffer', () => {
     expect(name('abc', false)[0]).toBe(MORE);
     expect(name('', false)[0]).toBe(MORE);
     expect(name('\uD800', false)[0]).toBe(MORE);

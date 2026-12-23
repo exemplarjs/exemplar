@@ -467,6 +467,9 @@ importers:
       '@exemplarjs/build-config':
         specifier: workspace:*
         version: link:../../support/build-config
+      '@exemplarjs/test-support':
+        specifier: workspace:*
+        version: link:../../support/test-support
       '@exemplarjs/writer':
         specifier: workspace:*
         version: link:../writer
@@ -482,6 +485,27 @@ importers:
       rolldown:
         specifier: 'catalog:'
         version: 1.5.0
+
+  packages/xslt:
+    devDependencies:
+      '@exemplarjs/build-config':
+        specifier: workspace:*
+        version: link:../../support/build-config
+      '@exemplarjs/test-support':
+        specifier: workspace:*
+        version: link:../../support/test-support
+      '@exemplarjs/writer':
+        specifier: workspace:*
+        version: link:../writer
+      '@exemplarjs/xdm':
+        specifier: workspace:*
+        version: link:../xdm
+      '@exemplarjs/xml':
+        specifier: workspace:*
+        version: link:../xml
+      '@exemplarjs/xpath':
+        specifier: workspace:*
+        version: link:../xpath
 
   support/build-config:
     devDependencies:

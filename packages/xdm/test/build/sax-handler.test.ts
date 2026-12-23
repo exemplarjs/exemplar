@@ -68,6 +68,20 @@ describe('XdmBuildingHandler', () => {
     expect([item.baseURI, instruction.baseURI]).toEqual(['file:///docs/sub/e.xml', 'file:///docs/sub/e.xml']);
   });
 
+  it('gives the elements of an external entity no base URI when there is no locator', () => {
+    const handler = new XdmDocumentBuilder().createSAXHandler();
+    handler.startDocument();
+    handler.externalEntityDecl('e');
+    handler.startElement('', 'r', 'r', NONE);
+    handler.startEntity('e');
+    handler.startElement('', 'a', 'a', NONE);
+    handler.endElement('', 'a', 'a');
+    handler.endEntity();
+    handler.endElement('', 'r', 'r');
+    handler.endDocument();
+    expect(handler.document.children()[0]?.children()[0]?.baseURI).toBeNull();
+  });
+
   it('builds what a filter passes on, declaring a prefix it moves an element into', () => {
     class IntoNamespace extends XMLFilterImpl {
       override startElement(_uri: string, localName: string, _qName: string, attributes: Attributes): void {
@@ -153,24 +167,17 @@ describe('XdmBuildingHandler', () => {
     ).toMatchObject({ code: 'NS_QNAME' });
   });
 
-  it('reports where a failure is when its locator has no system id', () => {
+  it.each([
+    ['with no system id', undefined, {}],
+    ['with a system id', 'file:///x.xml', { systemId: 'file:///x.xml' }],
+  ])('reports where a failure is when it has a locator %s', (_, systemId, where) => {
     expect(
       events((h) => {
-        h.setDocumentLocator({ lineNumber: 2, columnNumber: 5, systemId: undefined, xmlVersion: '1.0' });
+        h.setDocumentLocator({ lineNumber: 2, columnNumber: 5, systemId, xmlVersion: '1.0' });
         h.startDocument();
         h.endDocument();
       })
-    ).toMatchObject({ code: 'WF_EMPTY_DOCUMENT', line: 2, column: 5 });
-  });
-
-  it('reports where a failure is when it has a locator', () => {
-    expect(
-      events((h) => {
-        h.setDocumentLocator({ lineNumber: 2, columnNumber: 5, systemId: 'file:///x.xml', xmlVersion: '1.0' });
-        h.startDocument();
-        h.endDocument();
-      })
-    ).toMatchObject({ code: 'WF_EMPTY_DOCUMENT', line: 2, column: 5, systemId: 'file:///x.xml' });
+    ).toMatchObject({ code: 'WF_EMPTY_DOCUMENT', line: 2, column: 5, ...where });
   });
 
   it('passes over whitespace outside the root', () => {
@@ -184,7 +191,9 @@ describe('XdmBuildingHandler', () => {
   });
 
   it('refuses events without namespaces, events before startDocument, and its document before endDocument', () => {
-    expect(viaSAXError('<a/>', new XMLInputFactory({ namespaceAware: false }))).toBeInstanceOf(InvalidArgumentError);
+    expect(() => viaSAX('<a/>', undefined, new XMLInputFactory({ namespaceAware: false }))).toThrow(
+      InvalidArgumentError
+    );
     expect(events((h) => h.startElement('', 'a', 'a', NONE))).toBeInstanceOf(IllegalStateError);
     expect(
       events((h) => {
@@ -194,16 +203,6 @@ describe('XdmBuildingHandler', () => {
     ).toBeInstanceOf(Error);
   });
 });
-
-/** The error building from SAX events throws. */
-function viaSAXError(xml: string, factory: XMLInputFactory): unknown {
-  try {
-    viaSAX(xml, undefined, factory);
-  } catch (error) {
-    return error;
-  }
-  return undefined;
-}
 
 describe('XdmDocumentBuilder.build: from event objects', () => {
   const events = new XMLEventFactory();

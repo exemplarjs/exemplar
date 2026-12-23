@@ -1,11 +1,10 @@
-import { isArray, XdmArray, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
+import { EMPTY_SEQUENCE, isArray, XdmArray, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
+import { arrayOfValues, itemsOf, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { integerResult, numberArgument, onlyItem } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
-import { applyToEach, applyToPairs, fold, keepWhere } from '@/functions/higher-order/higher-order-functions';
-import { defineSorts } from '@/functions/higher-order/sort-keys';
-import { defineFunction, defineWithLast } from '@/functions/signatures';
-import { after } from '@/runtime/awaitable';
+import { defineListFunctions } from '@/functions/higher-order/higher-order-functions';
+import { defineFunction } from '@/functions/signatures';
 import { callFunction, outsideArray } from '@/runtime/function-items';
 
 /** A position checked to be from 1 to `last`, the array's size or one past it; FOAY0001 otherwise. */
@@ -17,7 +16,7 @@ function checkedPosition(array: XdmArray, value: XdmValue | undefined, last: num
 
 /** An array as one value: the array itself as its only item. */
 function arrayResult(members: readonly XdmValue[]): XdmValue {
-  return [XdmArray.of(members)];
+  return new SingletonSequence(arrayOfValues(members));
 }
 
 /** The members of an argument of type `array(*)`. */
@@ -37,7 +36,9 @@ function subarray(array: XdmArray, startValue: XdmValue | undefined, lengthValue
 
 /** `array:remove`: the array without the members at some positions; FOAY0001 for a position outside it. */
 function remove(array: XdmArray, positions: XdmValue): XdmValue {
-  const removed = new Set(positions.map((position) => checkedPosition(array, [position], array.size)));
+  const removed = new Set(
+    itemsOf(positions).map((position) => checkedPosition(array, new SingletonSequence(position), array.size))
+  );
   return arrayResult(array.members.filter((_, index) => !removed.has(index + 1)));
 }
 
@@ -48,9 +49,19 @@ function headOrTail(array: XdmArray, part: 'head' | 'tail'): XdmValue {
   return part === 'head' ? (array.members[0] as XdmValue) : arrayResult(array.members.slice(1));
 }
 
+/** Adds the items to a list, with every array replaced by its members, flattened in turn. */
+function flattenInto(items: XdmValue, flattened: XdmItem[]): void {
+  for (const item of itemsOf(items)) {
+    if (isArray(item)) for (const member of item.members) flattenInto(member, flattened);
+    else flattened.push(item);
+  }
+}
+
 /** `array:flatten`: the items, with every array replaced by its members, flattened in turn. */
-export function flatten(items: XdmValue): XdmItem[] {
-  return items.flatMap((item) => (isArray(item) ? item.members.flatMap((member) => flatten(member)) : [item]));
+export function flatten(items: XdmValue): XdmValue {
+  const flattened: XdmItem[] = [];
+  flattenInto(items, flattened);
+  return sequenceOf(flattened);
 }
 
 /** The functions on arrays (F&O §17.3), in the `array` namespace. */
@@ -63,25 +74,26 @@ export const ARRAY_FUNCTIONS: readonly FunctionDefinition[] = [
   ),
   defineFunction(
     'array:put($array as array(*), $position as xs:integer, $member as item()*) as array(*)',
-    ([array, position, member = []]) => {
+    ([array, position, member = EMPTY_SEQUENCE]) => {
       const target = onlyItem<XdmArray>(array);
       return arrayResult(target.members.with(checkedPosition(target, position, target.size) - 1, member));
     }
   ),
-  defineFunction('array:append($array as array(*), $appendage as item()*) as array(*)', ([array, appendage = []]) =>
-    arrayResult([...membersOf(array), appendage])
+  defineFunction(
+    'array:append($array as array(*), $appendage as item()*) as array(*)',
+    ([array, appendage = EMPTY_SEQUENCE]) => arrayResult([...membersOf(array), appendage])
   ),
-  ...defineWithLast(
-    'array:subarray($array as array(*), $start as xs:integer) as array(*)',
-    '$length as xs:integer',
-    ([array, start], length) => subarray(onlyItem(array), start, length)
+  defineFunction(
+    'array:subarray($array as array(*), $start as xs:integer, $length? as xs:integer) as array(*)',
+    ([array, start, length]) => subarray(onlyItem(array), start, length)
   ),
-  defineFunction('array:remove($array as array(*), $positions as xs:integer*) as array(*)', ([array, positions = []]) =>
-    remove(onlyItem(array), positions)
+  defineFunction(
+    'array:remove($array as array(*), $positions as xs:integer*) as array(*)',
+    ([array, positions = EMPTY_SEQUENCE]) => remove(onlyItem(array), positions)
   ),
   defineFunction(
     'array:insert-before($array as array(*), $position as xs:integer, $member as item()*) as array(*)',
-    ([array, position, member = []]) => {
+    ([array, position, member = EMPTY_SEQUENCE]) => {
       const target = onlyItem<XdmArray>(array);
       return arrayResult(target.members.toSpliced(checkedPosition(target, position, target.size + 1) - 1, 0, member));
     }
@@ -91,34 +103,15 @@ export const ARRAY_FUNCTIONS: readonly FunctionDefinition[] = [
   defineFunction('array:reverse($array as array(*)) as array(*)', ([array]) =>
     arrayResult(membersOf(array).toReversed())
   ),
-  defineFunction('array:join($arrays as array(*)*) as array(*)', ([arrays = []]) =>
-    arrayResult((arrays as readonly XdmArray[]).flatMap((array) => array.members))
+  defineFunction('array:join($arrays as array(*)*) as array(*)', ([arrays = EMPTY_SEQUENCE]) =>
+    arrayResult(itemsOf(arrays as XdmValue<XdmArray>).flatMap((array) => array.members))
   ),
-  defineFunction(
-    'array:for-each($array as array(*), $action as function(item()*) as item()*) as array(*)',
-    ([array, action]) => after(applyToEach(membersOf(array), onlyItem(action)), arrayResult)
-  ),
-  defineFunction(
-    'array:filter($array as array(*), $function as function(item()*) as xs:boolean) as array(*)',
-    ([array, predicate]) => after(keepWhere(membersOf(array), onlyItem(predicate)), arrayResult)
-  ),
-  defineFunction(
-    'array:fold-left($array as array(*), $zero as item()*, $function as function(item()*, item()*) as item()*) as item()*',
-    ([array, zero = [], action]) => fold(membersOf(array), zero, onlyItem(action), 'left')
-  ),
-  defineFunction(
-    'array:fold-right($array as array(*), $zero as item()*, $function as function(item()*, item()*) as item()*) as item()*',
-    ([array, zero = [], action]) => fold(membersOf(array), zero, onlyItem(action), 'right')
-  ),
-  defineFunction(
-    'array:for-each-pair($array1 as array(*), $array2 as array(*), $function as function(item()*, item()*) as item()*) as array(*)',
-    ([first, second, action]) => after(applyToPairs(membersOf(first), membersOf(second), onlyItem(action)), arrayResult)
-  ),
-  ...defineSorts(
-    'array:sort($array as array(*)) as array(*)',
-    'function(item()*) as xs:anyAtomicType*',
-    membersOf,
-    arrayResult
-  ),
-  defineFunction('array:flatten($input as item()*) as item()*', ([items = []]) => flatten(items)),
+  ...defineListFunctions({
+    prefix: 'array',
+    list: 'array(*)',
+    value: 'item()*',
+    valuesOf: membersOf,
+    listOf: arrayResult,
+  }),
+  defineFunction('array:flatten($input as item()*) as item()*', ([items = EMPTY_SEQUENCE]) => flatten(items)),
 ];

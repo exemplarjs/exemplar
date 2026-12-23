@@ -395,7 +395,7 @@ describe('SAXParser.parseAsync', () => {
     expect(out).toEqual(['startElement(, a, a, [])']);
   });
 
-  it('waits for a resolver that answers with a promise', async () => {
+  it('awaits a resolver that answers with a promise', async () => {
     const resolver: EntityResolver = { resolveEntity: () => Promise.resolve({ text: '<b>later</b>' }) };
     const factory = new XMLInputFactory({ entityResolver: resolver, accessExternalEntities: 'all' });
     const { handler, calls: out } = recorder(['startElement', 'characters', 'startEntity', 'endEntity']);

@@ -210,7 +210,7 @@ export class LineCounter {
     if (recordedStarts !== undefined && sawLoneCr) {
       const firstAdded = recordedStarts.length - (line - fromLine);
       const added = recordedStarts.slice(firstAdded).toSorted((a, b) => a - b);
-      recordedStarts.splice(firstAdded, added.length, ...added);
+      for (const [index, start] of added.entries()) recordedStarts[firstAdded + index] = start;
     }
     this.#countedLine = line;
     this.#countedLineStart = lineStart;

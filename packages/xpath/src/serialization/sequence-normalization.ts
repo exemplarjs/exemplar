@@ -4,11 +4,11 @@ import { flatten } from '@/functions/arrays/array-functions';
 import { stringValueOf } from '@/runtime/plain-values';
 
 /** A part of a normalized sequence, in order: a node to write, or text. */
-export type OutputPart = XdmNode | string;
+export type NormalizedItem = XdmNode | string;
 
 /** Raises SENR0001 for an item the XML and text methods cannot write. */
-function notSerializable(what: string): never {
-  return dynamicError(XPathErrorCode.NOT_SERIALIZABLE, `${what} cannot be serialized by the XML or text method`);
+function notSerializable(itemKind: string): never {
+  return dynamicError(XPathErrorCode.NOT_SERIALIZABLE, `${itemKind} cannot be serialized by the XML or text method`);
 }
 
 /**
@@ -17,25 +17,28 @@ function notSerializable(what: string): never {
  * separator between every item, and documents as their children; SENR0001 for attributes,
  * namespaces, maps and functions.
  */
-export function normalizedSequence(value: XdmValue, itemSeparator: string | undefined): OutputPart[] {
-  const parts: OutputPart[] = [];
+export function normalizedSequence(value: XdmValue, itemSeparator: string | undefined): NormalizedItem[] {
+  const normalized: NormalizedItem[] = [];
   let previousAtomic = false;
-  for (const [index, item] of flatten(value).entries()) {
-    if (itemSeparator !== undefined && index > 0) parts.push(itemSeparator);
+  const items = flatten(value);
+  for (let index = 0; index < items.length; index++) {
+    const item = items.at(index) as XdmItem;
+    if (itemSeparator !== undefined && index > 0) normalized.push(itemSeparator);
     if (isAtomicValue(item)) {
-      if (itemSeparator === undefined && previousAtomic) parts.push(' ');
-      parts.push(stringValueOf(item));
+      if (itemSeparator === undefined && previousAtomic) normalized.push(' ');
+      normalized.push(stringValueOf(item));
       previousAtomic = true;
       continue;
     }
     previousAtomic = false;
-    parts.push(...nodeParts(item));
+    // One by one: a document's children could be more than a call takes as arguments.
+    for (const node of normalizedNodes(item)) normalized.push(node);
   }
-  return parts;
+  return normalized;
 }
 
 /** The parts a node or function item gives: a document's children, or the node; SENR0001 for those the methods cannot write. */
-function nodeParts(item: XdmItem): readonly XdmNode[] {
+function normalizedNodes(item: XdmItem): readonly XdmNode[] {
   if (!isNode(item)) return notSerializable('A map or function item');
   if (item.kind === NodeKind.ATTRIBUTE) return notSerializable('An attribute node');
   if (item.kind === NodeKind.NAMESPACE) return notSerializable('A namespace node');

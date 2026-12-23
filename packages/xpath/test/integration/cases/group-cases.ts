@@ -91,6 +91,18 @@ export const GROUP_CASES: Cases = {
       String.raw`analyze-string('a1b22', '\d+')/* ! (local-name() || '=' || .), analyze-string('A1', '[a-z]', 'i')/fn:match/string()`,
       ['xs:string non-match=a', 'xs:string match=1', 'xs:string non-match=b', 'xs:string match=22', 'xs:string A'],
     ],
+    [
+      // The last two code points of planes 15 and 16 are in Unicode's blocks, not in the one XSD named (XSD 1.1 Part 2 §G.4.2.3).
+      String.raw`(57344, 983040, 1048573, 1048574, 1114109, 1114110) ! matches(codepoints-to-string(.), '\p{IsPrivateUse}')`,
+      [
+        'xs:boolean true',
+        'xs:boolean true',
+        'xs:boolean true',
+        'xs:boolean false',
+        'xs:boolean true',
+        'xs:boolean false',
+      ],
+    ],
     ["matches('a', '(')", { code: 'FORX0002' }],
     ["matches('a', 'a', 'k')", { code: 'FORX0001' }],
     ["replace('a', '', 'b')", { code: 'FORX0003' }],

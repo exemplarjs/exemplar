@@ -13,23 +13,17 @@ import {
   XS,
 } from '@exemplarjs/xdm';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { escapeCharacter, joinedJSON, type Layout, quotedJSON } from '@/functions/json/json-strings';
+import { escapeCharacter, joinedJSON, quotedJSON } from '@/functions/json/json-strings';
 import { stringValueOf } from '@/runtime/plain-values';
 import type { SerializationParameters } from './serialization-parameters.ts';
 
 /** How a node is written inside JSON: serialized by the method `json-node-output-method` names. */
 export type NodeWriter = (node: XdmNode) => string;
 
-/** What writing one JSON value needs: the parameters, how nodes are written, and the layout at this depth. */
+/** What writing a JSON value needs at any depth: the parameters, and how nodes are written. */
 interface JsonContext {
   readonly parameters: SerializationParameters;
   readonly writeNode: NodeWriter;
-  readonly layout: Layout;
-}
-
-/** The same context one level deeper. */
-function deeper(context: JsonContext): JsonContext {
-  return { ...context, layout: { indent: context.layout.indent, depth: context.layout.depth + 1 } };
 }
 
 /** Text as a JSON string, each character the character map has written as the map's string, the text between normalized. */
@@ -59,46 +53,41 @@ function atomicOf(value: XdmAtomicValue, parameters: SerializationParameters): s
 }
 
 /** A map as a JSON object; SERE0022 for two keys with the same string value, unless the parameters allow it. */
-function objectOf(map: Iterable<readonly [XdmAtomicValue, XdmValue]>, context: JsonContext): string {
+function objectOf(map: Iterable<readonly [XdmAtomicValue, XdmValue]>, context: JsonContext, depth: number): string {
+  const { parameters } = context;
   const names = new Set<string>();
   const members: string[] = [];
-  const inner = deeper(context);
-  const separator = context.layout.indent ? ': ' : ':';
+  const separator = parameters.indent ? ': ' : ':';
   for (const [key, value] of map) {
     const name = stringValueOf(key);
-    if (names.has(name) && !context.parameters.allowDuplicateNames)
+    if (names.has(name) && !parameters.allowDuplicateNames)
       dynamicError(XPathErrorCode.DUPLICATE_JSON_NAME, `The name "${name}" is written twice`);
     names.add(name);
-    members.push(`${stringOf(name, context.parameters)}${separator}${valueOf(value, inner)}`);
+    members.push(`${stringOf(name, parameters)}${separator}${valueOf(value, context, depth + 1)}`);
   }
-  return joinedJSON(members, '{', '}', context.layout);
+  return joinedJSON(members, '{', '}', { indent: parameters.indent, depth });
 }
 
 /** An item as JSON; SERE0021 for a function item, which JSON has no form for. */
-function itemOf(item: XdmItem, context: JsonContext): string {
+function itemOf(item: XdmItem, context: JsonContext, depth: number): string {
   if (isAtomicValue(item)) return atomicOf(item, context.parameters);
   if (isNode(item)) return stringOf(context.writeNode(item), context.parameters);
-  if (isMap(item)) return objectOf(item.entries(), context);
+  if (isMap(item)) return objectOf(item.entries(), context, depth);
   if (isArray(item)) {
-    const inner = deeper(context);
-    return joinedJSON(
-      item.members.map((member) => valueOf(member, inner)),
-      '[',
-      ']',
-      context.layout
-    );
+    const members = item.members.map((member) => valueOf(member, context, depth + 1));
+    return joinedJSON(members, '[', ']', { indent: context.parameters.indent, depth });
   }
   return dynamicError(XPathErrorCode.ITEM_NOT_IN_JSON, 'JSON has no form for a function item');
 }
 
 /** A value as JSON: null for none, the item for one; SERE0023 for more than one. */
-function valueOf(value: XdmValue, context: JsonContext): string {
+function valueOf(value: XdmValue, context: JsonContext, depth: number): string {
   if (value.length > 1)
     return dynamicError(XPathErrorCode.SEQUENCE_NOT_IN_JSON, 'The JSON method writes one item, not a sequence of more');
-  return value.length === 0 ? 'null' : itemOf(value[0] as XdmItem, context);
+  return value.length === 0 ? 'null' : itemOf(value.at(0) as XdmItem, context, depth);
 }
 
 /** A value written by the JSON method, its nodes written as `writeNode` writes them. */
 export function jsonOutput(value: XdmValue, parameters: SerializationParameters, writeNode: NodeWriter): string {
-  return valueOf(value, { parameters, writeNode, layout: { indent: parameters.indent, depth: 0 } });
+  return valueOf(value, { parameters, writeNode }, 0);
 }

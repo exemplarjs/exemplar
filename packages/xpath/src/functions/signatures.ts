@@ -1,15 +1,13 @@
-import type { XdmValue } from '@exemplarjs/xdm';
-import type { Awaitable } from '@/runtime/awaitable';
-import type { CallContext, DynamicContext, FocusReads } from '@/runtime/dynamic-context';
-import { READS_ITEM } from '@/runtime/dynamic-context';
+import type { DynamicContext, FocusReads } from '@/runtime/dynamic-context';
 import { fromPlain, type PlainKind, plainKindOf, toPlain } from '@/runtime/plain-values';
-import { ANY_SEQUENCE, NONE, type SequenceTypeMatcher } from '@/static/matchers';
+import { type SequenceTypeMatcher, SequenceTypes } from '@/static/matchers';
 import { resolveFunctionName } from '@/static/name-resolution';
-import { DEFAULT_NAMESPACES, type NamespaceContext } from '@/static/static-context';
+import { DEFAULT_NAMESPACES, type NamespaceContext, type EvaluationContext } from '@/static/static-context';
 import { compileSequenceType, sequenceTypeFromText } from '@/static/type-resolution';
 import { parseSequenceType } from '@/syntax/parse-types';
 import { TokenStream } from '@/syntax/token-stream';
 import type {
+  FocusFreeFunction,
   FocusImplementation,
   FunctionDefinition,
   FunctionImplementation,
@@ -22,33 +20,25 @@ function signaturePrefix(prefix: string): string | undefined {
   return DEFAULT_NAMESPACES[prefix];
 }
 
-/** The namespaces signatures are written with. */
-function signatureContext(text: string): NamespaceContext {
-  return { text, defaultElementNamespace: '', resolvePrefix: signaturePrefix };
-}
-
-/** Reads a signature's parameters, each `$name as type`, and whether `...` follows the last to make it repeat. */
+/** Reads a signature's parameters, each `$name as type` or, for an optional one, `$name? as type`; `...` after the last makes it repeat. */
 function readParameters(
   tokens: TokenStream,
   context: NamespaceContext
-): { types: SequenceTypeMatcher[]; variadic: boolean } {
-  const types: SequenceTypeMatcher[] = [];
+): Pick<Signature, 'parameterTypes' | 'minArity' | 'variadic'> {
+  const parameterTypes: SequenceTypeMatcher[] = [];
+  let minArity = 0;
   tokens.expectSymbol('(');
-  let variadic = false;
-  while (!tokens.atSymbol(')')) {
-    if (tokens.takeSymbol('..')) {
-      tokens.expectSymbol('.');
-      variadic = true;
-      break;
-    }
-    tokens.expectSymbol('$');
+  while (tokens.takeSymbol('$')) {
     tokens.expectName();
+    if (!tokens.takeSymbol('?')) minArity++;
     tokens.expectKeyword('as');
-    types.push(compileSequenceType(parseSequenceType(tokens), context));
+    parameterTypes.push(compileSequenceType(parseSequenceType(tokens), context));
     tokens.takeSymbol(',');
   }
+  const variadic = tokens.takeSymbol('..');
+  if (variadic) tokens.expectSymbol('.');
   tokens.expectSymbol(')');
-  return { types, variadic };
+  return { parameterTypes, minArity, variadic };
 }
 
 /**
@@ -59,30 +49,23 @@ export function sequenceTypeOf(text: string): SequenceTypeMatcher {
   return sequenceTypeFromText(text, signaturePrefix);
 }
 
-/** A signature with one more parameter after the others, such as `$collation as xs:string`. */
-export function withLastParameter(signature: string, parameter: string): string {
-  const close = signature.lastIndexOf(') as ');
-  return `${signature.slice(0, close)}, ${parameter}${signature.slice(close)}`;
-}
-
 /** A signature's result type: a sequence type, or `none` for a function that never returns. */
 function readReturnType(tokens: TokenStream, context: NamespaceContext): SequenceTypeMatcher {
-  return tokens.takeKeyword('none') ? NONE : compileSequenceType(parseSequenceType(tokens), context);
+  return tokens.takeKeyword('none') ? SequenceTypes.NONE : compileSequenceType(parseSequenceType(tokens), context);
 }
 
 /**
  * A function from its signature, written as F&O writes it, and what it does. An unprefixed name
- * is in the `fn` namespace; `...` after the last parameter makes it repeat; the result type
- * follows `as`, `item()*` when it is not given.
+ * is in the `fn` namespace; `?` after the names of the last parameters makes them optional, their
+ * arguments undefined when not given; `...` after the last parameter makes it repeat; the result
+ * type follows `as`, `item()*` when it is not given.
  *
  * @example
  * defineFunction('fn:abs($arg as xs:numeric?) as xs:numeric?', ([arg]) => ...);
+ * defineFunction('fn:trace($value as item()*, $label? as xs:string) as item()*', ([value, label]) => ...);
  */
-export function defineFunction(
-  signature: string | Signature,
-  implementation: FunctionImplementation
-): FunctionDefinition {
-  return defineStatefulFunction(signature, () => implementation);
+export function defineFunction(signature: string, implementation: FunctionImplementation): FocusFreeFunction {
+  return definePreparedFunction(signature, () => implementation);
 }
 
 /**
@@ -94,48 +77,48 @@ export function defineFunction(
  */
 export function defineFocusFunction(
   reads: FocusReads,
-  signature: string | Signature,
+  signature: string,
   implementation: FocusImplementation
 ): FunctionDefinition {
-  return defineStatefulFocusFunction(reads, signature, () => implementation);
+  return definePreparedFocusFunction(reads, signature, () => implementation);
 }
 
-/** `defineFocusFunction` for a function that keeps state at each place it is called from, as `defineStatefulFunction` does. */
-export function defineStatefulFocusFunction(
+/** `defineFocusFunction` for a function made for each place it is called from, as `definePreparedFunction` makes one. */
+export function definePreparedFocusFunction(
   reads: FocusReads,
-  signature: string | Signature,
-  makeImplementation: () => FocusImplementation
+  signature: string,
+  makeImplementation: (evaluationContext: EvaluationContext) => FocusImplementation
 ): FunctionDefinition {
-  const read = typeof signature === 'string' ? readSignature(signature) : signature;
-  return { ...read, reads, implementationForCall: makeImplementation };
+  return { ...readSignature(signature), reads, implementationForCall: makeImplementation };
 }
 
-/** A function's signature as read: its name, the types of its parameters and result, and whether its last parameter repeats. */
-export type Signature = Pick<
+/** A function's signature as read: its name, the types of its parameters and result, and how many arguments it takes. */
+type Signature = Pick<
   FunctionDefinition,
-  'namespaceURI' | 'localName' | 'parameterTypes' | 'returnType' | 'variadic'
+  'namespaceURI' | 'localName' | 'parameterTypes' | 'returnType' | 'minArity' | 'variadic'
 >;
 
-/** Reads a signature written as F&O writes it, as `defineFunction` takes it, for a caller that defines a function from it often. */
-export function readSignature(signature: string): Signature {
+/** Reads a signature written as F&O writes it, as `defineFunction` takes it. */
+function readSignature(signature: string): Signature {
   const tokens = new TokenStream(signature);
-  const context = signatureContext(signature);
-  const name = resolveFunctionName(tokens.expectName(), context);
-  const { types, variadic } = readParameters(tokens, context);
-  const returnType = tokens.takeKeyword('as') ? readReturnType(tokens, context) : ANY_SEQUENCE;
-  return { namespaceURI: name.namespaceURI, localName: name.localName, parameterTypes: types, returnType, variadic };
+  // The namespaces signatures are written with.
+  const context: NamespaceContext = { text: signature, defaultElementNamespace: '', resolvePrefix: signaturePrefix };
+  const { namespaceURI, localName } = resolveFunctionName(tokens.expectName(), context);
+  const parameters = readParameters(tokens, context);
+  const returnType = tokens.takeKeyword('as') ? readReturnType(tokens, context) : SequenceTypes.ANY_ITEMS;
+  return { namespaceURI, localName, ...parameters, returnType };
 }
 
 /**
- * A function that keeps state at each place it is called from, such as a cache of the pictures it
- * has parsed: `makeImplementation` is called once for each place, and its closure holds the state.
+ * A function set up once for each place it is called from, when that call is compiled, and given
+ * that place's static context: its closure holds what the setup reads there, such as the base URI,
+ * or keeps there, such as a cache of the pictures it has parsed.
  */
-export function defineStatefulFunction(
-  signature: string | Signature,
-  makeImplementation: () => FunctionImplementation
-): FunctionDefinition {
-  const read = typeof signature === 'string' ? readSignature(signature) : signature;
-  return { ...read, implementationForCall: makeImplementation };
+export function definePreparedFunction(
+  signature: string,
+  makeImplementation: (evaluationContext: EvaluationContext) => FunctionImplementation
+): FocusFreeFunction {
+  return { ...readSignature(signature), implementationForCall: makeImplementation };
 }
 
 /**
@@ -143,7 +126,7 @@ export function defineStatefulFunction(
  * only their count: a call reads no more of it, so `exists(//x)` stops at the first `x` it reaches.
  *
  * @example
- * defineLazyFunction('any', 'fn:exists($arg as item()*) as xs:boolean', ([arg = []]) => ...);
+ * defineLazyFunction('any', 'fn:exists($arg as item()*) as xs:boolean', ([arg = EMPTY_SEQUENCE]) => ...);
  */
 export function defineLazyFunction(
   lazyFirst: number | 'any' | 'count',
@@ -153,49 +136,15 @@ export function defineLazyFunction(
   return { ...defineFunction(signature, implementation), lazyFirst };
 }
 
-/** What a function defined with and without a last parameter does: its other arguments, the last one or undefined, and the dynamic context to its result. */
-export type LastImplementation = (
-  args: readonly XdmValue[],
-  last: XdmValue | undefined,
-  context: CallContext
-) => Awaitable<XdmValue>;
-
-/** A function defined twice: by its signature, and with one more parameter after the others, its argument given or undefined. */
-export function defineWithLast(
-  signature: string,
-  parameter: string,
-  implementation: LastImplementation
-): FunctionDefinition[] {
-  return defineStatefulWithLast(signature, parameter, () => implementation);
-}
-
-/** `defineWithLast` for a function that keeps state at each place it is called from, as `defineStatefulFunction` does. */
-export function defineStatefulWithLast(
-  signature: string,
-  parameter: string,
-  makeImplementation: () => LastImplementation
-): FunctionDefinition[] {
-  return [
-    defineStatefulFunction(signature, () => {
-      const implementation = makeImplementation();
-      return (args, context) => implementation(args, undefined, context);
-    }),
-    defineStatefulFunction(withLastParameter(signature, parameter), () => {
-      const implementation = makeImplementation();
-      return (args, context) => implementation(args.slice(0, -1), args.at(-1), context);
-    }),
-  ];
-}
-
 /** A parameter's kind in a plain form: the last one's for an argument beyond the parameters. */
 export function parameterKind({ parameters }: PlainForm, index: number): PlainKind {
   return parameters[Math.min(index, parameters.length - 1)] as PlainKind;
 }
 
 /** The general form of a function written on plain values: its arguments unwrapped, its result wrapped. */
-function generalForm(plain: PlainForm): () => FocusImplementation {
-  return () => {
-    const call = plain.forCall() as (context: DynamicContext, ...args: unknown[]) => unknown;
+function generalForm(plain: PlainForm): (evaluationContext: EvaluationContext) => FocusImplementation {
+  return (evaluationContext) => {
+    const call = plain.forCall(evaluationContext) as (context: DynamicContext, ...args: unknown[]) => unknown;
     return (args, context) =>
       fromPlain(
         plain.result,
@@ -218,56 +167,45 @@ export function definePlainFunction(
   signature: string,
   implementation: PlainImplementation,
   kinds?: readonly PlainKind[]
-): FunctionDefinition {
-  return defineStatefulPlainFunction(signature, () => implementation, kinds);
+): FocusFreeFunction {
+  return definePreparedPlainFunction(signature, () => implementation, kinds);
 }
 
-/** `definePlainFunction` for a function that keeps state at each place it is called from, as `defineStatefulFunction` does. */
-export function defineStatefulPlainFunction(
+/** `definePlainFunction` for a function made for each place it is called from, as `definePreparedFunction` makes one. */
+export function definePreparedPlainFunction(
   signature: string,
-  makeImplementation: () => PlainImplementation,
+  makeImplementation: (evaluationContext: EvaluationContext) => PlainImplementation,
   kinds?: readonly PlainKind[]
-): FunctionDefinition {
+): FocusFreeFunction {
   const read = readSignature(signature);
   const plain: PlainForm = {
     parameters: read.parameterTypes.map((type, index) => kinds?.[index] ?? plainKindOf(type)),
     result: plainKindOf(read.returnType),
     forCall: makeImplementation,
   };
-  return { ...read, plain, implementationForCall: generalForm(plain) as () => FunctionImplementation };
+  return {
+    ...read,
+    plain,
+    implementationForCall: generalForm(plain) as (evaluationContext: EvaluationContext) => FunctionImplementation,
+  };
 }
 
 /**
- * A plain function of one argument, and the same function of the context item with no argument,
- * as `normalize-space($arg)` and `normalize-space()` are.
+ * A function, and its overload without the last parameter, which takes the context item in its place, as
+ * `normalize-space($arg)` and `normalize-space()` do. `reads` is what that overload reads of the item, and
+ * `makeImplementation` makes it for each place it is called from.
  */
-export function definePlainWithContextForm(
-  signature: string,
-  implementation: PlainImplementation,
-  kinds?: readonly PlainKind[]
+export function withContextOverload(
+  definition: FocusFreeFunction,
+  reads: FocusReads,
+  makeImplementation: FunctionDefinition['implementationForCall']
 ): FunctionDefinition[] {
-  const ofArgument = definePlainFunction(signature, implementation, kinds);
-  const plain = { ...(ofArgument.plain as PlainForm), ofContext: true };
-  const general = ofArgument.implementationForCall() as FunctionImplementation;
-  const ofContext: FunctionDefinition = {
-    ...ofArgument,
-    parameterTypes: [],
-    plain,
-    reads: READS_ITEM,
-    implementationForCall: () => (_, context) => general([[context.contextItem()]], context),
+  const contextOverload: FunctionDefinition = {
+    ...definition,
+    parameterTypes: definition.parameterTypes.slice(0, -1),
+    minArity: definition.parameterTypes.length - 1,
+    reads,
+    implementationForCall: makeImplementation,
   };
-  return [ofContext, ofArgument];
-}
-
-/** `defineWithLast` for a plain function, which is given undefined for the last argument where there is none. */
-export function definePlainWithLast(
-  signature: string,
-  parameter: string,
-  implementation: PlainImplementation,
-  kinds?: readonly PlainKind[]
-): FunctionDefinition[] {
-  return [
-    definePlainFunction(signature, implementation, kinds),
-    definePlainFunction(withLastParameter(signature, parameter), implementation, kinds),
-  ];
+  return [contextOverload, definition];
 }

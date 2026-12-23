@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InvalidArgumentError, XMLInputFactory } from '@exemplarjs/xml';
-import { encoderFor } from '@/encoders';
+import { encoderFor, hasEncoder } from '@/encoders';
 
 const UTF8 = new TextEncoder();
 
@@ -58,6 +58,12 @@ describe('encoderFor', () => {
     expect(encoder.unencodable?.exec('a€b')?.index).toBe(1);
   });
 
+  it('builds a single-byte encoder once, whatever spelling names it, and shares it frozen', () => {
+    const encoder = encoderFor('ISO-8859-1');
+    expect(encoderFor('iso-8859-1')).toBe(encoder);
+    expect(Object.isFrozen(encoder)).toBe(true);
+  });
+
   it('holds only ASCII in US-ASCII', () => {
     const encoder = encoderFor('US-ASCII');
     expect([...encoder.encode('\u0000~\u007F')]).toEqual([0, 0x7e, 0x7f]);
@@ -98,4 +104,19 @@ describe('encoderFor', () => {
       expect(reader.text()).toBe(text);
     }
   );
+});
+
+describe('hasEncoder', () => {
+  it('says whether an encoding has an encoder, whatever spelling names it', () => {
+    expect(hasEncoder('UTF-8')).toBe(true);
+    expect(hasEncoder('latin1')).toBe(true);
+    expect(hasEncoder('no-such-encoding')).toBe(false);
+  });
+
+  it('finds no encoder for the names of properties every object has', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(hasEncoder(name)).toBe(false);
+      expect(() => encoderFor(name)).toThrow(InvalidArgumentError);
+    }
+  });
 });

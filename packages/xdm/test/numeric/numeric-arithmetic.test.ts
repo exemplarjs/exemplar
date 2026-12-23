@@ -7,6 +7,10 @@ function result(operator: ArithmeticOperator, a: XdmAtomicValue, b: XdmAtomicVal
   return numericArithmetic(operator, a, b).toString();
 }
 
+/** The error code an arithmetic operator raises. */
+const failure = (operator: ArithmeticOperator, a: XdmAtomicValue, b: XdmAtomicValue): string | undefined =>
+  codeOf(() => numericArithmetic(operator, a, b));
+
 const integer = (value: bigint): XdmAtomicValue => XdmAtomicValue.integer(value);
 
 describe('numericArithmetic', () => {
@@ -20,8 +24,8 @@ describe('numericArithmetic', () => {
 
   it('divides integers to a decimal', () => {
     expect(result('div', integer(1n), integer(4n))).toBe('xs:decimal("0.25")');
-    expect(codeOf(() => numericArithmetic('div', integer(1n), integer(0n)))).toBe('FOAR0001');
-    expect(codeOf(() => numericArithmetic('idiv', integer(1n), integer(0n)))).toBe('FOAR0001');
+    expect(failure('div', integer(1n), integer(0n))).toBe('FOAR0001');
+    expect(failure('idiv', integer(1n), integer(0n))).toBe('FOAR0001');
   });
 
   it('promotes integers and decimals to decimals, exactly', () => {
@@ -47,20 +51,14 @@ describe('numericArithmetic', () => {
 
   it('divides doubles to integers, refusing zero divisors, NaN and infinities', () => {
     expect(result('idiv', XdmAtomicValue.double(7.9), XdmAtomicValue.float(2))).toBe('xs:integer("3")');
-    expect(codeOf(() => numericArithmetic('idiv', XdmAtomicValue.double(1), XdmAtomicValue.double(0)))).toBe(
-      'FOAR0001'
-    );
-    expect(codeOf(() => numericArithmetic('idiv', XdmAtomicValue.double(Number.NaN), XdmAtomicValue.double(1)))).toBe(
-      'FOAR0002'
-    );
-    expect(
-      codeOf(() => numericArithmetic('idiv', XdmAtomicValue.double(Number.POSITIVE_INFINITY), XdmAtomicValue.double(1)))
-    ).toBe('FOAR0002');
+    expect(failure('idiv', XdmAtomicValue.double(1), XdmAtomicValue.double(0))).toBe('FOAR0001');
+    expect(failure('idiv', XdmAtomicValue.double(Number.NaN), XdmAtomicValue.double(1))).toBe('FOAR0002');
+    expect(failure('idiv', XdmAtomicValue.double(Number.POSITIVE_INFINITY), XdmAtomicValue.double(1))).toBe('FOAR0002');
   });
 
   it('raises XPTY0004 for operands that are not numbers', () => {
-    expect(codeOf(() => numericArithmetic('+', integer(1n), XdmAtomicValue.string('1')))).toBe('XPTY0004');
-    expect(codeOf(() => numericArithmetic('+', XdmAtomicValue.untypedAtomic('1'), integer(1n)))).toBe('XPTY0004');
+    expect(failure('+', integer(1n), XdmAtomicValue.string('1'))).toBe('XPTY0004');
+    expect(failure('+', XdmAtomicValue.untypedAtomic('1'), integer(1n))).toBe('XPTY0004');
   });
 });
 

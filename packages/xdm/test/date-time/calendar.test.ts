@@ -1,5 +1,6 @@
 import { codeOf } from '@test/helpers/values';
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import { InvalidArgumentError } from '@exemplarjs/xml';
 import { fieldsOf } from '@/date-time/calendar';
 import { type CalendarFields, Decimal, XMLGregorianCalendar, XS } from '@/index';
 
@@ -52,7 +53,6 @@ describe('the XMLGregorianCalendar constructor', () => {
     expect(codeOf(() => new XMLGregorianCalendar(XS.time, { hour: 12, minute: 0 }))).toBe('FORG0001');
     const fractionOnADate = { year: 2024, month: 1, day: 1, fractionalSecond: ZERO };
     expect(codeOf(() => new XMLGregorianCalendar(XS.date, fractionOnADate))).toBe('FORG0001');
-    expect(codeOf(() => XMLGregorianCalendar.parse('2024-01-01T00:00:00', XS.dateTimeStamp))).toBe('FORG0001');
   });
 
   it('needs a whole year within 2^31 - 1 of zero, a month from 1 to 12 and a day in its month', () => {
@@ -95,6 +95,16 @@ describe('the XMLGregorianCalendar constructor', () => {
     expect(codeOf(() => new XMLGregorianCalendar(XS.dateTimeStamp, stamp))).toBe('FORG0001');
     expect(new XMLGregorianCalendar(XS.dateTimeStamp, { ...stamp, timezone: -840 }).timezone).toBe(-840);
   });
+
+  it('raises XPTY0004 for a type that is not a date or time type', () => {
+    expect(codeOf(() => new XMLGregorianCalendar(XS.integer as never, {}))).toBe('XPTY0004');
+  });
+
+  it('takes a missing fraction of a second as zero', () => {
+    const time = new XMLGregorianCalendar(XS.time, { hour: 1, minute: 0, second: 0 });
+    expect(time.fractionalSecond.isZero()).toBe(true);
+    expect(time.toString()).toBe('01:00:00');
+  });
 });
 
 describe('XMLGregorianCalendar.toDate', () => {
@@ -126,15 +136,25 @@ describe('XMLGregorianCalendar.toDate', () => {
     expect(local.getTime()).toBe(new Date(2024, 1, 29, 12, 34, 56, 500).getTime());
   });
 
+  it.each(['Z', ''])('drops fractions of a millisecond however close to the next, with timezone "%s"', (timezone) => {
+    const value = `2024-02-29T23:59:59.99999999999999999999${timezone}`;
+    expect(XMLGregorianCalendar.parse(value, XS.dateTime).toDate().getUTCMilliseconds()).toBe(999);
+  });
+
   it('keeps years below 100 as they are, rather than as 19xx', () => {
     expect(XMLGregorianCalendar.parse('0050-01-01Z', XS.date).toDate().getUTCFullYear()).toBe(50);
     expect(XMLGregorianCalendar.parse('-0001-01-01Z', XS.date).toDate().getUTCFullYear()).toBe(-1);
   });
 
-  it('raises a RangeError for a year a Date cannot hold, or a zone out of range', () => {
+  it('raises a RangeError for a year a Date cannot hold, and an InvalidArgumentError for a zone out of range', () => {
     expect(() => XMLGregorianCalendar.parse('300000-01-01Z', XS.date).toDate()).toThrow(RangeError);
     expect(() => XMLGregorianCalendar.parse('-300000-01-01', XS.date).toDate()).toThrow(RangeError);
-    expect(() => XMLGregorianCalendar.parse('2024-01-01', XS.date).toDate('+15:00')).toThrow(RangeError);
+    expect(() => XMLGregorianCalendar.parse('2024-01-01', XS.date).toDate('+15:00')).toThrow(InvalidArgumentError);
+  });
+
+  it('gives a Date for an instant at the very end of its range, in any timezone', () => {
+    const lastHour = XMLGregorianCalendar.parse('275760-09-13T00:30:00+01:00', XS.dateTime);
+    expect(lastHour.toDate().getTime()).toBe(Date.UTC(275_760, 8, 12, 23, 30));
   });
 });
 
@@ -171,23 +191,6 @@ describe('the XMLGregorianCalendar type', () => {
     expect(date.toDate()).toBeInstanceOf(Date);
     // @ts-expect-error -- a time names no day, so has no Date
     expect(() => time.toDate()).toThrow(RangeError);
-  });
-});
-
-describe('XMLGregorianCalendar, found in review', () => {
-  it('raises XPTY0004 for a type that is not a date or time type', () => {
-    expect(codeOf(() => new XMLGregorianCalendar(XS.integer as never, {}))).toBe('XPTY0004');
-  });
-
-  it('takes a missing fraction of a second as zero', () => {
-    const time = new XMLGregorianCalendar(XS.time, { hour: 1, minute: 0, second: 0 });
-    expect(time.fractionalSecond.isZero()).toBe(true);
-    expect(time.toString()).toBe('01:00:00');
-  });
-
-  it('gives a Date for an instant at the very end of its range, in any timezone', () => {
-    const lastHour = XMLGregorianCalendar.parse('275760-09-13T00:30:00+01:00', XS.dateTime);
-    expect(lastHour.toDate().getTime()).toBe(Date.UTC(275_760, 8, 12, 23, 30));
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a castable as expression', () => {
   it('tells whether the cast succeeds', () => {

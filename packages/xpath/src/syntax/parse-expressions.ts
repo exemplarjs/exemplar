@@ -15,15 +15,17 @@ export function parseExpression(tokens: TokenStream): ExpressionSyntax {
   return { kind: 'sequence', items, start, end: tokens.end };
 }
 
+/** The keywords that start an expression that binds variables, each before a `$`. */
+const BINDING_KEYWORDS = ['for', 'let', 'some', 'every'] as const;
+
 /** Parses `ExprSingle`: a `for`, `let`, `some`, `every` or `if` expression, or an `or` expression. */
 export function parseExpressionSingle(tokens: TokenStream): ExpressionSyntax {
   if (tokens.atSymbol('$', 1)) {
-    if (tokens.atKeyword('for')) return parseBindingExpression(tokens, 'for');
-    if (tokens.atKeyword('let')) return parseBindingExpression(tokens, 'let');
-    if (tokens.atKeyword('some') || tokens.atKeyword('every')) return parseQuantified(tokens);
+    const kind = BINDING_KEYWORDS.find((keyword) => tokens.atKeyword(keyword));
+    if (kind !== undefined) return parseBindingExpression(tokens, kind);
   }
   if (tokens.atKeywordThen('if', '(')) return parseIf(tokens);
-  return parseBinary(tokens, Precedence.OR);
+  return parseBinary(tokens, LOOSEST_PRECEDENCE);
 }
 
 /** Parses the bindings of a `for`, `some` or `every` (`$a in x, ...`) or of a `let` (`$a := x, ...`). */
@@ -41,31 +43,19 @@ function parseBindings(tokens: TokenStream, separator: 'in' | ':='): VariableBin
   return bindings;
 }
 
-/** Parses `for $a in x, ... return body` or `let $a := x, ... return body`. */
-function parseBindingExpression(tokens: TokenStream, kind: 'for' | 'let'): ExpressionSyntax {
+/** Parses `for $a in x, ... return body`, `let $a := x, ... return body` or `some $a in x, ... satisfies body`, or `every`. */
+function parseBindingExpression(tokens: TokenStream, kind: (typeof BINDING_KEYWORDS)[number]): ExpressionSyntax {
   const start = tokens.start;
   tokens.next();
-  const bindings = parseBindings(tokens, kind === 'for' ? 'in' : ':=');
-  tokens.expectKeyword('return');
+  const bindings = parseBindings(tokens, kind === 'let' ? ':=' : 'in');
+  tokens.expectKeyword(kind === 'for' || kind === 'let' ? 'return' : 'satisfies');
   const body = parseExpressionSingle(tokens);
   return { kind, bindings, body, start, end: tokens.end };
 }
 
-/** Parses `some $a in x, ... satisfies condition`, or `every`. */
-function parseQuantified(tokens: TokenStream): ExpressionSyntax {
-  const start = tokens.start;
-  const quantifier = tokens.next().localName === 'some' ? 'some' : 'every';
-  const bindings = parseBindings(tokens, 'in');
-  tokens.expectKeyword('satisfies');
-  const condition = parseExpressionSingle(tokens);
-  return { kind: 'quantified', quantifier, bindings, condition, start, end: tokens.end };
-}
-
 /** Parses `if (condition) then a else b`. */
 function parseIf(tokens: TokenStream): ExpressionSyntax {
-  const start = tokens.start;
-  tokens.next();
-  tokens.expectSymbol('(');
+  const start = tokens.expectOpening();
   const condition = parseExpression(tokens);
   tokens.expectSymbol(')');
   tokens.expectKeyword('then');
@@ -79,62 +69,38 @@ function parseIf(tokens: TokenStream): ExpressionSyntax {
 interface BinaryOperator {
   readonly kind: 'logical' | 'comparison' | 'string-concatenation' | 'range' | 'arithmetic' | 'set-operation';
   readonly operator: string;
-  /** One of the `Precedence` levels; higher binds tighter. */
+  /** Its level in `OPERATOR_LEVELS`; higher binds tighter. */
   readonly precedence: number;
 }
 
-/** How tightly each level of binary operator binds; higher binds tighter. */
-const Precedence = {
-  OR: 1,
-  AND: 2,
-  COMPARISON: 3,
-  CONCATENATION: 4,
-  RANGE: 5,
-  ADDITIVE: 6,
-  MULTIPLICATIVE: 7,
-  UNION: 8,
-  INTERSECT_EXCEPT: 9,
-} as const;
+/** The binary operators by how tightly they bind, loosest first: each level's kind, and its symbols and keywords. */
+const OPERATOR_LEVELS: readonly (readonly [BinaryOperator['kind'], string])[] = [
+  ['logical', 'or'],
+  ['logical', 'and'],
+  ['comparison', 'eq ne lt le gt ge is = != < <= > >= << >>'],
+  ['string-concatenation', '||'],
+  ['range', 'to'],
+  ['arithmetic', '+ -'],
+  ['arithmetic', '* div idiv mod'],
+  ['set-operation', 'union |'],
+  ['set-operation', 'intersect except'],
+];
 
-/** A binary operator of a kind, as written. */
-function binary(kind: BinaryOperator['kind'], operator: string, precedence: number): BinaryOperator {
-  return { kind, operator, precedence };
-}
+/** The binary operators by symbol or keyword, each with its level as its precedence; `|` is `union`. */
+const BINARY_OPERATORS: ReadonlyMap<string, BinaryOperator> = new Map(
+  OPERATOR_LEVELS.flatMap(([kind, texts], precedence) =>
+    texts.split(' ').map((text) => [text, { kind, operator: text === '|' ? 'union' : text, precedence }] as const)
+  )
+);
 
-/** The binary operators written as symbols. */
-const SYMBOL_OPERATORS: ReadonlyMap<string, BinaryOperator> = new Map([
-  ...['=', '!=', '<', '<=', '>', '>=', '<<', '>>'].map(
-    (symbol) => [symbol, binary('comparison', symbol, Precedence.COMPARISON)] as const
-  ),
-  ['||', binary('string-concatenation', '||', Precedence.CONCATENATION)],
-  ['+', binary('arithmetic', '+', Precedence.ADDITIVE)],
-  ['-', binary('arithmetic', '-', Precedence.ADDITIVE)],
-  ['*', binary('arithmetic', '*', Precedence.MULTIPLICATIVE)],
-  ['|', binary('set-operation', 'union', Precedence.UNION)],
-]);
-
-/** The binary operators written as keywords. */
-const KEYWORD_OPERATORS: ReadonlyMap<string, BinaryOperator> = new Map([
-  ['or', binary('logical', 'or', Precedence.OR)],
-  ['and', binary('logical', 'and', Precedence.AND)],
-  ...['eq', 'ne', 'lt', 'le', 'gt', 'ge', 'is'].map(
-    (keyword) => [keyword, binary('comparison', keyword, Precedence.COMPARISON)] as const
-  ),
-  ['to', binary('range', 'to', Precedence.RANGE)],
-  ...['div', 'idiv', 'mod'].map(
-    (keyword) => [keyword, binary('arithmetic', keyword, Precedence.MULTIPLICATIVE)] as const
-  ),
-  ['union', binary('set-operation', 'union', Precedence.UNION)],
-  ['intersect', binary('set-operation', 'intersect', Precedence.INTERSECT_EXCEPT)],
-  ['except', binary('set-operation', 'except', Precedence.INTERSECT_EXCEPT)],
-]);
+/** The precedence of the loosest operators, `or`. */
+const LOOSEST_PRECEDENCE = 0;
 
 /** The binary operator at the current token, or undefined. */
 function binaryOperatorAt(tokens: TokenStream): BinaryOperator | undefined {
   const token = tokens.peek();
-  if (token.kind === TokenKind.SYMBOL) return SYMBOL_OPERATORS.get(token.text);
-  if (token.kind !== TokenKind.NAME || !isNcNameToken(token)) return undefined;
-  return KEYWORD_OPERATORS.get(token.localName);
+  if (token.kind === TokenKind.SYMBOL) return BINARY_OPERATORS.get(token.text);
+  return token.kind === TokenKind.NAME && isNcNameToken(token) ? BINARY_OPERATORS.get(token.localName) : undefined;
 }
 
 /**
@@ -148,26 +114,15 @@ function parseBinary(tokens: TokenStream, minimum: number): ExpressionSyntax {
   // A comparison or range stops any operator of its own precedence from following it, as `a + b + c` may.
   let ceiling = Number.POSITIVE_INFINITY;
   for (;;) {
-    const operator = binaryOperatorAt(tokens);
-    if (operator === undefined || operator.precedence < minimum || operator.precedence >= ceiling) return left;
+    const binaryOperator = binaryOperatorAt(tokens);
+    if (binaryOperator === undefined || binaryOperator.precedence < minimum || binaryOperator.precedence >= ceiling)
+      return left;
+    const { kind, operator } = binaryOperator;
     tokens.next();
-    const right = parseBinary(tokens, operator.precedence + 1);
-    left = binaryExpression(operator, left, right, start, tokens.end);
-    if (operator.kind === 'comparison' || operator.kind === 'range') ceiling = operator.precedence;
+    const right = parseBinary(tokens, binaryOperator.precedence + 1);
+    left = { kind, operator, left, right, start, end: tokens.end } as ExpressionSyntax;
+    if (kind === 'comparison' || kind === 'range') ceiling = binaryOperator.precedence;
   }
-}
-
-/** The expression a binary operator makes of its operands, spanning the offsets from `start` to `end`. */
-function binaryExpression(
-  operator: BinaryOperator,
-  left: ExpressionSyntax,
-  right: ExpressionSyntax,
-  start: number,
-  end: number
-): ExpressionSyntax {
-  const { kind } = operator;
-  if (kind === 'string-concatenation' || kind === 'range') return { kind, left, right, start, end };
-  return { kind, operator: operator.operator, left, right, start, end } as ExpressionSyntax;
 }
 
 /** The type operations, in the order they may follow an arrow expression: their two keywords, their kind, and how their type is read. */
@@ -177,9 +132,6 @@ const TYPE_OPERATIONS = [
   { keyword: 'treat', followedBy: 'as', kind: 'treat-as', parseType: parseSequenceType },
   { keyword: 'instance', followedBy: 'of', kind: 'instance-of', parseType: parseSequenceType },
 ] as const;
-
-/** A type operation such as `instance of`. */
-type TypeOperation = (typeof TYPE_OPERATIONS)[number];
 
 /** Parses an arrow expression, then any `cast as`, `castable as`, `treat as` and `instance of`, each at most once, in that order. */
 function parseTypeOperations(tokens: TokenStream): ExpressionSyntax {
@@ -195,7 +147,7 @@ function withTypeOperation(
   tokens: TokenStream,
   start: number,
   operand: ExpressionSyntax,
-  { keyword, followedBy, kind, parseType }: TypeOperation
+  { keyword, followedBy, kind, parseType }: (typeof TYPE_OPERATIONS)[number]
 ): ExpressionSyntax {
   if (!(tokens.atKeyword(keyword) && tokens.atKeyword(followedBy, 1))) return operand;
   tokens.next();
@@ -203,19 +155,19 @@ function withTypeOperation(
   return { kind, operand, type: parseType(tokens), start, end: tokens.end } as ExpressionSyntax;
 }
 
-/** Parses `a => f(b) => ...`, where each function is a name, a variable or an expression in parentheses. */
+/** Parses `a => f(b) => ...` as the calls it stands for, each function a name, a variable or an expression in parentheses. */
 function parseArrow(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   let operand = parseUnary(tokens);
   while (tokens.takeSymbol('=>')) {
     if (tokens.peek().kind === TokenKind.NAME) {
       const name = tokens.expectName();
-      const argumentList = parseArgumentList(tokens);
-      operand = { kind: 'static-arrow', operand, name, arguments: argumentList, start, end: tokens.end };
+      const argumentList = [operand, ...parseArgumentList(tokens)];
+      operand = { kind: 'function-call', name, arguments: argumentList, start, end: tokens.end };
     } else {
       const target = parseArrowTarget(tokens);
-      const argumentList = parseArgumentList(tokens);
-      operand = { kind: 'dynamic-arrow', operand, function: target, arguments: argumentList, start, end: tokens.end };
+      const argumentList = [operand, ...parseArgumentList(tokens)];
+      operand = { kind: 'dynamic-call', function: target, arguments: argumentList, start, end: tokens.end };
     }
   }
   return operand;
@@ -236,7 +188,7 @@ function parseSimpleMap(tokens: TokenStream): ExpressionSyntax {
   let left = parsePathExpression(tokens);
   while (tokens.takeSymbol('!')) {
     const right = parsePathExpression(tokens);
-    left = { kind: 'simple-map', left, right, start, end: tokens.end };
+    left = { kind: 'simple-map', operator: '!', left, right, start, end: tokens.end };
   }
   return left;
 }

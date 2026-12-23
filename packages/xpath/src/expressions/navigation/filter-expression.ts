@@ -1,14 +1,17 @@
-import { EMPTY_SEQUENCE, type XdmValue } from '@exemplarjs/xdm';
+import { EMPTY_SEQUENCE, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
 import { Expression } from '@/expressions/expression';
+import { CARDINALITY_PROBE_SIZE } from '@/functions/function-library';
 import { after, type Awaitable } from '@/runtime/awaitable';
+import { effectiveBooleanValue } from '@/runtime/boolean-value';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { countItems } from '@/runtime/item-streams';
 import { withCardinality } from '@/types/static-type';
 import { PositionPredicate, type Predicate } from './predicate.ts';
 
 /**
  * `base[predicate]`: the items of a sequence that a predicate keeps, in the sequence's order. A
- * literal position reads the base's stream only as far as that item.
+ * literal position reads the base only as far as that item; asked for one item or for its truth,
+ * the filter tests its predicate only until enough items pass.
  */
 export class FilterExpression extends Expression {
   readonly #base: Expression;
@@ -16,8 +19,8 @@ export class FilterExpression extends Expression {
 
   constructor(base: Expression, predicate: Predicate) {
     // A literal position keeps one item at most.
-    const keepsOne = predicate instanceof PositionPredicate || base.type.cardinality !== 'many';
-    super(withCardinality(base.type, keepsOne ? 'optional' : 'many'), base.reads);
+    const atMostOne = predicate instanceof PositionPredicate || base.type.cardinality !== 'many';
+    super(withCardinality(base.type, atMostOne ? 'optional' : 'many'), base.reads);
     this.#base = base;
     this.#predicate = predicate;
     this.isAsync = base.isAsync || predicate.isAsync;
@@ -27,11 +30,23 @@ export class FilterExpression extends Expression {
     const predicate = this.#predicate;
     if (!(predicate instanceof PositionPredicate)) return predicate.apply(this.#base.evaluate(context), context);
     const { position } = predicate;
-    if (position < 1) return EMPTY_SEQUENCE;
-    const items = this.#base.iterate(context);
-    if (countItems(items, position - 1) < position - 1) return EMPTY_SEQUENCE;
-    const item = items.next();
-    return item === undefined ? EMPTY_SEQUENCE : [item];
+    const item = position < 1 ? undefined : this.#base.itemAt(context, position);
+    return item === undefined ? EMPTY_SEQUENCE : new SingletonSequence(item);
+  }
+
+  /** The item at a position counted from 1, testing the predicate only until that many items pass. */
+  override itemAt(context: DynamicContext, position: number): XdmItem | undefined {
+    const predicate = this.#predicate;
+    // A literal position already reads its base only as far as its item.
+    if (predicate instanceof PositionPredicate) return super.itemAt(context, position);
+    return predicate.apply(this.#base.evaluate(context), context, position).at(position - 1);
+  }
+
+  /** The effective boolean value, testing the predicate only until two items pass, which decide it. */
+  override effectiveBooleanValue(context: DynamicContext): boolean {
+    const predicate = this.#predicate;
+    if (predicate instanceof PositionPredicate) return super.effectiveBooleanValue(context);
+    return effectiveBooleanValue(predicate.apply(this.#base.evaluate(context), context, CARDINALITY_PROBE_SIZE));
   }
 
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {

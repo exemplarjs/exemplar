@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { EventType, XMLInputFactory } from '@exemplarjs/xml';
-import { parsePointer, PointerMatcher, type PointerPart, Selection } from '@/pointer';
+import { parsePointer, PointerMatcher, type PointerScheme, Selection } from '@/pointer';
 
 /** An element() part, or a shorthand pointer when it has no steps. */
-function element(id: string | undefined, ...steps: number[]): PointerPart {
+function element(id: string | undefined, ...steps: number[]): PointerScheme {
   return { kind: 'element', id, steps };
 }
 
 /** A part in a scheme exemplar does not support. */
-function unsupported(scheme: string): PointerPart {
+function unsupported(scheme: string): PointerScheme {
   return { kind: 'unsupported', scheme };
 }
 
@@ -16,8 +16,8 @@ describe('parsePointer', () => {
   it.each([
     ['chapter-3', [element('chapter-3')]],
     ['_x.y', [element('_x.y')]],
-  ])('reads %s as a shorthand pointer (XPointer Framework §3.2)', (value, parts) => {
-    expect(parsePointer(value)).toEqual(parts);
+  ])('reads %s as a shorthand pointer (XPointer Framework §3.2)', (value, parsed) => {
+    expect(parsePointer(value)).toEqual(parsed);
   });
 
   it.each([
@@ -25,24 +25,24 @@ describe('parsePointer', () => {
     ['element(/1/2/10)', [element(undefined, 1, 2, 10)]],
     ['element(intro)', [element('intro')]],
     ['element(intro/3/1)', [element('intro', 3, 1)]],
-  ])('reads %s in the element() scheme (XPointer element() §3)', (value, parts) => {
-    expect(parsePointer(value)).toEqual(parts);
+  ])('reads %s in the element() scheme (XPointer element() §3)', (value, parsed) => {
+    expect(parsePointer(value)).toEqual(parsed);
   });
 
   it.each([
     ['element(a) element(/1)', [element('a'), element(undefined, 1)]],
     ['element(a)element(/1)', [element('a'), element(undefined, 1)]],
     ['  element(a)\t\n element(/2)  ', [element('a'), element(undefined, 2)]],
-  ])('reads the parts of %s in order, with optional white space between (XPointer Framework §3.3)', (value, parts) => {
-    expect(parsePointer(value)).toEqual(parts);
+  ])('reads the parts of %s in order, with optional white space between (XPointer Framework §3.3)', (value, parsed) => {
+    expect(parsePointer(value)).toEqual(parsed);
   });
 
   it.each([
     ['xpointer(/a/b)', [unsupported('xpointer')]],
     ['xmlns(x=urn:x) element(/1)', [unsupported('xmlns'), element(undefined, 1)]],
     ['my:scheme(data)', [unsupported('my:scheme')]],
-  ])('keeps a part in an unsupported scheme, to be skipped, in %s (XPointer Framework §3.3)', (value, parts) => {
-    expect(parsePointer(value)).toEqual(parts);
+  ])('keeps a part in an unsupported scheme, to be skipped, in %s (XPointer Framework §3.3)', (value, parsed) => {
+    expect(parsePointer(value)).toEqual(parsed);
   });
 
   it.each([
@@ -64,8 +64,8 @@ describe('parsePointer', () => {
     ['xpointer(^() element(/1)', [unsupported('xpointer'), element(undefined, 1)]],
     ['xpointer(^)) element(/1)', [unsupported('xpointer'), element(undefined, 1)]],
     ['xpointer(^^) element(/1)', [unsupported('xpointer'), element(undefined, 1)]],
-  ])('balances parentheses and undoes ^ escapes in scheme data: %s (XPointer Framework §3.1)', (value, parts) => {
-    expect(parsePointer(value)).toEqual(parts);
+  ])('balances parentheses and undoes ^ escapes in scheme data: %s (XPointer Framework §3.1)', (value, parsed) => {
+    expect(parsePointer(value)).toEqual(parsed);
   });
 
   it('undoes ^ escapes before reading element() data', () => {
@@ -139,38 +139,38 @@ describe('PointerMatcher', () => {
   it('gives the first part that identifies an element precedence over later parts (XPointer Framework §3.3)', () => {
     const m = matcher('element(/1/3) element(/1/1)');
     expect(selections(m, tree)).toEqual(['/1/3']);
-    expect(m.laterMatch).toEqual([1, 1]);
+    expect(m.laterSchemeMatch).toEqual([1, 1]);
   });
 
   it('notes what a later part identifies when no earlier part does, for reading the document again', () => {
     const m = matcher('element(/9) element(/1/2/2) element(/1/1)');
     expect(selections(m, tree)).toEqual([]);
-    expect(m.laterMatch).toEqual([1, 2, 2]);
+    expect(m.laterSchemeMatch).toEqual([1, 2, 2]);
   });
 
   it('skips parts in unsupported schemes, so the first supported one wins', () => {
     const m = matcher('xpointer(//p) element(/1/1)');
     expect(selections(m, tree)).toEqual(['/1/1']);
-    expect(m.laterMatch).toBeUndefined();
+    expect(m.laterSchemeMatch).toBeUndefined();
   });
 
   it('identifies nothing when no part is in a supported scheme', () => {
     const m = new PointerMatcher([unsupported('xpointer'), unsupported('element')]);
     expect(selections(m, tree)).toEqual([]);
-    expect(m.laterMatch).toBeUndefined();
+    expect(m.laterSchemeMatch).toBeUndefined();
   });
 
-  it('notes a later part that identifies the element the first part also does as no fallback', () => {
+  it('notes no later match when a later part identifies the element the first part also does', () => {
     const m = matcher('element(/1/1) element(a)');
     expect(selections(m, tree)).toEqual(['/1/1']);
-    expect(m.laterMatch).toBeUndefined();
+    expect(m.laterSchemeMatch).toBeUndefined();
   });
 });
 
 describe('Selection', () => {
   /** Reads a document until a pointer's selection finds its element, or to the end. */
   function select(pointer: string, xml: string): Selection {
-    const selection = new Selection(parsePointer(pointer) as PointerPart[]);
+    const selection = new Selection(parsePointer(pointer) as PointerScheme[]);
     const reader = new XMLInputFactory().createStreamReader(xml);
     let depth = 0;
     for (let e = reader.next(); e !== EventType.END_DOCUMENT && selection.depth === undefined; e = reader.next()) {

@@ -4,7 +4,9 @@ import {
   codepointCollation,
   HTML_ASCII_CASE_INSENSITIVE_COLLATION,
   htmlAsciiCaseInsensitiveCollation,
+  type MatchAnchor,
 } from '@/functions/collations/collation';
+import { UCA_COLLATION, ucaCollation } from '@/functions/collations/uca-collation';
 
 const utf8 = (bytes: Uint8Array | undefined): number[] => [...(bytes ?? [])];
 
@@ -46,5 +48,30 @@ describe('the HTML ASCII case-insensitive collation', () => {
     expect(utf8(htmlAsciiCaseInsensitiveCollation.key('AbC'))).toEqual(
       utf8(htmlAsciiCaseInsensitiveCollation.key('abc'))
     );
+  });
+});
+
+describe('matches', () => {
+  const anchors: readonly MatchAnchor[] = ['anywhere', 'start', 'end'];
+  const searches: readonly (readonly [string, string])[] = [
+    ['Banana', 'an'],
+    ['Banana', 'BA'],
+    ['Banana', 'NA'],
+    ['Banana', 'x'],
+    ['Banana', ''],
+    ['', 'a'],
+  ];
+
+  it.each([
+    ['codepoint', codepointCollation],
+    ['HTML ASCII case-insensitive', htmlAsciiCaseInsensitiveCollation],
+    ['UCA primary', ucaCollation(`${UCA_COLLATION}?strength=primary`)],
+  ])('agrees with find for the %s collation at every anchor', (_, collation) => {
+    for (const anchor of anchors) {
+      for (const [text, search] of searches) {
+        const found = collation.find(text, search, anchor) !== undefined;
+        expect([anchor, text, search, collation.matches(text, search, anchor)]).toEqual([anchor, text, search, found]);
+      }
+    }
   });
 });

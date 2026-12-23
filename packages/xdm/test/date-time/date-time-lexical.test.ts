@@ -1,18 +1,19 @@
 import { fc, test } from '@fast-check/vitest';
 import { codeOf } from '@test/helpers/values';
 import { describe, expect, it, vi } from 'vitest';
+import { InvalidArgumentError } from '@exemplarjs/xml';
+import { fieldsOf } from '@/date-time/calendar';
 import {
   type CalendarFields,
   formatCalendar,
   KIND_FIELDS,
   localTimezone,
   parseCalendarFields,
-  parseDurationParts,
   timezoneFromOption,
   timezoneText,
 } from '@/date-time/date-time-lexical';
 import { daysInMonth, TIMEZONE_LIMIT } from '@/date-time/gregorian';
-import { type CalendarKind, Decimal } from '@/index';
+import { type CalendarKind, Decimal, XMLGregorianCalendar, XS } from '@/index';
 
 const ZERO = Decimal.of(0n);
 /** A fraction of a second from its digits after the point, such as `'5'` for 0.5. */
@@ -136,7 +137,9 @@ describe('parseCalendarFields', () => {
 describe('formatCalendar', () => {
   it('writes each kind canonically, a fraction without trailing zeros (F&O §19.1.2.2)', () => {
     const fields = dateTime(2024, 2, 9, 7, 5, 3, { fractionalSecond: Decimal.of(500n, 3), timezone: 60 });
-    const written = (Object.keys(KIND_FIELDS) as CalendarKind[]).map((kind) => formatCalendar(kind, fields));
+    const written = (Object.keys(KIND_FIELDS) as CalendarKind[]).map((kind) =>
+      formatCalendar(fieldsOf(new XMLGregorianCalendar(XS.dateTime, fields), kind))
+    );
     expect(written).toEqual([
       '2024-02-09T07:05:03.5+01:00',
       '2024-02-09T07:05:03.5+01:00',
@@ -151,10 +154,10 @@ describe('formatCalendar', () => {
   });
 
   it('writes years with at least four digits and a minus before the common era', () => {
-    expect(formatCalendar('gYear', { year: 0 })).toBe('0000');
-    expect(formatCalendar('gYear', { year: -1 })).toBe('-0001');
-    expect(formatCalendar('gYear', { year: 12_345 })).toBe('12345');
-    expect(formatCalendar('time', { hour: 0, minute: 0, second: 0, fractionalSecond: ZERO })).toBe('00:00:00');
+    expect(formatCalendar({ year: 0 })).toBe('0000');
+    expect(formatCalendar({ year: -1 })).toBe('-0001');
+    expect(formatCalendar({ year: 12_345 })).toBe('12345');
+    expect(formatCalendar({ hour: 0, minute: 0, second: 0, fractionalSecond: ZERO })).toBe('00:00:00');
   });
 });
 
@@ -167,52 +170,6 @@ describe('timezoneText', () => {
       timezoneText(-330),
       timezoneText(TIMEZONE_LIMIT),
     ]).toEqual(['', 'Z', 'Z', '-05:30', '+14:00']);
-  });
-});
-
-describe('parseDurationParts', () => {
-  it('reads months and seconds, both with the sign', () => {
-    expect(parseDurationParts('P1Y2M3DT4H5M6.5S', 'duration')).toEqual({
-      months: 14,
-      seconds: Decimal.parse('273906.5'),
-    });
-    expect(parseDurationParts('-P1Y2M3DT4H5M6.5S', 'duration')).toEqual({
-      months: -14,
-      seconds: Decimal.parse('-273906.5'),
-    });
-    expect(parseDurationParts('-PT1S', 'duration')).toEqual({ months: 0, seconds: Decimal.of(-1n) });
-    expect(parseDurationParts('-P1M', 'duration')).toEqual({ months: -1, seconds: ZERO });
-  });
-
-  it('reads seconds only with digits on both sides of a point, as times do', () => {
-    expect(parseDurationParts('PT1.5S', 'dayTimeDuration')?.seconds).toEqual(Decimal.parse('1.5'));
-    expect(parseDurationParts('PT.5S', 'dayTimeDuration')).toBeUndefined();
-    expect(parseDurationParts('PT1.S', 'dayTimeDuration')).toBeUndefined();
-    expect(parseDurationParts('PT10M30.S', 'duration')).toBeUndefined();
-  });
-
-  it('gives a zero duration no sign', () => {
-    const zero = parseDurationParts('-P0D', 'duration');
-    expect(Object.is(zero?.months, 0)).toBe(true);
-    expect(zero?.seconds.sign()).toBe(0);
-    expect(Object.is(parseDurationParts('-P0M', 'yearMonthDuration')?.months, 0)).toBe(true);
-  });
-
-  it('needs at least one part, and a T only before a time part', () => {
-    for (const text of ['P', '-P', 'PT', 'P1DT', 'P1YT', 'P1H', 'PT1D', '1Y', 'P-1Y', 'P1.5Y', 'PT1HS']) {
-      expect(parseDurationParts(text, 'duration')).toBeUndefined();
-    }
-  });
-
-  it('keeps each subtype to its own parts', () => {
-    expect(parseDurationParts('P1Y2M', 'yearMonthDuration')?.months).toBe(14);
-    expect(parseDurationParts('P1D', 'yearMonthDuration')).toBeUndefined();
-    expect(parseDurationParts('P1Y', 'dayTimeDuration')).toBeUndefined();
-    expect(parseDurationParts('P1DT1H', 'dayTimeDuration')?.seconds).toEqual(Decimal.of(90_000n));
-  });
-
-  it('raises FODT0002 for more months than the safe integers hold', () => {
-    expect(codeOf(() => parseDurationParts('P900719925474100Y', 'yearMonthDuration'))).toBe('FODT0002');
   });
 });
 
@@ -237,21 +194,16 @@ describe('timezoneFromOption', () => {
   });
 
   it('takes minutes, or an offset written as in a lexical form', () => {
-    expect([
-      timezoneFromOption(60),
-      timezoneFromOption('+01:00'),
-      timezoneFromOption('-05:30'),
-      timezoneFromOption('Z'),
-    ]).toEqual([60, 60, -330, 0]);
+    expect([60, '+01:00', '-05:30', 'Z'].map((zone) => timezoneFromOption(zone))).toEqual([60, 60, -330, 0]);
     expect([timezoneFromOption('+14:00'), timezoneFromOption(-TIMEZONE_LIMIT)]).toEqual([
       TIMEZONE_LIMIT,
       -TIMEZONE_LIMIT,
     ]);
   });
 
-  it('raises a RangeError for a timezone that is not whole minutes within 14 hours of UTC', () => {
+  it('raises an InvalidArgumentError for a timezone that is not whole minutes within 14 hours of UTC', () => {
     for (const zone of [TIMEZONE_LIMIT + 1, 1.5, Number.NaN, '+15:00', '+01:60', '01:00', 'UTC', '+1:00']) {
-      expect(() => timezoneFromOption(zone)).toThrow(RangeError);
+      expect(() => timezoneFromOption(zone)).toThrow(InvalidArgumentError);
     }
   });
 });
@@ -295,5 +247,5 @@ const anyKindAndFields = fc
   .chain((kind) => fieldsFor(kind).map((fields) => ({ kind, fields })));
 
 test.prop([anyKindAndFields])('reads back the fields of every kind it writes', ({ kind, fields }) => {
-  expect(parseCalendarFields(formatCalendar(kind, fields), kind)).toEqual(fields);
+  expect(parseCalendarFields(formatCalendar(fields), kind)).toEqual(fields);
 });

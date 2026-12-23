@@ -170,7 +170,7 @@ describe('chunks', () => {
   );
 
   it.each(CORPUS.map((xml) => [JSON.stringify(xml).slice(0, 40), xml]))(
-    'gives the same tokens when every character waits for input, for %s',
+    'gives the same tokens when input is pending before every character, for %s',
     (_, xml) => {
       const waiting = tokens(Array.from(xml).flatMap((c) => [null, c]));
       expect(waiting).toContain('need input');
@@ -178,7 +178,7 @@ describe('chunks', () => {
     }
   );
 
-  it('reports NEED_INPUT while a token waits for text, and goes on when it comes', () => {
+  it("reports NEED_INPUT while a token's text is pending, and goes on when it comes", () => {
     const t = tokenizer(['<a>xyz', null, 'w</a>']);
     expect(t.next()).toBe(Token.START_TAG);
     expect(t.next()).toBe(Token.NEED_INPUT);
@@ -187,7 +187,7 @@ describe('chunks', () => {
     expect(describeToken(t)).toBe('text "xyzw"');
   });
 
-  it('waits for the end of the XML declaration before starting', () => {
+  it('leaves the XML declaration pending until its end arrives', () => {
     const t = new Tokenizer(textSource('<?xml', null, ' version="1.1"', null, '?><a/>'), { maxNameLength: 100 });
     expect([t.readDeclaration(), t.readDeclaration(), t.readDeclaration()]).toEqual([false, false, true]);
     expect([t.declaration?.version, t.version11, t.nextTokenStart]).toEqual(['1.1', true, 21]);
@@ -203,7 +203,7 @@ describe('chunks', () => {
     expect(start('<?xm', null, 'l', null, '-p?>')).toEqual([false, false, true, undefined]);
   });
 
-  it('gives markup as soon as it is complete, without waiting for text after it', () => {
+  it('gives markup as soon as it is complete, before the text after it arrives', () => {
     expect(tokens(['<a/>', null, '<b/>'])).toEqual(['<a/>', 'need input', '<b/>']);
     expect(tokens(['<a><!--c-->', null, '<!---->', null, '</a>'])).toEqual([
       '<a>',
@@ -217,7 +217,7 @@ describe('chunks', () => {
     expect(tokens(['<!DOCTYPE r []>', null, '<r/>'])).toEqual(['doctype r - - []', 'need input', '<r/>']);
   });
 
-  it('waits after <! and after a DOCTYPE name while what follows could still begin a keyword', () => {
+  it('reports NEED_INPUT after <! and after a DOCTYPE name while what follows could still begin a keyword', () => {
     expect(tokens(['<a><!', null, '-', null, '-c-->', '</a>'])).toEqual([
       '<a>',
       'need input',

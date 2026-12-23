@@ -3,7 +3,7 @@ import type { AttributeDeclaration, AttributeType } from '@/dtd/declarations';
 import { normalizeTokens } from '@/entities/attribute-value';
 import { ErrorCode } from '@/errors/codes';
 import { XML_BINDING } from '@/namespaces/namespaces';
-import { holdsAt, sameSpan, ScanFlag } from '@/scan/scanner';
+import { matchesAt, sameSpan, ScanFlag } from '@/scan/scanner';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
 import { isNcName } from '@/util/names';
 import { XMLNS_NAMESPACE } from '@/util/namespaces';
@@ -424,14 +424,14 @@ export class AttributeCollector {
 
 /** What an attribute without a prefix is to namespaces: `xmlns` declares one. */
 function plainKind(buffer: string, start: number, end: number): number {
-  if (end - start === XMLNS_LENGTH && holdsAt(buffer, start, 'xmlns')) return DECLARATION_KIND;
+  if (end - start === XMLNS_LENGTH && matchesAt(buffer, start, 'xmlns')) return DECLARATION_KIND;
   return PLAIN_KIND;
 }
 
 /** What a prefixed attribute is to namespaces: `xmlns:` declares one, and `xml:id` is marked as well. */
 function prefixedKind(buffer: string, start: number, colon: number): number {
-  if (colon - start === XMLNS_LENGTH && holdsAt(buffer, start, 'xmlns')) return DECLARATION_KIND;
-  const xmlId = colon - start === XML_LENGTH && holdsAt(buffer, start, 'xml:id');
+  if (colon - start === XMLNS_LENGTH && matchesAt(buffer, start, 'xmlns')) return DECLARATION_KIND;
+  const xmlId = colon - start === XML_LENGTH && matchesAt(buffer, start, 'xml:id');
   return xmlId ? PREFIXED_KIND | XMLID_KIND : PREFIXED_KIND;
 }
 

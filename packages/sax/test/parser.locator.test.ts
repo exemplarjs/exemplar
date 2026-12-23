@@ -6,7 +6,7 @@ import { type Locator, type SAXHandler, SAXParser } from '@/index';
 function positions(): { handler: SAXHandler; seen: string[] } {
   const seen: string[] = [];
   let locator: Locator | undefined;
-  const at = (what: string) => seen.push(`${what} ${locator?.lineNumber}:${locator?.columnNumber}`);
+  const at = (event: string) => seen.push(`${event} ${locator?.lineNumber}:${locator?.columnNumber}`);
   return {
     seen,
     handler: {
@@ -189,8 +189,8 @@ describe('the SAX locator during an error', () => {
     ]) {
       const seen: string[] = [];
       let locator: Locator | undefined;
-      const at = (what: string) => (e: { line: number; column: number }) =>
-        seen.push(`${what} ${locator?.lineNumber}:${locator?.columnNumber} ${e.line}:${e.column}`);
+      const at = (event: string) => (e: { line: number; column: number }) =>
+        seen.push(`${event} ${locator?.lineNumber}:${locator?.columnNumber} ${e.line}:${e.column}`);
       await parse({
         setDocumentLocator: (l) => {
           locator = l;

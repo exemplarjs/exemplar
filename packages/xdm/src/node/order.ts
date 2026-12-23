@@ -1,5 +1,6 @@
 import { NodeKind } from '@/node-kind';
 import { inScopeNamespaces } from '@/tree/namespaces';
+import { NO_NODE } from '@/tree/tree';
 import type { XdmNode } from './xdm-node.ts';
 
 /** Where a node sorts among its element's own nodes: the element, then its namespaces, then its attributes. */
@@ -7,6 +8,8 @@ const Place = { NODE: 0, NAMESPACE: 1, ATTRIBUTE: 2 } as const;
 
 /** Where a namespace node comes among its element's namespace nodes. */
 export function namespacePosition(node: XdmNode): number {
+  // A namespace node that belongs to no element is the only node of its tree.
+  if (node.index === NO_NODE) return 0;
   const prefix = node.binding?.prefix;
   return inScopeNamespaces(node.tree, node.index).findIndex((binding) => binding.prefix === prefix);
 }

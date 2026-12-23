@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a string concatenation', () => {
   it('joins the strings of its operands, the empty sequence as the empty string', () => {

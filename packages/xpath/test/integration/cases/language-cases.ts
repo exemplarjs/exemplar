@@ -194,7 +194,7 @@ export const LANGUAGE_CASES: Cases = {
     ["'x' cast as xs:integer", { code: 'FORG0001' }],
     ['() cast as xs:integer', { code: 'XPTY0004' }],
   ],
-  waiting: [
+  async: [
     [
       "for $name in ('feed', 'books') return doc($name || '.xml')/*/name(), let $doc := doc('fe' || 'ed.xml') return $doc//atom:entry[1]/atom:title/string()",
       ['xs:string feed', 'xs:string library', 'xs:string One'],
@@ -253,8 +253,9 @@ export const LANGUAGE_CASES: Cases = {
       Array.from({ length: 4 }, () => 'xs:boolean true'),
     ],
     ['1 instance of xs:nope', { code: 'XPST0051' }],
+    ['1 instance of fn:string', { code: 'XPST0051' }],
   ],
-  'more waiting': [
+  'more async': [
     [
       "(1, 2, 3)[if (doc-available('fe' || 'ed.xml')) then 2 else 0], //book//@*[doc-available(. || '.xml')], //book/ref[doc('fe' || 'ed.xml')] ! string(@to), //book ! following-sibling::book[1] ! string(@id)",
       ['xs:integer 2', 'xs:string b1 b2', 'xs:string b2', 'xs:string b3'],

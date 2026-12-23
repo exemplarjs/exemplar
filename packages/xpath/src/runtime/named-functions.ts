@@ -1,9 +1,9 @@
 import { Occurrence, type XdmValue, XS, XS_NAMESPACE } from '@exemplarjs/xdm';
 import { QName } from '@exemplarjs/xml';
-import type { FunctionDefinition } from '@/functions/function-library';
+import type { FunctionDefinition, FunctionLibrary } from '@/functions/function-library';
 import { sequenceTypeOf } from '@/functions/signatures';
 import { atomicItemType, type FunctionSignature, sequenceMatcher, type SequenceTypeMatcher } from '@/static/matchers';
-import { DEFAULT_NAMESPACES, type StaticContext } from '@/static/static-context';
+import { DEFAULT_NAMESPACES, type EvaluationContext } from '@/static/static-context';
 import { castOptions, type CastTarget, constructorCast, constructorTarget } from './casts.ts';
 import type { DynamicContext } from './dynamic-context.ts';
 import { FunctionItem } from './function-items.ts';
@@ -40,7 +40,7 @@ function constructorSignature(localName: string, target: CastTarget): FunctionSi
 }
 
 /** A constructor function as an item, such as `xs:integer#1`, casting with the static context's namespaces; undefined for none. */
-function constructorItem(localName: string, context: StaticContext): FunctionItem | undefined {
+function constructorItem(localName: string, context: EvaluationContext): FunctionItem | undefined {
   const target = constructorTarget(localName);
   if (target === undefined) return undefined;
   const cast = constructorCast(target, castOptions(context));
@@ -51,19 +51,26 @@ function constructorItem(localName: string, context: StaticContext): FunctionIte
 
 /**
  * What makes a function of the library as an item, such as `fn:abs#1`, run in the dynamic context
- * it is referred to in, with the focus that context had when the item was made. Every item made
- * shares one implementation, so the state the function keeps where it is called from lasts as long
- * as the reference does.
+ * it is referred to in, with the focus that context had when the item was made, and the static
+ * context it is named in. Every item made shares one implementation, so the state the function
+ * keeps where it is called from lasts as long as the reference does.
  */
-function definitionItemMaker(definition: FunctionDefinition, arity: number): FunctionMaker {
+function definitionItemFactory(
+  definition: FunctionDefinition,
+  arity: number,
+  evaluationContext: EvaluationContext
+): FunctionItemFactory {
   const name = functionName(definition.namespaceURI, definition.localName);
   const signature = definitionSignature(definition, arity);
-  const implementation = (definition.implementationForItem ?? definition.implementationForCall)();
+  const { implementationForItem } = definition;
+  // A function item is made away from any call, so it has no host.
+  const implementation =
+    implementationForItem === undefined
+      ? definition.implementationForCall(evaluationContext, undefined)
+      : implementationForItem(evaluationContext);
   // A function that reads the focus keeps a copy of it, as a loop may move the context it was made in.
-  if (definition.reads === undefined)
-    return (context) => new FunctionItem(name, signature, (args) => implementation(args, context));
   return (context) => {
-    const focus = context.copy();
+    const focus = definition.reads === undefined ? context : context.copy();
     return new FunctionItem(name, signature, (args) => implementation(args, focus));
   };
 }
@@ -72,7 +79,7 @@ function definitionItemMaker(definition: FunctionDefinition, arity: number): Fun
 export const MAX_ARITY = 1_048_576;
 
 /** What makes a named function's item in a dynamic context. */
-export type FunctionMaker = (context: DynamicContext) => FunctionItem;
+export type FunctionItemFactory = (context: DynamicContext) => FunctionItem;
 
 /**
  * What makes the function item a name and arity give: a constructor function, the same in every
@@ -83,14 +90,26 @@ export function namedFunction(
   namespaceURI: string,
   localName: string,
   arity: number,
-  context: StaticContext,
-  library = context.functions
-): FunctionMaker | undefined {
+  context: EvaluationContext,
+  library: FunctionLibrary
+): FunctionItemFactory | undefined {
   if (arity > MAX_ARITY) return undefined;
   if (namespaceURI === XS_NAMESPACE) {
     const item = arity === 1 ? constructorItem(localName, context) : undefined;
     return item === undefined ? undefined : () => item;
   }
   const definition = library.find(namespaceURI, localName, arity);
-  return definition === undefined ? undefined : definitionItemMaker(definition, arity);
+  return definition === undefined ? undefined : definitionItemFactory(definition, arity, context);
+}
+
+/** Whether a function of a name is known, a constructor function or one of a library: of an arity, or of any when none is given. */
+export function hasNamedFunction(
+  namespaceURI: string,
+  localName: string,
+  arity: number | undefined,
+  library: FunctionLibrary
+): boolean {
+  if (namespaceURI === XS_NAMESPACE) return (arity ?? 1) === 1 && constructorTarget(localName) !== undefined;
+  if (arity === undefined) return library.hasName(namespaceURI, localName);
+  return library.find(namespaceURI, localName, arity) !== undefined;
 }

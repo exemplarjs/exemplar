@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b' } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b' } };
 
 describe('a dynamic call', () => {
   it('calls the function item an expression gives', () => {
@@ -48,8 +48,8 @@ describe('a dynamic call', () => {
     );
   });
 
-  it('gives the promise of a function item to what waits for it', async () => {
-    await expectOutcomesWaiting([
+  it('gives the promise of a function item to what awaits it', async () => {
+    await expectResourceOutcomes([
       ['let $f := doc#1 return $f("u:" || "b.xml")/b/string()', '3', '3'],
       ['(function($u) { doc($u)/b/string() })("u:" || "b.xml")', '3', '3'],
       ['(function($u) as xs:string { doc($u)/b/string() })("u:b.xml")', '3', '3'],

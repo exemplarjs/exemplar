@@ -1,7 +1,10 @@
-import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { describe, expect, it } from 'vitest';
+import { NodeSequence } from '@exemplarjs/xdm/internal';
+import { XPathCompiler } from '@/index';
+import { parse } from '../../helpers/evaluate.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a set operation', () => {
   it('gives nodes in document order without duplicates', () => {
@@ -17,6 +20,10 @@ describe('a set operation', () => {
         ['//book except //none', 'element book #2, element book #7'],
         ['//none except //book', ''],
         ['//none intersect //book', ''],
+        ['//none | //absent', ''],
+        ['//none | //book[1]', 'element book #2'],
+        ['//book[1] | //none', 'element book #2'],
+        ['//book[1] intersect //none', ''],
         ['//none | //book', 'element book #2, element book #7'],
         ['//book | //none', 'element book #2, element book #7'],
         ['(//book[2], //book[1]) except //price', 'element book #2, element book #7'],
@@ -28,12 +35,37 @@ describe('a set operation', () => {
     );
   });
 
+  it('combine nodes of one tree by their indexes', () => {
+    const doc = parse('<r><a/><b/><c/></r>');
+    const evaluated = (expression: string) => new XPathCompiler().compile(expression).evaluate(doc);
+    expect(evaluated('//a | //c | //b')).toBeInstanceOf(NodeSequence);
+    expect(evaluated('//* except //b')).toBeInstanceOf(NodeSequence);
+    expect(evaluated('//* intersect (//c, //a)')).toBeInstanceOf(NodeSequence);
+    expect(evaluated('//* except ()')).toBeInstanceOf(NodeSequence);
+    expect(evaluated('() | //*')).toBeInstanceOf(NodeSequence);
+  });
+
+  it('combine nodes of several trees as nodes', () => {
+    expectOutcomes(
+      [
+        ["count(parse-xml('<x/>')/* | //book)", 'xs:integer 3'],
+        ["(parse-xml('<x/>')/*, //book[1]) intersect //book", 'element book #2'],
+        ["(//book[2], parse-xml('<x/>')/*) except //book", 'element x #1'],
+        ['//book/@id except ()', 'attribute id #0, attribute id #2'],
+        ['() intersect //book/@id', ''],
+      ],
+      SETTING
+    );
+  });
+
   it('raises XPTY0004 for an operand that is not nodes', () => {
     expectOutcomes(
       [
         ['1 | //book', 'error XPTY0004'],
         ['//book intersect 1', 'error XPTY0004'],
         ['(//book, 1) except //book', 'error XPTY0004'],
+        ['1 | //none', 'error XPTY0004'],
+        ['//none | 1', 'error XPTY0004'],
       ],
       SETTING
     );

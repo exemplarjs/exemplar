@@ -1,4 +1,4 @@
-import { doubleParts } from '@/numeric/double-layout';
+import { significandAndExponent } from '@/numeric/double-layout';
 import { Decimal } from './decimal.ts';
 
 /** The lexical form of `xs:double` and `xs:float` apart from INF and NaN (XML Schema Part 2, §3.2.5.1). */
@@ -16,15 +16,6 @@ export function parseDouble(text: string): number | undefined {
   return FLOATING_LEXICAL.test(text) ? Number(text) : undefined;
 }
 
-/** The text of NaN, the infinities and the zeros, or undefined for other values. */
-function specialText(value: number): string | undefined {
-  if (Number.isNaN(value)) return 'NaN';
-  if (value === Number.POSITIVE_INFINITY) return 'INF';
-  if (value === Number.NEGATIVE_INFINITY) return '-INF';
-  if (value === 0) return Object.is(value, -0) ? '-0' : '0';
-  return undefined;
-}
-
 /** A finite, non-zero double written as XPath writes it in scientific notation: `1.0E6`, `-1.5E-7`. */
 export function scientific(value: number): string {
   const [mantissa = '', exponent = ''] = value.toExponential().split('e');
@@ -38,8 +29,9 @@ export function scientific(value: number): string {
  * and `-0`.
  */
 export function doubleToString(value: number): string {
-  const special = specialText(value);
-  return special ?? formatNumber(value, Math.abs(value));
+  if (Object.is(value, -0)) return '-0';
+  if (!Number.isFinite(value) || value === 0) return String(value).replace('Infinity', 'INF');
+  return formatNumber(value, Math.abs(value));
 }
 
 /** A finite number's digits in plain notation when `magnitude` is from one millionth up to a million, else scientific. */
@@ -50,7 +42,7 @@ export function formatNumber(digits: number, magnitude: number): string {
 
 /** A finite double as an exact fraction of bigints, its denominator a power of two. */
 export function doubleToFraction(value: number): [bigint, bigint] {
-  const [significand, exponent] = doubleParts(value);
+  const [significand, exponent] = significandAndExponent(value);
   const signed = value < 0 ? -significand : significand;
   return exponent >= 0 ? [signed << BigInt(exponent), 1n] : [signed, 1n << BigInt(-exponent)];
 }

@@ -3,6 +3,7 @@ import type {
   ArgumentSyntax,
   AxisStepSyntax,
   ExpressionSyntax,
+  ItemTypeSyntax,
   LookupKeySyntax,
   MapEntrySyntax,
   NodeTestSyntax,
@@ -10,7 +11,7 @@ import type {
   SingleTypeSyntax,
   UnresolvedName,
 } from '@/internal';
-import { printItemType, printName, printSequenceType } from '@/static/type-text';
+import { printName } from '@/static/type-resolution';
 
 /** The kinds that print as one unit, needing no parentheses as an operand. */
 const ATOMS = new Set<string>([
@@ -25,7 +26,6 @@ const ATOMS = new Set<string>([
   'square-array-constructor',
   'curly-array-constructor',
   'lookup',
-  'unary-lookup',
   'filter',
   'dynamic-call',
   'axis-step',
@@ -62,6 +62,65 @@ function printArguments(argumentList: readonly ArgumentSyntax[]): string {
 /** A lookup key: `*`, or an expression in parentheses. */
 function printKey(key: LookupKeySyntax): string {
   return key === '*' ? '*' : `(${printXPath(key)})`;
+}
+
+/** The item types that take nothing in their parentheses but `*`, as they are written. */
+const CONSTANT_TYPE_TEXTS: Readonly<Record<string, string>> = {
+  'any-item-test': 'item()',
+  'any-kind-test': 'node()',
+  'comment-test': 'comment()',
+  'text-test': 'text()',
+  'namespace-node-test': 'namespace-node()',
+  'any-function-test': 'function(*)',
+  'any-map-test': 'map(*)',
+  'any-array-test': 'array(*)',
+};
+
+/** An item type; function tests go in parentheses, so that an occurrence indicator after them is theirs. */
+function printItemType(itemType: ItemTypeSyntax): string {
+  switch (itemType.kind) {
+    case 'atomic-or-union-type': {
+      return printName(itemType.name);
+    }
+    case 'document-test': {
+      return `document-node(${itemType.elementTest === undefined ? '' : printItemType(itemType.elementTest)})`;
+    }
+    case 'element-test':
+    case 'attribute-test': {
+      const keyword = itemType.kind === 'element-test' ? 'element' : 'attribute';
+      const name = itemType.name === undefined ? '' : printName(itemType.name);
+      if (itemType.typeName === undefined) return `${keyword}(${name})`;
+      const nillable = itemType.kind === 'element-test' && itemType.nillable ? '?' : '';
+      return `${keyword}(${name === '' ? '*' : name}, ${printName(itemType.typeName)}${nillable})`;
+    }
+    case 'schema-element-test': {
+      return `schema-element(${printName(itemType.name)})`;
+    }
+    case 'schema-attribute-test': {
+      return `schema-attribute(${printName(itemType.name)})`;
+    }
+    case 'processing-instruction-test': {
+      return `processing-instruction(${itemType.target ?? ''})`;
+    }
+    case 'typed-function-test': {
+      const parameters = itemType.parameterTypes.map((type) => printSequenceType(type)).join(', ');
+      return `(function(${parameters}) as ${printSequenceType(itemType.returnType)})`;
+    }
+    case 'typed-map-test': {
+      return `map(${printName(itemType.keyType.name)}, ${printSequenceType(itemType.valueType)})`;
+    }
+    case 'typed-array-test': {
+      return `array(${printSequenceType(itemType.memberType)})`;
+    }
+    default: {
+      return CONSTANT_TYPE_TEXTS[itemType.kind] as string;
+    }
+  }
+}
+
+/** A sequence type. */
+function printSequenceType(type: SequenceTypeSyntax): string {
+  return type.kind === 'empty-sequence-type' ? 'empty-sequence()' : `${printItemType(type.itemType)}${type.occurrence}`;
 }
 
 /** A node test. */
@@ -116,13 +175,6 @@ function printDeclaredType(type: SequenceTypeSyntax | undefined): string {
 function printEntry(entry: MapEntrySyntax): string {
   return `${operand(entry.key)} : ${operand(entry.value)}`;
 }
-
-/** The symbols of the operations that have no operator of their own. */
-const OPERATION_SYMBOLS: Readonly<Record<string, string>> = {
-  'string-concatenation': '||',
-  range: 'to',
-  'simple-map': '!',
-};
 
 /** Bindings of a `for`, `some` or `every` (`in`), or of a `let` (`:=`). */
 function printBindings(
@@ -180,9 +232,6 @@ export function printXPath(expression: ExpressionSyntax): string {
     case 'lookup': {
       return `${postfixBase(expression.base)}?${printKey(expression.key)}`;
     }
-    case 'unary-lookup': {
-      return `?${printKey(expression.key)}`;
-    }
     case 'filter': {
       return `${postfixBase(expression.base)}[${printXPath(expression.predicate)}]`;
     }
@@ -198,13 +247,11 @@ export function printXPath(expression: ExpressionSyntax): string {
     case 'logical':
     case 'comparison':
     case 'arithmetic':
-    case 'set-operation': {
-      return `${operand(expression.left)} ${expression.operator} ${operand(expression.right)}`;
-    }
+    case 'set-operation':
     case 'string-concatenation':
     case 'range':
     case 'simple-map': {
-      return `${operand(expression.left)} ${OPERATION_SYMBOLS[expression.kind]} ${operand(expression.right)}`;
+      return `${operand(expression.left)} ${expression.operator} ${operand(expression.right)}`;
     }
     case 'unary': {
       return `${expression.operator}${operand(expression.operand)}`;
@@ -221,20 +268,15 @@ export function printXPath(expression: ExpressionSyntax): string {
     case 'cast-as': {
       return `${operand(expression.operand)} cast as ${printSingleType(expression.type)}`;
     }
-    case 'static-arrow': {
-      return `${operand(expression.operand)} => ${printName(expression.name)}${printArguments(expression.arguments)}`;
-    }
-    case 'dynamic-arrow': {
-      return `${operand(expression.operand)} => (${printXPath(expression.function)})${printArguments(expression.arguments)}`;
-    }
     case 'for': {
       return `for ${printBindings(expression.bindings, 'in')} return ${operand(expression.body)}`;
     }
     case 'let': {
       return `let ${printBindings(expression.bindings, ':=')} return ${operand(expression.body)}`;
     }
-    case 'quantified': {
-      return `${expression.quantifier} ${printBindings(expression.bindings, 'in')} satisfies ${operand(expression.condition)}`;
+    case 'some':
+    case 'every': {
+      return `${expression.kind} ${printBindings(expression.bindings, 'in')} satisfies ${operand(expression.body)}`;
     }
     default: {
       const { condition, thenExpression, elseExpression } = expression;

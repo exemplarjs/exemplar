@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
 import { errorCode } from '../../helpers/evaluate.ts';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('a cast', () => {
   it('casts the one value of its operand to a type', () => {

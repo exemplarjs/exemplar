@@ -103,7 +103,7 @@ export class XMLInputFactory {
 }
 
 /** Readers kept for the module's lifetime, so that V8 keeps the hidden classes the optimized parsing code checks for. */
-export const RESIDENT_READERS: readonly PublicStreamReader[] = [
+export const RETAINED_READERS: readonly PublicStreamReader[] = [
   new XMLInputFactory().createStreamReader('<a/>'),
   new XMLInputFactory().createStreamReader(new TextEncoder().encode('<a/>')),
 ];

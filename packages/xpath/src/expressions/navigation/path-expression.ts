@@ -2,19 +2,19 @@ import {
   inDocumentOrder,
   isNode,
   NO_NODE,
-  type NodeIterator,
   type Tree,
   type XdmItem,
   type XdmNode,
   type XdmValue,
 } from '@exemplarjs/xdm';
-import { indexesOf, inIndexOrder, onlyNodeIndex, sharedTree } from '@exemplarjs/xdm/internal';
+import { nodeSequenceOf, onlyNodeIndex, orderedIndexesOf, sequenceOf, sharedTree } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { Expression } from '@/expressions/expression';
+import { type Expression, StreamedExpression } from '@/expressions/expression';
 import { after, type Awaitable, flatMapIndexes } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { allItems, ArrayStream, countItems, type ItemStream } from '@/runtime/item-streams';
-import { type AttributeStream, AxisStream, firstStringValue, IndexListStream } from '@/runtime/node-streams';
+import { allItems, type ItemStream } from '@/runtime/item-streams';
+import { nodesInDocumentOrder } from '@/runtime/node-sets';
+import { type AttributeStream, AxisStream, nextStringValueOf, indexListStream, streamOf } from '@/runtime/node-streams';
 import { nodesOfKind } from '@/types/static-type';
 import { AxisStep } from './axis-step.ts';
 
@@ -28,6 +28,23 @@ export function stepNode(item: XdmItem): XdmNode {
   return item;
 }
 
+/** The nodes of a path from a chain of index iterators, one for each step, read only as far as the caller reads. */
+type Chain = AxisStream | AttributeStream;
+
+/** What the last step of a path starts from: one node by index, several, or a chain that gives the path's own nodes. */
+type LastStepStart = number | readonly number[] | Chain;
+
+/** Whether a path's start is a chain rather than a list of indexes. */
+function isChain(start: readonly number[] | Chain): start is Chain {
+  return !Array.isArray(start);
+}
+
+/** Whether steps can run as a chain of index iterators: several of children, the last of children or attributes. */
+function canChain(steps: readonly AxisStep[]): boolean {
+  const last = steps.length - 1;
+  return last > 0 && steps.every((step, index) => step.canChainChildren || (index === last && step.canChainAttributes));
+}
+
 /**
  * A path whose steps after the first are axis steps: `//section/para`, `$book/chapter/@id`.
  *
@@ -36,20 +53,18 @@ export function stepNode(item: XdmItem): XdmNode {
  * nodes are made, as they are read. A path that starts with a step, as `buyer/@person` does, starts
  * from the index of a focus held so. Any other value has each step applied node by node.
  */
-export class PathExpression extends Expression {
+export class PathExpression extends StreamedExpression {
   readonly #first: Expression;
   readonly #steps: readonly AxisStep[];
   readonly #last: AxisStep;
   /** Whether every step selects from indexes, with the attribute axis only as the last. */
   readonly #selectsFromIndexes: boolean;
-  /** Whether one step follows the first expression, as in `$x/@*`. */
-  readonly #hasOneStep: boolean;
-  /** The first step, when it too selects from indexes and can start from the focus node's index; else undefined. */
-  readonly #firstStepFromFocus: AxisStep | undefined;
-  /** Whether the steps after the first can run as a chain of index iterators: children, then children or attributes last. */
-  readonly #stepsCanChain: boolean;
-  /** The first step, when the path runs from a focus held by index as a chain of index iterators; else undefined. */
-  readonly #chainFirstStep: AxisStep | undefined;
+  /** Every step, when the first is one too and all can run from the index of a focus held so; else undefined. */
+  readonly #stepsFromFocus: readonly AxisStep[] | undefined;
+  /** Whether the steps after the first, being several, can run as a chain of index iterators from one node. */
+  readonly #canChain: boolean;
+  /** Whether `#stepsFromFocus` can run as a chain of index iterators. */
+  readonly #canChainFromFocus: boolean;
 
   /** A path from a first step through one or more axis steps. */
   constructor(first: Expression, steps: readonly AxisStep[]) {
@@ -60,175 +75,107 @@ export class PathExpression extends Expression {
     this.#first = first;
     this.#steps = steps;
     this.#last = last;
-    let isAsync = first.isAsync;
-    let selectsFromIndexes = true;
-    for (let index = 0; index < steps.length; index++) {
-      const step = steps[index] as AxisStep;
-      isAsync ||= step.isAsync;
-      // Every step selects from indexes, with the attribute axis only as the last.
-      selectsFromIndexes &&= step.selectsFromIndexes && (step.axis !== 'attribute' || index === steps.length - 1);
-    }
-    this.isAsync = isAsync;
-    this.#selectsFromIndexes = selectsFromIndexes;
-    this.#hasOneStep = steps.length === 1;
-    // The first step starts from a focus held by index when it too selects from indexes, off the attribute axis.
-    const firstSelectsFromIndexes = first instanceof AxisStep && first.selectsFromIndexes && first.axis !== 'attribute';
-    this.#firstStepFromFocus = selectsFromIndexes && firstSelectsFromIndexes ? first : undefined;
-    this.#stepsCanChain =
-      steps.every((step) => step === last || step.canChainChildren) &&
-      (last.canChainChildren || last.canChainAttributes);
-    this.#chainFirstStep =
-      this.#stepsCanChain && this.#firstStepFromFocus?.canChainChildren === true ? this.#firstStepFromFocus : undefined;
+    this.isAsync = first.isAsync || steps.some((step) => step.isAsync);
+    this.#selectsFromIndexes = steps.every(
+      (step) => step.selectsFromIndexes && (step === last || step.axis !== 'attribute')
+    );
+    const startsFromFocus =
+      this.#selectsFromIndexes && first instanceof AxisStep && first.selectsFromIndexes && first.axis !== 'attribute';
+    this.#stepsFromFocus = startsFromFocus ? [first].concat(steps) : undefined;
+    this.#canChain = canChain(steps);
+    this.#canChainFromFocus = this.#stepsFromFocus !== undefined && canChain(this.#stepsFromFocus);
   }
 
   /** Every node of the path; from one node, the last step's nodes are read at once, not one by one. */
   evaluate(context: DynamicContext): XdmValue {
-    const chain = this.#chainFromFocus(context);
-    if (chain !== undefined) return allItems(chain);
-    const fromFocus = this.#indexesFromFocus(context);
-    if (fromFocus !== undefined) return this.#lastStepValue(context.tree as Tree, fromFocus, context);
-    const value = this.#first.evaluate(context);
-    const tree = this.#selectsFromIndexes ? sharedTree(value) : undefined;
-    if (tree === undefined) return this.#nodeByNode(value, context);
-    const start = this.#hasOneStep ? onlyNodeIndex(value) : NO_NODE;
-    if (start !== NO_NODE) return this.#last.selectAt(tree, start, context);
-    const valueChain = this.#chainFromValue(tree, value, context);
-    if (valueChain !== undefined) return allItems(valueChain);
-    return this.#lastStepValue(tree, this.#indexesFromValue(tree, value, context), context);
+    const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
+    const tree = this.#treeOf(value, context);
+    if (tree === undefined) return this.#nodeByNode(value as XdmValue, context);
+    const start = this.#startOfLastStep(tree, value, context);
+    if (typeof start === 'number') return this.#last.selectAt(tree, start, context);
+    if (isChain(start)) return allItems(start);
+    if (this.#last.axis === 'attribute') return allItems(this.#last.attributesOf(tree, start, context));
+    return nodeSequenceOf(tree, this.#last.indexesFrom(tree, start, context));
   }
 
+  /** The nodes as a stream; from one node, the last step walks only as far as it is read. */
   override iterate(context: DynamicContext): ItemStream {
-    const chain = this.#chainFromFocus(context);
-    if (chain !== undefined) return chain;
-    const fromFocus = this.#indexesFromFocus(context);
-    if (fromFocus !== undefined) return this.#lastStepStream(context.tree as Tree, fromFocus, context);
-    const value = this.#first.evaluate(context);
-    const tree = this.#selectsFromIndexes ? sharedTree(value) : undefined;
-    if (tree === undefined) return new ArrayStream(this.#nodeByNode(value, context));
-    const start = this.#hasOneStep ? onlyNodeIndex(value) : NO_NODE;
-    if (start !== NO_NODE) return this.#last.streamAt(tree, start, context);
-    return (
-      this.#chainFromValue(tree, value, context) ??
-      this.#lastStepStream(tree, this.#indexesFromValue(tree, value, context), context)
-    );
+    const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
+    const tree = this.#treeOf(value, context);
+    if (tree === undefined) return streamOf(this.#nodeByNode(value as XdmValue, context));
+    const start = this.#startOfLastStep(tree, value, context);
+    if (typeof start === 'number') return this.#last.streamAt(tree, start, context);
+    return isChain(start) ? start : this.#lastStepStream(tree, start, context);
   }
 
   /** The string value of the first node. */
   override evaluateAsString(context: DynamicContext): string | undefined {
-    const chain = this.#chainFromFocus(context);
-    if (chain !== undefined) return chain.nextStringValue();
-    const fromFocus = this.#indexesFromFocus(context);
-    if (fromFocus !== undefined) return this.#lastStepString(context.tree as Tree, fromFocus, context);
-    const value = this.#first.evaluate(context);
-    const tree = this.#selectsFromIndexes ? sharedTree(value) : undefined;
-    if (tree === undefined) return (this.#nodeByNode(value, context)[0] as XdmNode | undefined)?.stringValue;
-    const start = this.#hasOneStep ? onlyNodeIndex(value) : NO_NODE;
-    if (start !== NO_NODE) return this.#last.stringAt(tree, start, context);
-    const valueChain = this.#chainFromValue(tree, value, context);
-    if (valueChain !== undefined) return valueChain.nextStringValue();
-    return this.#lastStepString(tree, this.#indexesFromValue(tree, value, context), context);
-  }
-
-  override count(context: DynamicContext): number {
-    return countItems(this.iterate(context));
+    const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
+    const tree = this.#treeOf(value, context);
+    if (tree === undefined)
+      return (this.#nodeByNode(value as XdmValue, context).at(0) as XdmNode | undefined)?.stringValue;
+    const start = this.#startOfLastStep(tree, value, context);
+    if (typeof start === 'number') return this.#last.stringAt(tree, start, context);
+    return isChain(start) ? start.nextStringValue() : nextStringValueOf(this.#lastStepStream(tree, start, context));
   }
 
   /** Whether the path has any node: the first the last step reaches from the nodes before it. */
   override effectiveBooleanValue(context: DynamicContext): boolean {
-    const chain = this.#chainFromFocus(context);
-    if (chain !== undefined) return chain.skip();
-    const fromFocus = this.#indexesFromFocus(context);
-    if (fromFocus !== undefined) return this.#lastStepMatches(context.tree as Tree, fromFocus, context);
-    const value = this.#first.evaluate(context);
-    const tree = this.#selectsFromIndexes ? sharedTree(value) : undefined;
-    if (tree === undefined) return this.#nodeByNode(value, context).length > 0;
-    const start = this.#hasOneStep ? onlyNodeIndex(value) : NO_NODE;
-    if (start !== NO_NODE) return this.#last.matchesAt(tree, start, context);
-    const valueChain = this.#chainFromValue(tree, value, context);
-    if (valueChain !== undefined) return valueChain.skip();
-    return this.#lastStepMatches(tree, this.#indexesFromValue(tree, value, context), context);
-  }
-
-  /** The last step's nodes from the indexes of the nodes it starts from; from one node, read at once. */
-  #lastStepValue(tree: Tree, indexes: readonly number[], context: DynamicContext): XdmValue {
-    const last = this.#last;
-    if (indexes.length === 1) return last.selectAt(tree, indexes[0] as number, context);
-    if (last.axis === 'attribute') return allItems(last.attributesOf(tree, indexes, context));
-    return allItems(new IndexListStream(tree, last.indexesFrom(tree, indexes, context)));
-  }
-
-  /** The last step's nodes as a stream; from one node, walking only as far as it is read. */
-  #lastStepStream(tree: Tree, indexes: readonly number[], context: DynamicContext): ItemStream {
-    const last = this.#last;
-    if (indexes.length === 1) return last.streamAt(tree, indexes[0] as number, context);
-    if (last.axis === 'attribute') return last.attributesOf(tree, indexes, context);
-    return new IndexListStream(tree, last.indexesFrom(tree, indexes, context));
-  }
-
-  /** The string value of the last step's first node; from one node, the step's own string of it. */
-  #lastStepString(tree: Tree, indexes: readonly number[], context: DynamicContext): string | undefined {
-    if (indexes.length === 1) return this.#last.stringAt(tree, indexes[0] as number, context);
-    return firstStringValue(this.#lastStepStream(tree, indexes, context));
-  }
-
-  /** Whether the last step selects a node from any of the indexes. */
-  #lastStepMatches(tree: Tree, indexes: readonly number[], context: DynamicContext): boolean {
-    for (const index of indexes) if (this.#last.matchesAt(tree, index, context)) return true;
+    const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
+    const tree = this.#treeOf(value, context);
+    if (tree === undefined) return this.#nodeByNode(value as XdmValue, context).length > 0;
+    const start = this.#startOfLastStep(tree, value, context);
+    if (typeof start === 'number') return this.#last.matchesAt(tree, start, context);
+    if (isChain(start)) return start.skip();
+    for (let index = 0; index < start.length; index++)
+      if (this.#last.matchesAt(tree, start[index] as number, context)) return true;
     return false;
   }
 
+  /** The last step's nodes from the nodes it starts from, other than one alone, as a stream. */
+  #lastStepStream(tree: Tree, indexes: readonly number[], context: DynamicContext): ItemStream {
+    const last = this.#last;
+    if (last.axis === 'attribute') return last.attributesOf(tree, indexes, context);
+    return indexListStream(tree, last.indexesFrom(tree, indexes, context));
+  }
+
+  /** Whether the path runs from a focus held by index, with the first step taken as the others are. */
+  #startsFromFocus(context: DynamicContext): boolean {
+    return this.#stepsFromFocus !== undefined && context.tree !== undefined;
+  }
+
   /**
-   * The path's nodes from a focus held by index, as a chain of index iterators, one for each step,
-   * read only as far as the caller reads; undefined when the path does not run so.
+   * The tree the steps run in by index, from the first step's value, or from the focus when there is none; undefined
+   * for a value whose nodes the steps are to be applied to one by one.
    */
-  #chainFromFocus(context: DynamicContext): AxisStream | AttributeStream | undefined {
-    const start = this.#chainFirstStep;
-    const tree = context.tree;
-    if (start === undefined || tree === undefined) return undefined;
-    return this.#chainSteps(tree, start.indexIteratorAt(tree, context.node, context), 0, context);
+  #treeOf(value: XdmValue | undefined, context: DynamicContext): Tree | undefined {
+    if (value === undefined) return context.tree;
+    return this.#selectsFromIndexes ? sharedTree(value) : undefined;
   }
 
-  /** The path's nodes from a first value of one node, as a chain through two steps or more; undefined when the path does not run so. */
-  #chainFromValue(tree: Tree, value: XdmValue, context: DynamicContext): AxisStream | AttributeStream | undefined {
-    const steps = this.#steps;
-    if (!this.#stepsCanChain || steps.length === 1 || value.length !== 1) return undefined;
-    const start = (steps[0] as AxisStep).indexIteratorAt(tree, (value[0] as XdmNode).index, context);
-    return this.#chainSteps(tree, start, 1, context);
+  /** What the last step starts from, reached from the first step's value, or from the focus when there is none. */
+  #startOfLastStep(tree: Tree, value: XdmValue | undefined, context: DynamicContext): LastStepStart {
+    const isFromFocus = value === undefined;
+    const steps = isFromFocus ? (this.#stepsFromFocus as readonly AxisStep[]) : this.#steps;
+    const node = isFromFocus ? context.node : onlyNodeIndex(value);
+    if (node !== NO_NODE) {
+      if (steps.length === 1) return node;
+      if (isFromFocus ? this.#canChainFromFocus : this.#canChain) return this.#chainFrom(tree, node, steps, context);
+    }
+    let indexes = isFromFocus || node !== NO_NODE ? [node] : orderedIndexesOf(value);
+    for (let index = 0; index < steps.length - 1 && indexes.length > 0; index++)
+      indexes = (steps[index] as AxisStep).indexesFrom(tree, indexes, context);
+    return indexes.length === 1 ? (indexes[0] as number) : indexes;
   }
 
-  /** A chain from the nodes a first iterator gives, through the steps from `from` to the last. */
-  #chainSteps(tree: Tree, first: NodeIterator, from: number, context: DynamicContext): AxisStream | AttributeStream {
-    const steps = this.#steps;
-    let nodes = first;
-    for (let index = from; index < steps.length - 1; index++)
+  /** The nodes steps select from a node, as a chain of index iterators, one for each step. */
+  #chainFrom(tree: Tree, node: number, steps: readonly AxisStep[], context: DynamicContext): Chain {
+    let nodes = (steps[0] as AxisStep).indexIteratorAt(tree, node, context);
+    for (let index = 1; index < steps.length - 1; index++)
       nodes = (steps[index] as AxisStep).indexIteratorFrom(tree, nodes, context);
     const last = this.#last;
     if (last.axis === 'attribute') return last.attributeStreamFrom(tree, nodes);
     return new AxisStream(tree, last.indexIteratorFrom(tree, nodes, context));
-  }
-
-  /**
-   * The indexes of the nodes the last step starts from, from the index of a focus held so, through
-   * the first step and those between; undefined when the path does not start from the focus index.
-   */
-  #indexesFromFocus(context: DynamicContext): number[] | undefined {
-    const firstStep = this.#firstStepFromFocus;
-    const tree = context.tree;
-    if (firstStep === undefined || tree === undefined) return undefined;
-    return this.#applyMiddleSteps(tree, firstStep.indexesFrom(tree, [context.node], context), context);
-  }
-
-  /** The indexes of the nodes the last step starts from: the first step's value's, through the steps between. */
-  #indexesFromValue(tree: Tree, value: XdmValue, context: DynamicContext): number[] {
-    return this.#applyMiddleSteps(tree, inIndexOrder(indexesOf(value)), context);
-  }
-
-  /** The indexes the steps between the first and the last reach from the first step's indexes. */
-  #applyMiddleSteps(tree: Tree, firstIndexes: number[], context: DynamicContext): number[] {
-    let indexes = firstIndexes;
-    for (let step = 0; step < this.#steps.length - 1 && indexes.length > 0; step++)
-      indexes = (this.#steps[step] as AxisStep).indexesFrom(tree, indexes, context);
-    return indexes;
   }
 
   /** Each step applied to every node of the value before it, the nodes of each step in document order without duplicates. */
@@ -237,9 +184,11 @@ export class PathExpression extends Expression {
     for (const step of this.#steps) {
       if (nodes.length === 0) return nodes;
       const found: XdmNode[] = [];
-      for (const item of nodes)
-        for (const node of step.selectFrom(stepNode(item), context)) found.push(node as XdmNode);
-      nodes = nodes.length === 1 ? found : inDocumentOrder(found);
+      for (let position = 0; position < nodes.length; position++) {
+        const selected = step.selectFrom(stepNode(nodes.at(position) as XdmItem), context);
+        for (let index = 0; index < selected.length; index++) found.push(selected.at(index) as XdmNode);
+      }
+      nodes = sequenceOf(nodes.length === 1 ? found : inDocumentOrder(found));
     }
     return nodes;
   }
@@ -251,8 +200,10 @@ export class PathExpression extends Expression {
     for (const step of this.#steps)
       nodes = after(nodes, (before) =>
         after(
-          flatMapIndexes(before.length, (index) => step.selectFromAsync(stepNode(before[index] as XdmItem), context)),
-          (found) => inDocumentOrder(found as readonly XdmNode[])
+          flatMapIndexes(before.length, (index) =>
+            step.selectFromAsync(stepNode(before.at(index) as XdmItem), context)
+          ),
+          nodesInDocumentOrder
         )
       );
     return nodes;

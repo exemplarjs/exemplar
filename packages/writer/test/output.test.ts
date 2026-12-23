@@ -16,6 +16,15 @@ describe('Output', () => {
     expect(out.isEncoded).toBe(false);
   });
 
+  it('hands many small pieces on in the order they were written', () => {
+    const chunks: string[] = [];
+    const out = new Output({ write: (chunk) => chunks.push(chunk) }, encoderFor('UTF-8'));
+    const pieces = Array.from({ length: 1000 }, (_, index) => `${index};`);
+    for (const piece of pieces) out.write(piece);
+    out.flush();
+    expect(chunks).toEqual([pieces.join('')]);
+  });
+
   it('encodes each chunk for a byte sink, a byte order mark first when the encoding has one', () => {
     const sink = new BytesSink();
     const out = new Output(sink, encoderFor('UTF-16'));

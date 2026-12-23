@@ -78,12 +78,15 @@ jobs:
       - name: Lint and type-check exemplar-tests
         working-directory: exemplar-tests
         run: pnpm lint:ci && pnpm typecheck
-      - name: Run the suites on Node
+      - name: The runner's own tests, and exemplar's consistency and fuzz tests over the suites
+        working-directory: exemplar-tests
+        run: pnpm test
+      - name: Run the suites on Node, held to the expected failures and the Java references
         working-directory: exemplar-tests
         run: pnpm conformance
       - name: Run the XML suite on Bun
         working-directory: exemplar-tests
-        run: bun tools/conformance/src/cli.ts exemplar
+        run: bun tools/conformance/src/cli.ts xmlts --processors exemplar
 
   # exemplar-docs' branch of the same name, or else its main: type-checks every sample against this change's build.
   docs:

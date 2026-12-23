@@ -4,6 +4,14 @@ import { QName } from '@exemplarjs/xml';
 import { DEFAULT_PREFIXES, parseQName } from '@/index';
 import { sameQName } from '@/text/qname-value';
 
+describe('DEFAULT_PREFIXES', () => {
+  it('binds no prefix by default but xml', () => {
+    expect(DEFAULT_PREFIXES('')).toBe('');
+    expect(DEFAULT_PREFIXES('xml')).toBe('http://www.w3.org/XML/1998/namespace');
+    expect(DEFAULT_PREFIXES('p')).toBeUndefined();
+  });
+});
+
 describe('parseQName', () => {
   const resolve = (prefix: string): string | undefined => ({ '': 'urn:default', p: 'urn:p' })[prefix];
 

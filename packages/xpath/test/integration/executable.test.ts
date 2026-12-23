@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { XdmAtomicValue, type XMLGregorianCalendar } from '@exemplarjs/xdm';
 import { InvalidArgumentError } from '@exemplarjs/xml';
 import { PromiseNotAwaitedError, XPathCompiler, XPathException } from '@/index';
+import { ASYNC, SYNCHRONOUS } from '@/runtime/awaitable';
 import { BOOKS, FEED_URI, fixtureOptions, fixtureResolver, fixtureResources, TEMPORAL } from './fixtures.ts';
 import { type AnyExecutable, METHODS } from './methods.ts';
 import { COMPILER_OPTIONS, valueText } from './regimes.ts';
@@ -16,7 +17,7 @@ function compile(expression: string, ...variables: string[]): AnyExecutable {
 /** The fields of an XPathException a test checks. */
 function fieldsOf(error: unknown): unknown {
   if (!(error instanceof XPathException)) return error;
-  return { code: error.code, description: error.description, offset: error.offset, position: error.position };
+  return { code: error.code, description: error.description, location: error.location };
 }
 
 describe.each(METHODS)('XPathExecutable, $name', (methods) => {
@@ -26,7 +27,7 @@ describe.each(METHODS)('XPathExecutable, $name', (methods) => {
     for (const after of [1900, '1900']) {
       const value = await methods.call('evaluate', executable, BOOKS, { variables: { after } });
       expect(valueText(value)).toEqual(expected);
-      expect(value[2]).toEqual(XdmAtomicValue.integer(3n));
+      expect(value.at(2)).toEqual(XdmAtomicValue.integer(3n));
     }
   });
 
@@ -64,8 +65,7 @@ describe.each(METHODS)('XPathExecutable, $name', (methods) => {
     expect(fieldsOf(error)).toEqual({
       code: 'XPTY0004',
       description: 'evaluateString needs one item; the result has 3',
-      offset: undefined,
-      position: undefined,
+      location: undefined,
     });
   });
 
@@ -127,14 +127,14 @@ describe.each(METHODS)('XPathExecutable, $name', (methods) => {
       0.5,
       new Map([['k', [1, 2]]]),
       [1, null],
-      compile('//book[1]').selectNodes(BOOKS, { ...fixtureOptions(false), variables: {} })[0],
+      compile('//book[1]').selectNodes(BOOKS, { ...fixtureOptions(SYNCHRONOUS), variables: {} })[0],
     ]);
   });
 
-  it('reads each resource once, the ones it names as literals first when it waits', async () => {
-    const uriResolver = fixtureResolver(methods.promised);
+  it('reads each resource once, the ones it names as literals first in the asynchronous methods', async () => {
+    const uriResolver = fixtureResolver(methods.isAsync);
     const executable = compile("for $name in ('feed', 'feed') return doc($name || '.xml'), doc('feed.xml')");
-    const resources = { ...fixtureResources(methods.promised), uriResolver };
+    const resources = { ...fixtureResources(methods.isAsync), uriResolver };
     expect(await methods.call('evaluateStrings', executable, null, { resources })).toEqual([
       'NewsOneTwo',
       'NewsOneTwo',
@@ -154,10 +154,10 @@ describe.each(METHODS)('XPathExecutable, $name', (methods) => {
     ['1 idiv 0', 'FOAR0001', 'Integer division by zero'],
     ["xs:integer('x')", 'FORG0001', '"x" is not a valid xs:integer'],
   ])(
-    'raises the error %s raises running as an XPathException with no place in the text',
+    'raises the error %s raises running as an XPathException located where it was raised',
     async (expression, code, description) => {
       const error = await methods.call('evaluate', compile(expression), null).catch((error_) => error_);
-      expect(fieldsOf(error)).toEqual({ code, description, offset: undefined, position: undefined });
+      expect(fieldsOf(error)).toEqual({ code, description, location: { line: 1, column: 1, offset: 0, endOffset: 0 } });
     }
   );
 
@@ -172,7 +172,7 @@ describe.each(METHODS)('XPathExecutable, $name', (methods) => {
     ]);
     await expect(
       methods.call('evaluate', executable, null, { temporal: { implicitTimezone: '+15:00' } })
-    ).rejects.toThrow(new RangeError('+15:00 is not a timezone from -14:00 to +14:00'));
+    ).rejects.toThrow(new InvalidArgumentError('+15:00 is not a timezone from -14:00 to +14:00'));
     // With no moment given, the evaluation runs at the moment it starts.
     const before = Date.now();
     const [now] = await methods.call('evaluateJS', compile('current-dateTime()'), null, { temporal: {} });
@@ -182,11 +182,6 @@ describe.each(METHODS)('XPathExecutable, $name', (methods) => {
 });
 
 describe('XPathExecutable, synchronous methods only', () => {
-  it('selects the items one at a time', () => {
-    const items = compile('//book/@id ! string()').select(BOOKS, { ...fixtureOptions(false), variables: {} });
-    expect([...items].map((item) => valueText([item])[0])).toEqual(['xs:string b1', 'xs:string b2', 'xs:string b3']);
-  });
-
   it.each([
     'evaluate',
     'selectNodes',
@@ -198,6 +193,6 @@ describe('XPathExecutable, synchronous methods only', () => {
     'evaluateJS',
   ] as const)('raises a PromiseNotAwaitedError from %s for a resolver that answers with a promise', (method) => {
     const executable = compile("doc('feed.xml')");
-    expect(() => executable[method](null, { ...fixtureOptions(true), variables: {} })).toThrow(PromiseNotAwaitedError);
+    expect(() => executable[method](null, { ...fixtureOptions(ASYNC), variables: {} })).toThrow(PromiseNotAwaitedError);
   });
 });

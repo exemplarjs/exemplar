@@ -8,8 +8,11 @@ import { isStringLike } from '@/text/string-values';
 import { isCalendarType, isDurationType, XS } from '@/types/built-in-types';
 import type { XdmAtomicValue } from '@/values/atomic-value';
 
-/** The first character of each kind of key; they must all differ, so keys of different kinds never collide. */
-const KeyTag = {
+/**
+ * The first character of each kind of key; they must all differ, so keys of different kinds never collide. `COLLATED`
+ * is never made here: it marks keys that callers build beside these, as index keys under a collation do.
+ */
+export const KeyTag = {
   STRING: 's',
   NUMBER: 'n',
   LOCAL_TIME: 'c',
@@ -18,6 +21,8 @@ const KeyTag = {
   NAME: 'q',
   BINARY: 'x',
   OTHER: 'b',
+  /** A string held by a key that the strings its collation finds equal share. */
+  COLLATED: 'k',
 } as const;
 
 /** The key of a number: its exact value, so that `1`, `1.0` and `1e0` agree but `1.1` and `1.1e0` do not; NaN and the infinities by name. */
@@ -28,12 +33,16 @@ function numericKey(value: XdmAtomicValue, kind: NumericKind): string {
   return `${KeyTag.NUMBER}${exactDecimal(value).toString()}`;
 }
 
+/** The key of a date or time on the timeline, by its primitive type, the implicit timezone in minutes given it when it has none. */
+function timelineKey(value: XMLGregorianCalendar, implicitTimezone: number): string {
+  const type = value.xmlSchemaType.primitive.name.localName;
+  return `${KeyTag.TIMELINE_TIME}${type} ${timelineSeconds(value, implicitTimezone).toString()}`;
+}
+
 /** The key of a date or time: by its primitive type, on the timeline when it has a timezone, else by its local time. */
 function calendarKey(value: XMLGregorianCalendar): string {
-  const type = value.xmlSchemaType.primitive.name.localName;
-  return value.timezone === undefined
-    ? `${KeyTag.LOCAL_TIME}${type} ${localSeconds(value).toString()}`
-    : `${KeyTag.TIMELINE_TIME}${type} ${timelineSeconds(value, 0).toString()}`;
+  if (value.timezone !== undefined) return timelineKey(value, 0);
+  return `${KeyTag.LOCAL_TIME}${value.xmlSchemaType.primitive.name.localName} ${localSeconds(value).toString()}`;
 }
 
 /**
@@ -62,4 +71,15 @@ export function sameKeyOf(value: XdmAtomicValue): string {
   }
   if (value.value instanceof Uint8Array) return `${KeyTag.BINARY}${primitive.name.localName} ${formatHex(value.value)}`;
   return `${KeyTag.OTHER}${String(value.value)}`;
+}
+
+/**
+ * A string that two atomic values share exactly when `eq` finds them equal, as keys and grouping
+ * compare: as `sameKeyOf` gives it, but a date or time without a timezone has the implicit one, in
+ * minutes, so that it lies on the timeline with those that have one.
+ */
+export function eqKeyOf(value: XdmAtomicValue, implicitTimezone: number): string {
+  return isCalendarType(value.type)
+    ? timelineKey(value.value as XMLGregorianCalendar, implicitTimezone)
+    : sameKeyOf(value);
 }

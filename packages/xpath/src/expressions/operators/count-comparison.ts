@@ -1,8 +1,8 @@
 import type { ComparisonOperator as ValueOperator } from '@exemplarjs/xdm';
+import { numbersCompare } from '@exemplarjs/xdm/internal';
 import { BooleanExpression } from '@/expressions/boolean-expression';
 import type { Expression } from '@/expressions/expression';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { numbersCompare } from '@/runtime/general-comparison';
 import { countItems } from '@/runtime/item-streams';
 
 /**

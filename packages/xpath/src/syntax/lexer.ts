@@ -42,12 +42,13 @@ function twoCharacterTable(symbols: readonly string[]): (Map<number, string> | u
 const { COLON, LEFT_PAREN, NON_ASCII, RIGHT_PAREN } = Char;
 const { SUPPLEMENTARY_FIRST } = Unicode;
 
+/** A number, with a fraction, an exponent or neither, matched at an offset. */
+const NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/iy;
+
 /** The length of `*:` before a local name wildcard's name. */
 const WILDCARD_PREFIX_LENGTH = '*:'.length;
 /** The length of `:*` after a namespace wildcard's prefix. */
 const WILDCARD_SUFFIX_LENGTH = ':*'.length;
-/** The length of an exponent's `e` with its sign. */
-const SIGNED_EXPONENT_LENGTH = 'e+'.length;
 /** The length of a doubled delimiter, which a string literal holds for one. */
 const DOUBLED_DELIMITER_LENGTH = '""'.length;
 /** The length of a comment's `(:` and of its `:)`. */
@@ -76,13 +77,25 @@ function startsName(text: string, offset: number): boolean {
   return codePoint !== undefined && codePoint !== COLON && isNameStartChar(codePoint);
 }
 
-/**
- * Splits an expression into tokens, dropping comments and whitespace. Keywords stay names and `*` a
- * symbol, as only the parser knows which is a keyword and which `*` a wildcard.
- *
- * @example
- * tokenize('//dc:title[. != "x"]'); // '//', the name dc:title, '[', '.', '!=', the string x, ']', end
- */
+/** Where the comment that starts at an index ends, comments inside it counted (XPath §2.6): the index of its last character, or -1. */
+export function findCommentEnd(text: string, start: number): number {
+  let depth = 0;
+  let offset = start;
+  while (offset < text.length) {
+    // Each delimiter is read whole, so the colon of `(:` does not start a `:)`.
+    const code = text.charCodeAt(offset);
+    const next = text.charCodeAt(offset + 1);
+    if (code === LEFT_PAREN && next === COLON) {
+      depth++;
+      offset += COMMENT_DELIMITER_LENGTH;
+    } else if (code === COLON && next === RIGHT_PAREN) {
+      if (--depth === 0) return offset + 1;
+      offset += COMMENT_DELIMITER_LENGTH;
+    } else offset++;
+  }
+  return -1;
+}
+
 class Lexer {
   readonly #text: string;
   readonly #tokens: Token[] = [];
@@ -126,60 +139,23 @@ class Lexer {
 
   /** Skips a comment, `(: ... :)`, with any comments nested in it. */
   #skipComment(): void {
-    const text = this.#text;
-    const start = this.#offset;
-    let offset = start;
-    let depth = 0;
-    do {
-      if (offset >= text.length) this.#failToEnd('A comment is not closed with ":)"', start);
-      const code = text.charCodeAt(offset);
-      const next = text.charCodeAt(offset + 1);
-      if (code === LEFT_PAREN && next === COLON) {
-        depth++;
-        offset += COMMENT_DELIMITER_LENGTH;
-      } else if (code === COLON && next === RIGHT_PAREN) {
-        depth--;
-        offset += COMMENT_DELIMITER_LENGTH;
-      } else offset++;
-    } while (depth > 0);
-    this.#offset = offset;
+    const end = findCommentEnd(this.#text, this.#offset);
+    if (end === -1) this.#failToEnd('A comment is not closed with ":)"', this.#offset);
+    this.#offset = end + 1;
   }
 
   /** Reads an integer, decimal or double literal, such as `12`, `1.5`, `.5` or `1e3`. */
   #readNumber(): void {
     const start = this.#offset;
-    let kind: TokenKind = TokenKind.INTEGER;
-    this.#skipDigits();
-    if (this.#text[this.#offset] === '.') {
-      kind = TokenKind.DECIMAL;
-      this.#offset++;
-      this.#skipDigits();
-    }
-    const exponentLength = this.#exponentLength();
-    if (exponentLength > 0) {
-      kind = TokenKind.DOUBLE;
-      this.#offset += exponentLength;
-      this.#skipDigits();
-    }
+    NUMBER.lastIndex = start;
+    const [number] = NUMBER.exec(this.#text) as RegExpExecArray;
+    this.#offset += number.length;
     // A number must be set apart from a name or another dot that follows it, as `10div 3` is not.
     if (this.#text[this.#offset] === '.' || startsName(this.#text, this.#offset))
       this.#failAtCharacter('A number must be followed by a space or a symbol', this.#offset);
-    this.#push(kind, this.#text.slice(start, this.#offset), start);
-  }
-
-  /** The length of an exponent's `e` or `E` and optional sign at the offset, or 0 unless a digit follows them. */
-  #exponentLength(): number {
-    const text = this.#text;
-    const offset = this.#offset;
-    if (text[offset] !== 'e' && text[offset] !== 'E') return 0;
-    const signed = text[offset + 1] === '+' || text[offset + 1] === '-';
-    const length = signed ? SIGNED_EXPONENT_LENGTH : 1;
-    return isAsciiDigit(text[offset + length]) ? length : 0;
-  }
-
-  /** Skips a run of digits. */
-  #skipDigits(): void {
-    while (isAsciiDigit(this.#text[this.#offset])) this.#offset++;
+    let kind: TokenKind = number.includes('.') ? TokenKind.DECIMAL : TokenKind.INTEGER;
+    if (/e/i.test(number)) kind = TokenKind.DOUBLE;
+    this.#push(kind, number, start);
   }
 
   /** Reads a string literal, where a doubled delimiter stands for one, as in `'it''s'`. */
@@ -266,17 +242,10 @@ class Lexer {
     const first = text.charCodeAt(start);
     // eslint-disable-next-line prefer-code-point -- as above
     const symbol = TWO_CHARACTER_SYMBOLS[first]?.get(text.charCodeAt(start + 1)) ?? ONE_CHARACTER_SYMBOLS[first];
-    if (symbol === undefined) this.#unexpectedCharacter(start);
+    if (symbol === undefined)
+      this.#failAtCharacter(`Unexpected character "${String.fromCodePoint(text.codePointAt(start) as number)}"`, start);
     this.#offset += symbol.length;
     this.#push(TokenKind.SYMBOL, symbol, start);
-  }
-
-  /** Raises XPST0003 for a character that starts no token. */
-  #unexpectedCharacter(offset: number): never {
-    return this.#failAtCharacter(
-      `Unexpected character "${String.fromCodePoint(this.#text.codePointAt(offset) as number)}"`,
-      offset
-    );
   }
 
   /** Adds a token that is not a name, ending at the offset. */
@@ -305,7 +274,13 @@ class Lexer {
   }
 }
 
-/** Splits an XPath expression into tokens, ending with an end token; raises XPST0003 for text that is not XPath. */
+/**
+ * Splits an expression into tokens, dropping comments and whitespace, ending with an end token; XPST0003 for text that
+ * is not XPath. Keywords stay names and `*` a symbol, as only the parser knows which is a keyword and which a wildcard.
+ *
+ * @example
+ * tokenize('//dc:title[. != "x"]'); // '//', the name dc:title, '[', '.', '!=', the string x, ']', end
+ */
 export function tokenize(text: string): Token[] {
   return new Lexer(text).tokenize();
 }

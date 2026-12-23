@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b' } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b' } };
 
 describe('a named function reference', () => {
   it('gives the function as an item, which runs in the context of the reference', () => {

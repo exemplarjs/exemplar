@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 describe('a for expression', () => {
   it('gives the body for each combination of its bindings, each in scope for those after it', () => {
@@ -17,7 +17,7 @@ describe('a for expression', () => {
         ['for $a in (1, 2) return for $a in (3) return $a', 'xs:integer 3, xs:integer 3'],
         ['for $a in $numbers return ($a, $a)', 'xs:double 5, xs:double 5, xs:double 6, xs:double 6'],
       ],
-      { variables: { numbers: [5, 6] } }
+      { variables: { numbers: doubles(5, 6) } }
     );
   });
 
@@ -26,8 +26,8 @@ describe('a for expression', () => {
     expectOutcomes([['(for $a in 1 return $a, $a)', 'error XPST0008']]);
   });
 
-  it('waits for its bindings and for its body, for each combination in turn', async () => {
-    await expectOutcomesWaiting([
+  it('awaits its bindings and its body, for each combination in turn', async () => {
+    await expectResourceOutcomes([
       ['for $n in doc("u:" || "a.xml")//n return doc("u:" || $n || ".xml")/x/string()', '1, 2', '1, 2'],
       ['for $n in (1, 2), $m in doc("u:" || "a.xml")//n return $n * $m', '1, 2, 2, 4', '1, 2, 2, 4'],
       ['for $n in doc("u:" || "a.xml")//none return 1', '', ''],
@@ -36,8 +36,8 @@ describe('a for expression', () => {
     ]);
   });
 
-  it('asks a part that does not wait for its value as it is', async () => {
-    await expectOutcomesWaiting([
+  it('evaluates a part of its body that is not async', async () => {
+    await expectResourceOutcomes([
       ['for $n in doc("u:" || "a.xml")//n return $n = 1 and $n = 1', 'true, false', 'true, false'],
       ['for $n in doc("u:" || "a.xml")//n return $n = 9 or $n = 2', 'false, true', 'false, true'],
       ['for $n in doc("u:" || "a.xml")//n return (if ($n = 1) then "a" else "b")', 'a, b', 'a, b'],

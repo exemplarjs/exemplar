@@ -1,11 +1,19 @@
 import { type InputOptions, type Source, XMLInputFactory } from '@exemplarjs/xml';
 import { byCodeUnit } from '@exemplarjs/xml/internal';
-import { NodeKind, XdmDocumentBuilder, type XdmNode } from '@/index';
+import { NodeKind, type Tree, XdmDocumentBuilder, type XdmNode } from '@/index';
 
 /** Parses a document with a builder over a factory with the given options; returns its document node. */
 export function parse(source: Source, options: InputOptions = {}): XdmNode {
   return new XdmDocumentBuilder(new XMLInputFactory(options)).parse(source);
 }
+
+/** A document parsed to its tree. */
+export function treeOf(xml: string): Tree {
+  return parse({ text: xml, systemId: 'http://example.com/doc.xml' }).tree;
+}
+
+/** A document the walk and copy tests use: elements inside elements, text, and a comment. */
+export const NESTED_SOURCE = '<a><b>x<c/></b><!--n--><d><e/></d></a>';
 
 /** A node's element children. */
 function elements(node: XdmNode): XdmNode[] {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type XdmAtomicValue, XdmMap } from '@exemplarjs/xdm';
+import { type XdmAtomicValue, XdmMap, XdmValue } from '@exemplarjs/xdm';
 import { InvalidArgumentError } from '@exemplarjs/xml';
 import { ALL_GROUPS } from '@/groups';
 import { formattingFunctions } from '@/groups/formatting';
@@ -8,6 +8,8 @@ import { regexFunctions } from '@/groups/regex';
 import { XPathCompiler, type XPathCompilerOptions, XPathException } from '@/index';
 import { defineFunction, stringResult } from '@/internal';
 import { XPathCompiler as LeanXPathCompiler } from '@/lean';
+import { SYNCHRONOUS } from '@/runtime/awaitable';
+import { errorOf } from '../helpers/evaluate.ts';
 import { BOOKS, FEED_URI, fixtureOptions, parse, FEED_XML } from './fixtures.ts';
 import { valueText } from './regimes.ts';
 
@@ -32,24 +34,21 @@ const FEED = parse(FEED_XML, FEED_URI);
 
 /** Evaluates an expression with the fixtures' clock and resources, giving its items as a test reads them. */
 function run(compiler: XPathCompiler, expression: string, contextItem = BOOKS): string[] {
-  return valueText(compiler.compile(expression).evaluate(contextItem, { ...fixtureOptions(false), variables: {} }));
+  return valueText(
+    compiler.compile(expression).evaluate(contextItem, { ...fixtureOptions(SYNCHRONOUS), variables: {} })
+  );
 }
 
 /** The fields of the XPathException compiling an expression raises. */
 function staticError(compiler: XPathCompiler, expression: string): unknown {
-  try {
-    compiler.compile(expression);
-  } catch (error) {
-    if (!(error instanceof XPathException)) throw error;
-    return { code: error.code, description: error.description, offset: error.offset, position: error.position };
-  }
-  throw new Error(`${expression} compiled`);
+  const { code, description, location } = errorOf(() => compiler.compile(expression)) as XPathException;
+  return { code, description, location };
 }
 
 /** A group whose `fn:transform` replaces the compiler's own, which raises FOXT0004. */
 const TRANSFORM_GROUP = {
   name: 'transform',
-  functions: [defineFunction('fn:transform($options as map(*)) as map(*)', () => [XdmMap.of([])])],
+  functions: [defineFunction('fn:transform($options as map(*)) as map(*)', () => XdmValue.of(XdmMap.of([])))],
 };
 
 /** A group of one function in an application's namespace. */
@@ -57,7 +56,7 @@ const APP_GROUP = {
   name: 'app',
   functions: [
     defineFunction('fn:shout($text as xs:string) as xs:string', ([text]) =>
-      stringResult(`${String((text?.[0] as XdmAtomicValue | undefined)?.value)}!`)
+      stringResult(`${String((text?.at(0) as XdmAtomicValue | undefined)?.value)}!`)
     ),
   ],
 };
@@ -168,12 +167,12 @@ describe.each(KINDS)('$name', (kind) => {
   });
 
   it.each([
-    ['1 +', { code: 'XPST0003', offset: { start: 3, end: 3 }, position: { line: 1, column: 4 } }],
-    ['(1,\n  2,\r\n  $nope)', { code: 'XPST0008', offset: { start: 12, end: 17 }, position: { line: 3, column: 3 } }],
-    ['nope(1)', { code: 'XPST0017', offset: { start: 0, end: 4 }, position: { line: 1, column: 1 } }],
-    ['zz:a', { code: 'XPST0081', offset: { start: 0, end: 4 }, position: { line: 1, column: 1 } }],
-    ["'𝄞' || $x", { code: 'XPST0008', offset: { start: 8, end: 10 }, position: { line: 1, column: 8 } }],
-  ])('raises the static error of %j with its span and position', (expression, expected) => {
+    ['1 +', { code: 'XPST0003', location: { line: 1, column: 4, offset: 3, endOffset: 3 } }],
+    ['(1,\n  2,\r\n  $nope)', { code: 'XPST0008', location: { line: 3, column: 3, offset: 12, endOffset: 17 } }],
+    ['nope(1)', { code: 'XPST0017', location: { line: 1, column: 1, offset: 0, endOffset: 4 } }],
+    ['zz:a', { code: 'XPST0081', location: { line: 1, column: 1, offset: 0, endOffset: 4 } }],
+    ["'𝄞' || $x", { code: 'XPST0008', location: { line: 1, column: 9, offset: 8, endOffset: 10 } }],
+  ])('raises the static error of %j with its location', (expression, expected) => {
     expect(staticError(kind.create(), expression)).toMatchObject(expected);
   });
 });
@@ -184,8 +183,7 @@ describe('lean compiler', () => {
       code: 'XPST0017',
       description:
         "There is no function matches#2: it is in the regex group; add regexFunctions from @exemplarjs/xpath/groups/regex to the compiler's functions, or compile with compileAsync",
-      offset: { start: 0, end: 7 },
-      position: { line: 1, column: 1 },
+      location: { line: 1, column: 1, offset: 0, endOffset: 7 },
     });
   });
 

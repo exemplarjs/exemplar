@@ -8,6 +8,9 @@ import type { AsyncOpenedSource, ChunkSource, OpenedSource } from '@/input/sourc
 import { ScanFlag } from '@/scan/scanner';
 import type { LineSegment } from '@/tokenizer/lines';
 import { Token, Tokenizer, type TokenizerOptions } from '@/tokenizer/tokenizer';
+import { rawIndexOf } from '@/util/normalize';
+import { releaseMatchedText } from '@/util/regex';
+import { copyString } from '@/util/strings';
 import { isAllWhitespace, isWhitespaceSpan } from '@/util/whitespace';
 import { AsyncInput } from './async-input.ts';
 import { AttributeCollector } from './attribute-collector.ts';
@@ -23,7 +26,6 @@ import { EventType } from './event-type.ts';
 import {
   ADD_FILTER,
   ANCESTOR_XML_ATTRIBUTES,
-  copyString,
   DTD_COMPLETE,
   DTD_ITEMS,
   type EntityListener,
@@ -322,9 +324,9 @@ export class StreamReader {
     return this.#core.event;
   }
 
-  /** Releases nothing and changes nothing, as the JDK's does; there for StAX compatibility. */
+  /** Changes nothing, as the JDK's does, but has the engine let go of the text the reader last matched in. */
   close(): void {
-    // Nothing to release: the caller owns the source.
+    releaseMatchedText();
   }
 
   /** Creates a tokenizer for a text, which tells the reader before it drops text the open elements or bindings still point into. */
@@ -462,6 +464,19 @@ export class StreamReader {
   /** An attribute's normalized value. */
   attributeValue(index: number): string {
     return this[AS_RETURNED](this.#attributes.value(this.#core.tokenizer, this[TAG_ATTRIBUTE_INDEX](index)));
+  }
+
+  /**
+   * Where the character at `valueIndex` in an attribute's value, as `attributeValue` gives it, is in the document; see
+   * `rawIndexOf`. Undefined for an attribute the DTD gives by default, which is in no document.
+   */
+  attributeValueLocation(index: number, valueIndex = 0): Location | undefined {
+    const tagIndex = this[TAG_ATTRIBUTE_INDEX](index);
+    if (!this.#attributes.specified(tagIndex)) return undefined;
+    const { buffer, attributeValueStart, attributeValueEnd, version11 } = this.#core.tokenizer;
+    const start = attributeValueStart[tagIndex] as number;
+    const end = attributeValueEnd[tagIndex] as number;
+    return this[LOCATION_AT](rawIndexOf(buffer, start, end, valueIndex, version11));
   }
 
   /** The value of the attribute with a local name and namespace URI, `''` for none; undefined when there is none. */

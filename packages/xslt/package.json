@@ -1,0 +1,55 @@
+{
+  "name": "@exemplarjs/xslt",
+  "version": "0.4.0",
+  "description": "An XSLT 3.0 processor over @exemplarjs/xdm trees",
+  "license": "Apache-2.0",
+  "homepage": "https://exemplar.l47.net",
+  "keywords": [
+    "xml",
+    "xslt",
+    "xslt-3.0",
+    "transform"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/exemplarjs/exemplar.git",
+    "directory": "packages/xslt"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "exemplar-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "NOTICE",
+    "THIRD_PARTY_LICENSES"
+  ],
+  "scripts": {
+    "clean:output": "rimraf dist .turbo coverage",
+    "typecheck": "tsc --noEmit",
+    "compile": "tsdown",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "lint": "oxlint"
+  },
+  "peerDependencies": {
+    "@exemplarjs/writer": "workspace:*",
+    "@exemplarjs/xdm": "workspace:*",
+    "@exemplarjs/xml": "workspace:*",
+    "@exemplarjs/xpath": "workspace:*"
+  },
+  "devDependencies": {
+    "@exemplarjs/build-config": "workspace:*",
+    "@exemplarjs/test-support": "workspace:*",
+    "@exemplarjs/writer": "workspace:*",
+    "@exemplarjs/xdm": "workspace:*",
+    "@exemplarjs/xml": "workspace:*",
+    "@exemplarjs/xpath": "workspace:*"
+  }
+}

@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes, outcomeOf } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, outcomeOf } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r><a n="1" b="x"/><b n="2"/><c n="3" b="y"/></r>');
-const SETTING = { contextItem: TREE, variables: { name: 'b', names: ['a', 'c'], two: 2, mixed: ['b', 2] } };
+const SETTING = {
+  contextItem: TREE,
+  variables: {
+    name: 'b',
+    names: ['a', 'c'],
+    two: doubles(2),
+    mixed: ['b', ...doubles(2)],
+    one: 1n,
+    flag: true,
+    none: [],
+  },
+};
+const OPTIONS = { xpath10Compatible: true };
+const COMPATIBLE = { ...SETTING, options: OPTIONS };
 
 describe('a general comparison of one string with a value that reads nothing of the focus', () => {
   it('is built for one string or untyped value against such a value, either way round', () => {
@@ -28,6 +41,7 @@ describe('a general comparison of one string with a value that reads nothing of 
         ['//*[data(@n) = $two]/@n/string()', 'xs:string 2'],
         ['//*[data(@n) > 1]/@n/string()', 'xs:string 2, xs:string 3'],
         ['//*[data(@none) = 1]', ''],
+        ['//*[xs:string(@none) = "a"]', ''],
         ['//*[local-name() = $mixed]', 'error XPTY0004'],
         ['//*[local-name() = 1]', 'error XPTY0004'],
         ['//*[local-name() = [$name]]/@n/string()', 'xs:string 2'],
@@ -75,5 +89,52 @@ describe('a general comparison of one string with a value that reads nothing of 
       ],
       SETTING
     );
+  });
+});
+
+describe('a general comparison of one string with a value in XPath 1.0 compatibility mode', () => {
+  it('is built for = and != against a value of any kind, and not to order', () => {
+    for (const text of ['"x" = true()', '"x" != xs:date("2020-01-01")', 'local-name() = [1]'])
+      expect(built(text, OPTIONS).constructor.name, text).toBe('StringValueComparison');
+    expect(built('"x" < true()', OPTIONS).constructor.name).toBe('GeneralComparison');
+  });
+
+  it('compares as text while every item is a node, string or untyped value, and by the mode otherwise', () => {
+    expectOutcomes(
+      [
+        ['//*[local-name() = $names]/@n/string()', 'xs:string 1, xs:string 3'],
+        ['"1.0" = $one', 'xs:boolean true'],
+        ['$flag = "yes"', 'xs:boolean true'],
+        ['$flag != ""', 'xs:boolean true'],
+        ['"2" = $mixed', 'xs:boolean true'],
+        ['"x" = xs:date("2020-01-01")', 'xs:boolean false'],
+        ['xs:date("2020-01-01") = "2020-01-01"', 'xs:boolean true'],
+        ['xs:string(()) = false()', 'xs:boolean true'],
+        ['xs:string(()) = $none', 'xs:boolean false'],
+        ['local-name() = [1]', 'xs:boolean false'],
+        ['count(/r/*/@*[local-name() = $flag])', 'xs:integer 5'],
+        ['count(/r/*/@*[local-name() = $name])', 'xs:integer 2'],
+      ],
+      COMPATIBLE
+    );
+  });
+
+  it('gives the same as the general route in the mode', () => {
+    for (const operator of ['=', '!='])
+      for (const value of [
+        '"b"',
+        '$names',
+        '$one',
+        '$flag',
+        '$none',
+        '$mixed',
+        '/r/c/@b',
+        'xs:date("2020-01-01")',
+        '[1]',
+      ]) {
+        const fast = `//*[local-name() ${operator} ${value}]`;
+        const general = `//*[(local-name(), ()[. = 0]) ${operator} ${value}]`;
+        expect(outcomeOf(fast, COMPATIBLE), fast).toBe(outcomeOf(general, COMPATIBLE));
+      }
   });
 });

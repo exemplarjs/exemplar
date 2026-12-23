@@ -1,7 +1,7 @@
 import { describe, it } from 'vitest';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b' } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b' } };
 
 describe('an inline function', () => {
   it('makes a function item that runs its body with its parameters bound', () => {

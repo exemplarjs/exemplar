@@ -1,22 +1,23 @@
-import { isNode, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
+import { isNode, XdmAtomicValue, type XdmItem, XS } from '@exemplarjs/xdm';
+import { sequenceOf } from '@exemplarjs/xdm/internal';
+import { absoluteURI } from '@exemplarjs/xml/internal';
 import type { CollectionMember } from '@/api/evaluation-options';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { absoluteURI } from '@/functions/core/uri-resolution';
-import { anyURIResult, optionalString } from '@/functions/core/values';
-import { type FunctionDefinition, awaiting } from '@/functions/function-library';
-import { defineFunction } from '@/functions/signatures';
+import { optionalString } from '@/functions/core/values';
+import { type FunctionDefinition, type FunctionImplementation, asynchronous } from '@/functions/function-library';
+import { definePreparedFunction } from '@/functions/signatures';
 import { after, type Awaitable } from '@/runtime/awaitable';
 import type { CallContext } from '@/runtime/dynamic-context';
+import type { EvaluationContext } from '@/static/static-context';
 import { documentAt, readingAs, resourceURI } from './documents.ts';
 
-/** A collection's URI made absolute against the static base URI, undefined for the default; FODC0004 when it is not valid. */
-function collectionURI(href: string | undefined, context: CallContext): string | undefined {
-  return href === undefined ? undefined : resourceURI(href, context, XPathErrorCode.INVALID_COLLECTION_URI);
-}
-
 /** The members of a collection, its URIs made absolute against its own, or the static base URI's for the default; FODC0002 when no resolver knows it. */
-function membersOf(href: string | undefined, context: CallContext): Awaitable<CollectionMember[]> {
-  const uri = collectionURI(href, context);
+function membersOf(
+  href: string | undefined,
+  context: CallContext,
+  baseURI: string | undefined
+): Awaitable<CollectionMember[]> {
+  const uri = href === undefined ? undefined : resourceURI(href, baseURI, XPathErrorCode.INVALID_COLLECTION_URI);
   const named = uri ?? 'the default collection';
   const resources = context.environment.resources;
   const members = readingAs(XPathErrorCode.RESOURCE_NOT_READ, `${named} cannot be read`, () =>
@@ -25,7 +26,7 @@ function membersOf(href: string | undefined, context: CallContext): Awaitable<Co
   return after(members, (found) => {
     if (found === undefined)
       return dynamicError(XPathErrorCode.RESOURCE_NOT_READ, `No collection resolver supplies ${named}`);
-    const base = uri ?? context.environment.staticContext.baseURI;
+    const base = uri ?? baseURI;
     return found.map((member) => {
       if (typeof member !== 'string') return member;
       return absoluteURI(member, base) ?? member;
@@ -40,34 +41,32 @@ function memberURI(member: CollectionMember): string | undefined {
   return member.documentURI ?? undefined;
 }
 
-/** `fn:collection` and `fn:uri-collection` (F&O §14.6), with and without a URI: the default collection without one. */
+/** `fn:collection` and `fn:uri-collection` (F&O §14.6): the default collection without a URI. */
 export const COLLECTION_FUNCTIONS: readonly FunctionDefinition[] = [
-  defineFunction('fn:collection() as item()*', (_, context) => collectionItems(undefined, context)),
-  defineFunction('fn:collection($arg as xs:string?) as item()*', ([href], context) =>
-    collectionItems(optionalString(href), context)
+  asynchronous(definePreparedFunction('fn:collection($arg? as xs:string?) as item()*', collectionImplementation)),
+  asynchronous(
+    definePreparedFunction('fn:uri-collection($arg? as xs:string?) as xs:anyURI*', uriCollectionImplementation)
   ),
-  defineFunction('fn:uri-collection() as xs:anyURI*', (_, context) => collectionURIs(undefined, context)),
-  defineFunction('fn:uri-collection($arg as xs:string?) as xs:anyURI*', ([href], context) =>
-    collectionURIs(optionalString(href), context)
-  ),
-].map((definition) => awaiting(definition));
+];
 
-/** A collection's items: each URI member read as `fn:doc` reads it, each item member as it is. */
-function collectionItems(href: string | undefined, context: CallContext): Awaitable<XdmItem[]> {
-  return after(membersOf(href, context), (members) => {
-    const items = members.map((member) => (typeof member === 'string' ? documentAt(member, context) : member));
-    // The documents are asked for together, so that they arrive together.
-    if (!items.some((item) => item instanceof Promise)) return items as XdmItem[];
-    return Promise.all(items.map(async (item) => item));
-  });
+/** `fn:collection` at one call site: each URI member read as `fn:doc` reads it, each item member as it is. */
+function collectionImplementation(evaluationContext: EvaluationContext): FunctionImplementation {
+  return ([href], context) =>
+    after(membersOf(optionalString(href), context, evaluationContext.baseURI), (members) => {
+      const items = members.map((member) =>
+        typeof member === 'string' ? documentAt(member, context, evaluationContext) : member
+      );
+      // The documents are asked for together, so that they arrive together.
+      if (!items.some((item) => item instanceof Promise)) return sequenceOf(items as XdmItem[]);
+      return Promise.all(items.map(async (item) => item)).then(sequenceOf);
+    });
 }
 
-/** A collection's URIs, as `fn:uri-collection` gives them. */
-function collectionURIs(href: string | undefined, context: CallContext): Awaitable<XdmValue> {
-  return after(membersOf(href, context), (members) =>
-    members.flatMap((member) => {
-      const uri = memberURI(member);
-      return uri === undefined ? [] : anyURIResult(uri);
-    })
-  );
+/** `fn:uri-collection` at one call site: a collection's URIs, members without one left out. */
+function uriCollectionImplementation({ baseURI }: EvaluationContext): FunctionImplementation {
+  return ([href], context) =>
+    after(membersOf(optionalString(href), context, baseURI), (members) => {
+      const uris = members.map((member) => memberURI(member)).filter((uri) => uri !== undefined);
+      return sequenceOf(uris.map((uri) => new XdmAtomicValue(XS.anyURI, uri)));
+    });
 }

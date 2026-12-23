@@ -9,16 +9,19 @@ import {
   type Tree,
   type XdmItem,
   XdmNode,
+  type XdmValue,
 } from '@exemplarjs/xdm';
 import {
-  anyAttributeMatches,
+  nodeSequenceOf,
   attributeNameCode,
   attributePasses,
   countAttributesMatching,
+  IndexListIterator,
+  NodeSequence,
 } from '@exemplarjs/xdm/internal';
 import type { QName } from '@exemplarjs/xml';
 import type { DynamicContext } from './dynamic-context.ts';
-import { isStringValueStream, type ItemStream } from './item-streams.ts';
+import { ArrayStream, type ItemStream } from './item-streams.ts';
 
 const { ATTRIBUTE } = NodeKind;
 
@@ -54,49 +57,26 @@ export class AxisStream implements ItemStream {
   }
 
   count(): number {
-    let count = 0;
+    let count = this.#nodes.count?.() ?? 0;
     while (this.#nodes.next() !== NO_NODE) count++;
     return count;
   }
+
+  remaining(): XdmValue {
+    const nodes: number[] = [];
+    for (let node = this.#nodes.next(); node !== NO_NODE; node = this.#nodes.next()) nodes.push(node);
+    return nodeSequenceOf(this.#tree, nodes);
+  }
 }
 
-/** The nodes of a list of node indexes, each made as it is asked for; counted without making them. */
-export class IndexListStream implements ItemStream {
-  readonly #tree: Tree;
-  readonly #indexes: readonly number[];
-  #index = 0;
+/** The nodes of a list of node indexes, each made as it is read. */
+export function indexListStream(tree: Tree, indexes: readonly number[]): AxisStream {
+  return new AxisStream(tree, new IndexListIterator(indexes));
+}
 
-  constructor(tree: Tree, indexes: readonly number[]) {
-    this.#tree = tree;
-    this.#indexes = indexes;
-  }
-
-  next(): XdmItem | undefined {
-    const node = this.#indexes[this.#index++];
-    return node === undefined ? undefined : XdmNode.of(this.#tree, node);
-  }
-
-  advanceFocus(frame: DynamicContext): boolean {
-    const node = this.#indexes[this.#index++];
-    if (node === undefined) return false;
-    frame.moveToNode(this.#tree, node);
-    return true;
-  }
-
-  nextStringValue(): string | undefined {
-    const node = this.#indexes[this.#index++];
-    return node === undefined ? undefined : this.#tree.stringValue(node);
-  }
-
-  skip(): boolean {
-    return this.#indexes[this.#index++] !== undefined;
-  }
-
-  count(): number {
-    const left = this.#indexes.length - this.#index;
-    this.#index = this.#indexes.length;
-    return Math.max(left, 0);
-  }
+/** A stream of a value's items: a node sequence's by their indexes, each node made only as it is read. */
+export function streamOf(value: XdmValue): ItemStream {
+  return value instanceof NodeSequence ? indexListStream(value.tree, value.indexes) : new ArrayStream(value);
 }
 
 /** A test of a node by its name alone, asked before the node is made. */
@@ -112,7 +92,7 @@ const NO_RUNS: readonly number[] = [];
 export function anyAttributeInRunsMatches(tree: Tree, runs: readonly number[], test: NodeTest): boolean {
   const code = attributeNameCode(tree, test);
   for (let index = 0; index < runs.length; index += RUN_LENGTH)
-    if (anyAttributeMatches(tree, runs[index] as number, runs[index + 1] as number, test, code)) return true;
+    if (countAttributesMatching(tree, runs[index] as number, runs[index + 1] as number, test, code) > 0) return true;
   return false;
 }
 
@@ -265,9 +245,9 @@ export class NamedAttributeStream implements ItemStream {
   }
 }
 
-/** The string value of the first node of a stream of nodes, read from the tree where the stream can. */
-export function firstStringValue(nodes: ItemStream): string | undefined {
-  if (isStringValueStream(nodes)) return nodes.nextStringValue();
+/** The string value of the next node of a stream of nodes, read from the tree where the stream can; undefined at the end. */
+export function nextStringValueOf(nodes: ItemStream): string | undefined {
+  if (nodes.nextStringValue !== undefined) return nodes.nextStringValue();
   return (nodes.next() as XdmNode | undefined)?.stringValue;
 }
 
@@ -291,16 +271,16 @@ export class FilteredNodeIterator implements NodeIterator {
 /** The items of a stream that pass a test. */
 export class FilteredStream implements ItemStream {
   readonly #source: ItemStream;
-  readonly #keep: (item: XdmItem) => boolean;
+  readonly #predicate: (item: XdmItem) => boolean;
 
   constructor(source: ItemStream, keep: (item: XdmItem) => boolean) {
     this.#source = source;
-    this.#keep = keep;
+    this.#predicate = keep;
   }
 
   next(): XdmItem | undefined {
     for (let item = this.#source.next(); item !== undefined; item = this.#source.next()) {
-      if (this.#keep(item)) return item;
+      if (this.#predicate(item)) return item;
     }
     return undefined;
   }

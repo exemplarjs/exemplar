@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { XdmNode } from '@exemplarjs/xdm';
+import { XdmDocumentBuilder, type XdmNode } from '@exemplarjs/xdm';
+import { XMLInputFactory } from '@exemplarjs/xml';
 import { XPathCompiler } from '@/api/xpath-compiler';
-import { compileNodeTest, type StepTest } from '@/runtime/node-tests';
-import type { NamespaceContext } from '@/static/static-context';
+import { compileNodeTest, type NodeTestContext, type StepTest } from '@/runtime/node-tests';
+import { CompilerState } from '@/static/compiler-state';
 import { parseXPath } from '@/syntax/parser';
 import type { AxisStepSyntax } from '@/syntax/syntax-tree';
 import { parse } from '../helpers/evaluate.ts';
@@ -28,12 +29,41 @@ describe('a wildcard name test asked of elements by index', () => {
   });
 });
 
+describe('a name test', () => {
+  it('is shared by the expressions of a compiler, each finding the name in the tree it is asked of', () => {
+    const compiler = new XPathCompiler();
+    const children = compiler.compile('count(/r/x)');
+    const descendants = compiler.compile('count(//x)');
+    const first = parse('<r><x/><x/></r>');
+    const other = new XdmDocumentBuilder(new XMLInputFactory()).parse({ text: '<r><y/><x/></r>' });
+    const counts = [first, other, other, first].map((document, index) =>
+      (index % 2 === 0 ? children : descendants).evaluateString(document)
+    );
+    expect(counts).toEqual(['2', '1', '1', '2']);
+  });
+
+  it("works in expressions compiled before and after the compiler's step test cache evicts it", () => {
+    const compiler = new XPathCompiler();
+    const document = parse('<n4999><n0/></n4999>');
+    const counts = Array.from({ length: 5000 }, (_, index) => compiler.compile(`count(//n${index})`));
+    expect([counts[0], counts[4999]].map((count) => count?.evaluateString(document))).toEqual(['1', '1']);
+    expect(compiler.compile('count(/n4999/n0)').evaluateString(document)).toBe('1');
+  });
+
+  it('passes nothing in a tree whose name table lacks the name, until the table gains it', () => {
+    const count = new XPathCompiler().compile('count(//unseen-name), count(//@unseen-name)');
+    expect(count.evaluateStrings(parse('<r><y/></r>'))).toEqual(['0', '0']);
+    expect(count.evaluateStrings(parse('<r><unseen-name unseen-name=""/></r>'))).toEqual(['1', '1']);
+  });
+});
+
 /** The compiled node test of a one-step expression such as `child::element(a)`. */
 function stepTestOf(step: string): StepTest {
-  const context: NamespaceContext = {
+  const context: NodeTestContext = {
     resolvePrefix: (prefix) => (prefix === 'xs' ? 'http://www.w3.org/2001/XMLSchema' : undefined),
     defaultElementNamespace: '',
     text: step,
+    compilerState: new CompilerState(),
   };
   const syntax = parseXPath(step) as AxisStepSyntax;
   return compileNodeTest(syntax.nodeTest, syntax.axis, context);
@@ -81,7 +111,7 @@ describe('a kind test as a step test', () => {
       'attribute::document-node()',
     ];
     for (const step of steps) {
-      expect(compiler.compile(step).evaluate(element), step).toEqual([]);
+      expect(compiler.compile(step).evaluate(element).toArray(), step).toEqual([]);
       expect(compiler.compile(step).evaluateBoolean(element), step).toBe(false);
       expect(compiler.compile(step).evaluateString(element), step).toBe('');
       expect(compiler.compile(`count(${step})`).evaluateString(element), step).toBe('0');

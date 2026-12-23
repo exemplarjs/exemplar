@@ -189,8 +189,8 @@ describe('UTF-8', () => {
     const data = utf8(text);
     for (let size = 1; size < data.length; size++) {
       const decoder = new Utf8Decoder();
-      const parts = split(data, size).map((chunk) => decoder.decode(chunk, { stream: true }));
-      expect(parts.join('') + decoder.decode()).toBe(text);
+      const decoded = split(data, size).map((chunk) => decoder.decode(chunk, { stream: true }));
+      expect(decoded.join('') + decoder.decode()).toBe(text);
     }
     const decoder = new Utf8Decoder();
     expect(decoder.decode(data.subarray(0, 5), { stream: true })).toBe('Aé');

@@ -298,7 +298,7 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
     );
   });
 
-  it('needs an asynchronous event reader for an asynchronous cursor that is waiting for input', () => {
+  it('needs an asynchronous event reader for an asynchronous cursor whose input is pending', () => {
     // @ts-expect-error -- an event reader takes a synchronous cursor, and fails on an asynchronous one that has to wait
     const reader = xml.createEventReader(xml.createAsyncStreamReader());
     expect(() => reader.nextEvent()).toThrow('An asynchronous reader needs an asynchronous event reader');

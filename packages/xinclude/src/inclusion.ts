@@ -1,5 +1,5 @@
 import type { NamespaceDeclaration } from './overlay.ts';
-import { type PointerPart, Selection } from './pointer.ts';
+import { type PointerScheme, Selection } from './pointer.ts';
 import type { XIncludeReader } from './reader.ts';
 import { type Parent, ScopeStack } from './scopes.ts';
 
@@ -32,7 +32,7 @@ export class Inclusion {
   constructor(
     reader: XIncludeReader,
     uri: string,
-    parts: readonly PointerPart[],
+    schemes: readonly PointerScheme[],
     parent: Parent,
     key: string,
     isIntraDocument: boolean
@@ -44,8 +44,8 @@ export class Inclusion {
     this.isIntraDocument = isIntraDocument;
     this.scopes = new ScopeStack(uri);
     // A pointer into this document has its reader select from the source, which gives only what it selects.
-    const selectsFromSource = parts.length > 0 && !isIntraDocument;
-    this.#selection = selectsFromSource ? new Selection(parts) : undefined;
+    const selectsFromSource = schemes.length > 0 && !isIntraDocument;
+    this.#selection = selectsFromSource ? new Selection(schemes) : undefined;
   }
 
   /** Whether the inclusion has given all it gives. */
@@ -81,7 +81,7 @@ export class Inclusion {
   }
 
   /** Whether text, a comment or a PI here is given: inside the selected element, or anywhere in a whole document. */
-  givesContent(): boolean {
+  includesContent(): boolean {
     const selected = this.#selection === undefined ? 0 : this.#selection.depth;
     return selected !== undefined && this.scopes.depth >= selected;
   }

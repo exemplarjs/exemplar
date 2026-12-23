@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { NodeKind, XdmAtomicValue, XS, XS_NAMESPACE } from '@exemplarjs/xdm';
-import { argumentConverter } from '@/build/argument-conversion';
+import { EMPTY_SEQUENCE, NodeKind, XdmAtomicValue, XdmValue, XS, XS_NAMESPACE } from '@exemplarjs/xdm';
+import { argumentConverter, declaredTypeCheck } from '@/build/argument-conversion';
 import { sequenceTypeFromText } from '@/static/type-resolution';
-import { ANY_ITEMS, NODES, nodesOfKind, ONE_INTEGER, ONE_NODE, type StaticType } from '@/types/static-type';
+import { nodesOfKind, type StaticType, StaticTypes } from '@/types/static-type';
 import { parse } from '../helpers/evaluate.ts';
+
+const { ANY_ITEMS, NODES, ONE_ATOMIC, ONE_INTEGER, ONE_NODE } = StaticTypes;
 
 /** The conversion of an argument of a static type to a declared type. */
 const converterFor = (given: StaticType, wanted: string) =>
@@ -40,7 +42,7 @@ describe('the conversion of an argument, chosen by its static type', () => {
       [ONE_INTEGER, 'map(*)'],
       [NODES, 'xs:integer*'],
       [ANY_ITEMS, 'xs:integer*'],
-      [{ items: 'atomic', cardinality: 'one' }, 'xs:integer'],
+      [ONE_ATOMIC, 'xs:integer'],
       [NODES, 'node()'],
       [NODES, 'element()*'],
       [nodesOfKind('many', NodeKind.ATTRIBUTE), 'element()*'],
@@ -52,14 +54,42 @@ describe('the conversion of an argument, chosen by its static type', () => {
       expect(converterFor(given, wanted), `${given.items} ${given.cardinality} for ${wanted}`).toBeDefined();
   });
 
+  it('counts the items alone where their type is sure to fit but their number is not', () => {
+    const wanted = sequenceTypeFromText('xs:string?', (prefix) => (prefix === 'xs' ? XS_NAMESPACE : undefined));
+    const [one, a, b] = [XdmAtomicValue.integer(1), XdmAtomicValue.string('a'), XdmAtomicValue.string('b')];
+    const strings = declaredTypeCheck(StaticTypes.STRINGS, wanted);
+    // The static type stands for the items, so an item it promises is not tested again.
+    expect(strings(XdmValue.of(one))).toBe(true);
+    expect(strings(XdmValue.of(a, b))).toBe(false);
+    expect(declaredTypeCheck(ANY_ITEMS, wanted)(XdmValue.of(one))).toBe(false);
+    const convert = converterFor(StaticTypes.STRINGS, 'xs:string?');
+    const single = XdmValue.of(a);
+    expect(convert?.(single)).toBe(single);
+    const pair = XdmValue.of(a, b);
+    expect(() => convert?.(pair)).toThrow('XPTY0004');
+  });
+
   it('reads the string value of one node given for a string, and converts by the rules otherwise', () => {
     const element = parse('<r>text</r>').children()[0];
     const toString = converterFor(ONE_NODE, 'xs:string?');
-    const [converted] = toString?.([element as never]) ?? [];
+    const converted = toString?.(XdmValue.of(element as never)).at(0);
     expect(converted).toMatchObject({ type: XS.string, value: 'text' });
     const byRules = converterFor(ANY_ITEMS, 'xs:double');
-    expect(byRules?.([XdmAtomicValue.integer(1)])[0]).toMatchObject({ type: XS.double, value: 1 });
-    expect(() => byRules?.([XdmAtomicValue.string('a')])).toThrow('The argument must be xs:double');
+    const [one, letter] = [XdmValue.of(XdmAtomicValue.integer(1)), XdmValue.of(XdmAtomicValue.string('a'))];
+    expect(byRules?.(one).at(0)).toMatchObject({ type: XS.double, value: 1 });
+    expect(() => byRules?.(letter)).toThrow('The argument must be xs:double');
     expect(converterFor(NODES, 'xs:string?')).toBeDefined();
+  });
+
+  it('atomizes nodes passed for any atomic type, raising XPTY0004 for more than the declared type allows', () => {
+    const nodes = XdmValue.of(...(parse('<r><a>1</a><b>2</b></r>').children()[0]?.children() ?? []));
+    const values = converterFor(NODES, 'xs:anyAtomicType*')?.(nodes);
+    expect(values?.toArray()).toMatchObject([
+      { type: XS.untypedAtomic, value: '1' },
+      { type: XS.untypedAtomic, value: '2' },
+    ]);
+    const convertOptional = converterFor(NODES, 'xs:anyAtomicType?');
+    expect(convertOptional?.(EMPTY_SEQUENCE)).toBe(EMPTY_SEQUENCE);
+    expect(() => convertOptional?.(nodes)).toThrow('The argument must be xs:anyAtomicType?');
   });
 });

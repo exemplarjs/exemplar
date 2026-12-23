@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { WriterError } from '@exemplarjs/writer';
+import { XdmValue } from '@exemplarjs/xdm';
+import { ErrorCode } from '@exemplarjs/xml';
 import { XPathCompiler, type XPathException } from '@/index';
 import { toSerializationError, serializationParameters, serialized } from '@/internal';
-import { errorCode, parse } from '../helpers/evaluate.ts';
+import { errorCode, errorOf, parse } from '../helpers/evaluate.ts';
 
 const compiler = new XPathCompiler();
 
@@ -21,6 +24,11 @@ describe('serialize', () => {
   it('flattens arrays, and writes the item separator between every item when one is given', () => {
     expect(text('serialize([1, [2, 3]])')).toBe('1 2 3');
     expect(text('serialize((1, 2, /doc/a), map { "item-separator": "|" })')).toBe('1|2|<a x="1">t</a>');
+  });
+
+  it('writes a document of any number of children', () => {
+    const comments = '<!---->'.repeat(200_000);
+    expect(text('serialize(/)', parse(`<a/>${comments}`))).toBe(`<a/>${comments}`);
   });
 
   it('writes an XML declaration, and the standalone declaration, when asked', () => {
@@ -70,6 +78,48 @@ describe('serialize', () => {
   it('raises SERE0008 for a character the encoding lacks where no reference can stand', () => {
     const doc = parse('<p><!--\u00AA--></p>');
     expect(errorCode('serialize(/, map { "encoding": "us-ascii" })', doc)).toBe('SERE0008');
+  });
+
+  it('raises SERE0006 for a character the XML version does not allow, which XML 1.1 writes as a reference', () => {
+    const doc = parse('<?xml version="1.1"?><p a="&#x1;">&#x7;</p>');
+    expect(errorCode('serialize(/)', doc)).toBe('SERE0006');
+    expect(text('serialize(/, map { "version": "1.1" })', doc)).toBe('<p a="&#1;">&#7;</p>');
+  });
+
+  it('writes DELETE, the C1 controls and LS as references in any version (Serialization 3.1 §5)', () => {
+    expect(text('serialize(/)', parse('<p a="&#x85;">&#x7F;&#x2028;</p>'))).toBe('<p a="&#133;">&#127;&#8232;</p>');
+  });
+
+  it('raises SERE0008 for any character the encoding lacks in the text method, which has no references', () => {
+    const doc = parse('<p>caf\u00E9</p>');
+    const textWith = (encoding: string, more = ''): string =>
+      `serialize(/, map { "method": "text", "encoding": "${encoding}"${more} })`;
+    expect(errorCode(textWith('us-ascii'), doc)).toBe('SERE0008');
+    expect(text(textWith('iso-8859-1'), doc)).toBe('caf\u00E9');
+    // What is written counts, after character maps and normalization.
+    expect(text(textWith('us-ascii', ', "use-character-maps": map { "\u00E9": "e" }'), doc)).toBe('cafe');
+    expect(errorCode(textWith('us-ascii', ', "use-character-maps": map { "c": "\u00E7", "\u00E9": "e" }'), doc)).toBe(
+      'SERE0008'
+    );
+    expect(errorCode(textWith('iso-8859-1', ', "normalization-form": "NFD"'), doc)).toBe('SERE0008');
+  });
+
+  it.each(['text', 'json', 'adaptive'])('raises SESU0007 for an encoding it lacks, in the %s method', (method) => {
+    for (const value of ['"a"', '/doc'])
+      expect(
+        errorCode(`serialize(${value}, map { "method": "${method}", "encoding": "no-such" })`, parse('<doc/>'))
+      ).toBe('SESU0007');
+  });
+
+  it('writes the nodes in JSON output without regard to the encoding, whose missing characters JSON escapes', () => {
+    const doc = parse('<p>\u00E9<!--\u00E9--></p>');
+    const json = (method: string): string =>
+      text(
+        `serialize(/p, map { "method": "json", "encoding": "us-ascii", "json-node-output-method": "${method}" })`,
+        doc
+      );
+    expect(json('text')).toBe(String.raw`"\u00E9"`);
+    for (const method of ['xml', 'html', 'xhtml']) expect(json(method)).toBe(String.raw`"<p>\u00E9<!--\u00E9--><\/p>"`);
   });
 
   it('writes the XML declaration for nodes in adaptive output when asked, as the XML method does', () => {
@@ -124,14 +174,8 @@ describe('serialize', () => {
     expect(errorCode('serialize(map {})')).toBe('SENR0001');
     expect(errorCode('serialize(concat#2, map { "method": "text" })')).toBe('SENR0001');
     const doc = parse('<doc xmlns:p="urn:p"><a x="1"/></doc>');
-    const messageOf = (expression: string): string => {
-      try {
-        new XPathCompiler().compile(expression).evaluate(doc);
-      } catch (error) {
-        return (error as XPathException).description;
-      }
-      return 'no error';
-    };
+    const messageOf = (expression: string): string =>
+      (errorOf(() => new XPathCompiler().compile(expression).evaluate(doc)) as XPathException).description;
     expect(messageOf('serialize(/doc/a/@x)')).toBe('An attribute node cannot be serialized by the XML or text method');
     expect(messageOf('serialize(/doc/namespace::p)')).toBe(
       'A namespace node cannot be serialized by the XML or text method'
@@ -209,6 +253,26 @@ describe('serialize', () => {
     expect(text('serialize(/*/namespace::*[name() = ""], map { "method": "adaptive" })', scoped)).toBe('xmlns="urn:d"');
   });
 
+  it('writes what the encoding lacks as references in adaptive output, outside names (Serialization 3.1 §10)', () => {
+    const doc = parse('<p a="\u00E9" xmlns:q="urn:\u00E9">\u00E9<!--\u00E9--><?t \u00E9?></p>');
+    const adaptive = (value: string, more = ''): string =>
+      text(`serialize(${value}, map { "method": "adaptive", "encoding": "us-ascii"${more} })`, doc);
+    expect(adaptive('/p')).toBe('<p xmlns:q="urn:&#233;" a="&#233;">&#233;<!--&#233;--><?t &#233;?></p>');
+    expect(adaptive('(/p/@a, /p/namespace::q, map { "\u00E9": xs:QName("\u00E9") }, "\uD83D\uDE00")')).toBe(
+      'a="&#233;"\nxmlns:q="urn:&#233;"\nmap{"&#233;":Q{}&#233;}\n"&#128512;"'
+    );
+    // A character map comes first.
+    expect(adaptive('"\u00E9"', ', "use-character-maps": map { "\u00E9": "e" }')).toBe('"e"');
+  });
+
+  it('raises SERE0008 for a name the encoding lacks in adaptive output, as the XML method does', () => {
+    const doc = parse('<\u00E9 \u00E9="1" xmlns:q\u00E9="urn:x"><?t\u00E9 d?></\u00E9>');
+    const adaptive = (value: string): string =>
+      `serialize(${value}, map { "method": "adaptive", "encoding": "us-ascii" })`;
+    for (const value of ['/*', '/*/@*', '[/*/@*]', '/*/namespace::*[name() != "xml"]', '/*/processing-instruction()'])
+      expect(errorCode(adaptive(value), doc), value).toBe('SERE0008');
+  });
+
   it('raises SEPM0016 for a JSON node output method that cannot write a node', () => {
     for (const method of ['json', 'adaptive']) {
       expect(
@@ -233,14 +297,14 @@ describe('the markers that disable output escaping, which only XSLT asks to be o
         ...serializationParameters(undefined),
         method,
         encoding: 'us-ascii',
-        honoursEscapingMarkers: true,
+        usesEscapingMarkers: true,
       };
-      expect(serialized([marked], parameters)).toContain('<p><b/>&#170;&lt;</p>');
+      expect(serialized(XdmValue.of(marked), parameters)).toContain('<p><b/>&#170;&lt;</p>');
     }
   });
 
   it('hold across the parts of a sequence, where they stand beside the text at the top', () => {
-    const parts =
+    const items =
       parse(
         '<r><?javax.xml.transform.disable-output-escaping?>&lt;!DOCTYPE x&gt;<?javax.xml.transform.enable-output-escaping?><x/></r>'
       )
@@ -250,13 +314,13 @@ describe('the markers that disable output escaping, which only XSLT asks to be o
       ['xml', '<!DOCTYPE x>\n<x/>'],
       ['html', '<!DOCTYPE x>\n<x></x>'],
     ] as const) {
-      const parameters = { ...serializationParameters(undefined), method, indent: true, honoursEscapingMarkers: true };
-      expect(serialized(parts, parameters)).toBe(expected);
+      const parameters = { ...serializationParameters(undefined), method, indent: true, usesEscapingMarkers: true };
+      expect(serialized(XdmValue.from(items), parameters)).toBe(expected);
     }
   });
 
   it('leave the text between them as it is, not normalized, in the XML and HTML methods', () => {
-    const parts =
+    const items =
       parse(
         '<r><?javax.xml.transform.disable-output-escaping?>e\u0301<?javax.xml.transform.enable-output-escaping?>e\u0301</r>'
       )
@@ -267,20 +331,24 @@ describe('the markers that disable output escaping, which only XSLT asks to be o
         ...serializationParameters(undefined),
         method,
         normalizationForm: 'NFC' as const,
-        honoursEscapingMarkers: true,
+        usesEscapingMarkers: true,
       };
-      expect(serialized(parts, parameters)).toBe('e\u0301\u00E9');
+      expect(serialized(XdmValue.from(items), parameters)).toBe('e\u0301\u00E9');
     }
   });
 
   it('are processing instructions like any other for fn:serialize', () => {
-    expect(serialized([marked], serializationParameters(undefined))).toContain(
+    expect(serialized(XdmValue.of(marked), serializationParameters(undefined))).toContain(
       '<?javax.xml.transform.disable-output-escaping?>&lt;b/&gt;'
     );
   });
+});
 
-  it("leave an error that is not the writer's encoding error as it is", () => {
+describe('toSerializationError', () => {
+  it("leaves an error that is not the writer's encoding or character error as it is", () => {
     const error = new Error('other');
     expect(toSerializationError(error)).toBe(error);
+    const stateError = new WriterError(ErrorCode.WRITE_STATE, 'A document needs a root element');
+    expect(toSerializationError(stateError)).toBe(stateError);
   });
 });

@@ -1,6 +1,7 @@
 import { XdmAtomicValue, XdmDocumentBuilder, type XdmNode } from '@exemplarjs/xdm';
 import { type ResolvedSource, type URIResolver, XMLInputFactory } from '@exemplarjs/xml';
-import { type CollectionResolver, collectionMap, type EvaluationOptions, type ResourceSettings } from '@/index';
+import { type CollectionResolver, collectionMap, type EvaluationOptions, type ResourceOptions } from '@/index';
+import { resolverOf } from '../helpers/resources.ts';
 
 /** The base URI every fixture lives under, and the compilers' static base URI. */
 export const BASE_URI = 'http://example.com/data/';
@@ -76,30 +77,22 @@ const COLLECTIONS = collectionMap(
   SHELF_URI
 );
 
-/** A URI resolver over the fixtures that answers at once, or with a promise when `promised`; it records each URI asked for. */
-export function fixtureResolver(promised: boolean): URIResolver & { readonly asked: string[] } {
-  const asked: string[] = [];
-  return {
-    asked,
-    resolve(href) {
-      asked.push(href);
-      const source = RESOURCES[href];
-      return promised ? Promise.resolve(source) : source;
-    },
-  };
+/** A URI resolver over the fixtures that answers at once, or with a promise when `isAsync`; it records each URI asked for. */
+export function fixtureResolver(isAsync: boolean): URIResolver & { readonly asked: string[] } {
+  return resolverOf(RESOURCES, isAsync);
 }
 
-/** The fixtures' collection resolver, answering at once, or with a promise when `promised`. */
-export function collectionResolver(promised: boolean): CollectionResolver {
-  if (!promised) return COLLECTIONS;
+/** The fixtures' collection resolver, answering at once, or with a promise when `isAsync`. */
+export function collectionResolver(isAsync: boolean): CollectionResolver {
+  if (!isAsync) return COLLECTIONS;
   return { resolveCollection: (uri) => Promise.resolve(COLLECTIONS.resolveCollection(uri)) };
 }
 
 /** Every resource setting: both resolvers, and the books document known in advance, so that `doc` gives the context's tree. */
-export function fixtureResources(promised: boolean): ResourceSettings {
+export function fixtureResources(isAsync: boolean): ResourceOptions {
   return {
-    uriResolver: fixtureResolver(promised),
-    collectionResolver: collectionResolver(promised),
+    uriResolver: fixtureResolver(isAsync),
+    collectionResolver: collectionResolver(isAsync),
     documents: new Map([[BOOKS_URI, BOOKS]]),
     builder,
   };
@@ -109,6 +102,6 @@ export function fixtureResources(promised: boolean): ResourceSettings {
 export const TEMPORAL = { currentDateTime: new Date('2026-11-28T10:15:30.250Z'), implicitTimezone: '+01:00' } as const;
 
 /** The evaluation options of the cases: the fixed moment, and every resource. */
-export function fixtureOptions(promised: boolean): EvaluationOptions {
-  return { temporal: TEMPORAL, resources: fixtureResources(promised) };
+export function fixtureOptions(isAsync: boolean): EvaluationOptions {
+  return { temporal: TEMPORAL, resources: fixtureResources(isAsync) };
 }

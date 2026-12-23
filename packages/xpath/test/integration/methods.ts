@@ -1,5 +1,6 @@
 import type { XdmItem } from '@exemplarjs/xdm';
 import type { EvaluationOptions, XPathExecutable } from '@/index';
+import { ASYNC, SYNCHRONOUS } from '@/runtime/awaitable';
 import { fixtureOptions } from './fixtures.ts';
 
 /** An executable with any variables, as the tests compile them. */
@@ -31,7 +32,7 @@ interface CallOptions extends EvaluationOptions {
 export interface Methods {
   readonly name: string;
   /** Whether the resolvers answer with a promise. */
-  readonly promised: boolean;
+  readonly isAsync: boolean;
   /** Calls a method, or its twin, with the fixtures' clock and resources unless the options replace them; a raised error rejects. */
   call<Method extends MethodName>(
     method: Method,
@@ -42,27 +43,24 @@ export interface Methods {
 }
 
 /** The options of a call: the fixtures', as the resolvers of a regime answer, replaced by those given. */
-function optionsOf(
-  promised: boolean,
-  options: CallOptions
-): EvaluationOptions & { variables: Record<string, unknown> } {
-  return { ...fixtureOptions(promised), ...options, variables: { ...options.variables } };
+function optionsOf(isAsync: boolean, options: CallOptions): EvaluationOptions & { variables: Record<string, unknown> } {
+  return { ...fixtureOptions(isAsync), ...options, variables: { ...options.variables } };
 }
 
 /** Both regimes of the methods. */
 export const METHODS: readonly Methods[] = [
   {
     name: 'synchronous methods, resolvers answering at once',
-    promised: false,
+    isAsync: false,
     call: (method, executable, contextItem, options = {}) =>
       Promise.resolve().then(
-        () => executable[method](contextItem, optionsOf(false, options)) as ResultOf<typeof method>
+        () => executable[method](contextItem, optionsOf(SYNCHRONOUS, options)) as ResultOf<typeof method>
       ),
   },
   {
     name: 'asynchronous methods, resolvers answering with a promise',
-    promised: true,
+    isAsync: true,
     call: (method, executable, contextItem, options = {}) =>
-      executable[`${method}Async`](contextItem, optionsOf(true, options)) as Promise<ResultOf<typeof method>>,
+      executable[`${method}Async`](contextItem, optionsOf(ASYNC, options)) as Promise<ResultOf<typeof method>>,
   },
 ];

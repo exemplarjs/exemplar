@@ -144,7 +144,7 @@ export class SplicingReader extends Cursor {
   override attributeCount(): number {
     if (this[EVENT] !== START_ELEMENT) return 0;
     const overlay = this[OVERLAY];
-    if (overlay !== undefined) return overlay.kept.length + overlay.added.length;
+    if (overlay !== undefined) return overlay.retained.length + overlay.added.length;
     return this[VIEW] === undefined ? super.attributeCount() : this[VIEW].attributeCount();
   }
 
@@ -154,8 +154,8 @@ export class SplicingReader extends Cursor {
     const overlay = this[OVERLAY];
     if (overlay === undefined) return index;
     if (!isIndex(index)) return outOfRange('Attribute', index);
-    if (index < overlay.kept.length) return overlay.kept[index] as number;
-    return overlay.added[index - overlay.kept.length] ?? outOfRange('Attribute', index);
+    if (index < overlay.retained.length) return overlay.retained[index] as number;
+    return overlay.added[index - overlay.retained.length] ?? outOfRange('Attribute', index);
   }
 
   override attributeName(index: number): string {

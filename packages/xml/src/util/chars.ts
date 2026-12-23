@@ -205,6 +205,6 @@ const NOT_CHAR_XML_10 = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]
 const NOT_CHAR_XML_11 = /[^\u0001-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
 
 /** Whether text holds a character, or a lone surrogate, that is not a Char in the given XML version. */
-export function holdsNonChar(text: string, version11: boolean): boolean {
+export function containsNonChar(text: string, version11: boolean): boolean {
   return (version11 ? NOT_CHAR_XML_11 : NOT_CHAR_XML_10).test(text);
 }

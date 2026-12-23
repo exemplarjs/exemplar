@@ -59,7 +59,7 @@ describe('xincludeProcessor', () => {
     expect(events(reader)).toBe(`<r ${XI}>F</r>`);
   });
 
-  it('makes asynchronous readers that wait for resolvers', async () => {
+  it('makes asynchronous readers that await resolvers', async () => {
     const reader = withProcessor(xincludeProcessor(), true).createAsyncStreamReader({
       text: `<r ${XI}><xi:include href="part.xml"/></r>`,
       systemId: 'file:///doc/main.xml',

@@ -1,7 +1,7 @@
 import {
   declarationName,
   ErrorFactory,
-  holdsNonChar,
+  containsNonChar,
   isXmlName,
   XML_NAMESPACE,
   XMLNS_NAMESPACE,
@@ -337,7 +337,7 @@ class Normalizer {
 
   /** Reports characters the document's XML version does not allow, when `well-formed` is on. */
   #checkCharacters(node: Node, text: string): void {
-    if (this.#config._is('well-formed') && holdsNonChar(text, this.#version11)) {
+    if (this.#config._is('well-formed') && containsNonChar(text, this.#version11)) {
       this.#error('wf-invalid-character', `${node.nodeName} holds a character XML does not allow`, node);
     }
   }

@@ -78,12 +78,12 @@ export function splitQName(name: string): [string, string] | undefined {
 }
 
 /** A lexical QName's prefix (`''` for none) and local part, or undefined unless both are NCNames. */
-export function lexicalQNameParts(text: string): [string, string] | undefined {
-  const parts = splitQName(text);
-  if (parts === undefined) return undefined;
-  const [prefix, localName] = parts;
+export function splitLexicalQName(text: string): [string, string] | undefined {
+  const qName = splitQName(text);
+  if (qName === undefined) return undefined;
+  const [prefix, localName] = qName;
   if (!isNcName(localName) || (prefix !== '' && !isNcName(prefix))) return undefined;
-  return parts;
+  return qName;
 }
 
 /** A qualified name's prefix, `''` for none. */

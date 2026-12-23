@@ -52,7 +52,7 @@ export const XPathErrorCode = {
   /** A sequence of more than one item where one is allowed. */
   MORE_THAN_ONE_ITEM: 'FORG0003',
   /** An empty sequence where one or more items are needed. */
-  EMPTY_SEQUENCE_GIVEN: 'FORG0004',
+  EMPTY_SEQUENCE_ARGUMENT: 'FORG0004',
   /** A sequence that is not exactly one item. */
   NOT_EXACTLY_ONE: 'FORG0005',
   /** An argument of the wrong type for a function, such as `sum(('a', 'b'))`. */
@@ -135,9 +135,11 @@ export const XPathErrorCode = {
   UNSUPPORTED_OUTPUT_NORMALIZATION: 'SESU0011',
   /** An XML or HTML version the serializer does not support. */
   UNSUPPORTED_XML_VERSION: 'SESU0013',
+  /** A character the XML version of the output does not allow, or not where no reference can stand for it. */
+  DISALLOWED_CHARACTER: 'SERE0006',
   /** A character the output encoding cannot hold where no reference can stand for it, as in an HTML `script`. */
   UNENCODABLE_CHARACTER: 'SERE0008',
-  /** A control character from #x7F to #x9F in HTML before HTML5, which cannot hold one. */
+  /** A control character in HTML before HTML5, which cannot hold one. */
   HTML_CONTROL_CHARACTER: 'SERE0014',
   /** A `>` in an HTML processing instruction, which ends at the first `>`. */
   HTML_PI_GREATER_THAN: 'SERE0015',
@@ -161,8 +163,6 @@ export const XPathErrorCode = {
   CONFLICTING_TIMEZONES: 'FORG0008',
   /** A string `fn:parse-ietf-date` cannot read as a date. */
   INVALID_IETF_DATE: 'FORG0010',
-  /** A collation `collation-key` was asked for keys of that cannot give them. */
-  COLLATION_KEYS_UNSUPPORTED: 'FOCH0004',
   /** A timezone more than 14 hours from UTC, or not a whole number of minutes. */
   INVALID_TIMEZONE: 'FODT0003',
   /** Flags a regular expression function does not know. */

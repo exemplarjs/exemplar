@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { XdmAtomicValue } from '@exemplarjs/xdm';
+import { XdmAtomicValue, XdmValue, XS_NAMESPACE } from '@exemplarjs/xdm';
 import { XPathCompilerBase } from '@/api/xpath-compiler-base';
 import { coreLibrary } from '@/functions/core/index';
-import { defineStatefulFunction } from '@/functions/signatures';
+import { FunctionLibrary } from '@/functions/function-library';
+import { definePreparedFunction } from '@/functions/signatures';
+import { hasNamedFunction } from '@/runtime/named-functions';
+import { FN_NAMESPACE } from '@/static/static-context';
 import { errorCode, evaluate, strings } from '../helpers/evaluate.ts';
 
 describe('named functions as items', () => {
@@ -37,10 +40,10 @@ describe('named functions as items', () => {
   it('give a function referred to by name one implementation, however often the reference is evaluated', () => {
     let made = 0;
     // Counts its own calls, as a function that keeps state where it is called from.
-    const counter = defineStatefulFunction('fn:counter() as xs:integer', () => {
+    const counter = definePreparedFunction('fn:counter() as xs:integer', () => {
       made++;
       let calls = 0;
-      return () => [XdmAtomicValue.integer(++calls)];
+      return () => XdmValue.of(XdmAtomicValue.integer(++calls));
     });
     const compiler = new XPathCompilerBase({}, coreLibrary().add(counter));
     const byName = compiler.compile('counter#0()');
@@ -52,5 +55,28 @@ describe('named functions as items', () => {
       [2, 2],
     ]);
     expect(made).toBe(3);
+  });
+});
+
+describe('hasNamedFunction', () => {
+  const library = new FunctionLibrary(undefined, coreLibrary());
+
+  it('knows the constructor function of each type it can construct, of one argument', () => {
+    expect([1, undefined, 2].map((arity) => hasNamedFunction(XS_NAMESPACE, 'integer', arity, library))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(hasNamedFunction(XS_NAMESPACE, 'anyAtomicType', undefined, library)).toBe(false);
+  });
+
+  it('knows a function of the library or its base, of an arity or of any', () => {
+    expect([1, undefined, 2].map((arity) => hasNamedFunction(FN_NAMESPACE, 'abs', arity, library))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(hasNamedFunction(FN_NAMESPACE, 'concat', 30, library)).toBe(true);
+    expect(hasNamedFunction(FN_NAMESPACE, 'nonsense', undefined, library)).toBe(false);
   });
 });

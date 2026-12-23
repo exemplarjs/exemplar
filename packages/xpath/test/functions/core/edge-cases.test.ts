@@ -28,7 +28,7 @@ describe('argument conversion', () => {
   it('promotes decimals to floats for variables of type xs:float', () => {
     const typed = new XPathCompiler().compile('$f', { variables: { f: 'xs:float', d: 'xs:double?' } });
     expect(
-      (typed.evaluate(null, { variables: { f: XdmAtomicValue.integer(1n), d: null } })[0] as XdmAtomicValue).type
+      (typed.evaluate(null, { variables: { f: XdmAtomicValue.integer(1n), d: null } }).at(0) as XdmAtomicValue).type
     ).toBe(XS.float);
     expect(errorCode('xs:double(1) treat as xs:float')).toBe('XPDY0050');
   });
@@ -41,8 +41,11 @@ describe('variables of each JavaScript kind', () => {
       variables: { f: 'xs:float', b: 'xs:boolean', i: 'xs:decimal', n: 'xs:numeric' },
     });
     expect(
-      all.evaluate(null, { variables: { f: 1.5, b: true, i: 2n, n: 3 } }).map((item) => (item as XdmAtomicValue).type)
-    ).toEqual([XS.float, XS.boolean, XS.integer, XS.double]);
+      all
+        .evaluate(null, { variables: { f: 1.5, b: true, i: 2n, n: 3 } })
+        .toArray()
+        .map((item) => (item as XdmAtomicValue).type)
+    ).toEqual([XS.float, XS.boolean, XS.integer, XS.integer]);
   });
 });
 

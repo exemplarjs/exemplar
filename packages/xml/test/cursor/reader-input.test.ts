@@ -273,14 +273,14 @@ describe('ReaderInput.read', () => {
     expect(seen).toEqual(['7', '1', 'inherit p', '2', '8']);
   });
 
-  it('waits for input as it is needed', async () => {
+  it('awaits input as it is needed', async () => {
     const reader = new XMLInputFactory().createAsyncStreamReader(new TextEncoder().encode('<a/>'));
     const { consumer, seen } = recording();
     await new ReaderInput(reader as unknown as Cursor, ASYNC).readAsync(consumer);
     expect(seen).toEqual(['7', '1', 'inherit ', '2', '8']);
   });
 
-  it('waits for a consumer to drain before each wait for input', async () => {
+  it("awaits the consumer's drain() before each fill()", async () => {
     async function* pieces(): AsyncGenerator<Uint8Array> {
       yield new TextEncoder().encode('<a>');
       yield new TextEncoder().encode('</a>');

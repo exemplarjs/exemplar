@@ -1,5 +1,5 @@
 import { isNumericType, type XdmAtomicValue, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
-import { toDouble } from '@exemplarjs/xdm/internal';
+import { SingletonSequence, toDouble } from '@exemplarjs/xdm/internal';
 import { Expression } from '@/expressions/expression';
 import { READS_NOTHING } from '@/runtime/dynamic-context';
 
@@ -16,7 +16,7 @@ export class Literal extends Expression {
   constructor(value: XdmAtomicValue) {
     super({ items: 'atomic', cardinality: 'one', atomicType: value.type }, READS_NOTHING);
     this.value = value;
-    this.#sequence = [value];
+    this.#sequence = new SingletonSequence(value);
     this.#text = value.stringValue;
     this.#number = isNumericType(value.type) ? toDouble(value) : Number.NaN;
   }
@@ -27,10 +27,6 @@ export class Literal extends Expression {
 
   override evaluateItem(): XdmItem {
     return this.value;
-  }
-
-  override count(): number {
-    return 1;
   }
 
   override evaluateAsString(): string {

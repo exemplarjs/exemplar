@@ -12,21 +12,10 @@ const AXES: ReadonlySet<string> = new Set(Object.values(Axis));
 /** The symbols that can start a relative path, besides names, wildcards and literals. */
 const PATH_START_SYMBOLS: ReadonlySet<string> = new Set(['*', '@', '.', '..', '$', '(', '?', '[']);
 
-/** The kinds of token that can start a relative path. */
-const PATH_START_TOKENS: ReadonlySet<string> = new Set<string>([
-  TokenKind.NAME,
-  TokenKind.NAMESPACE_WILDCARD,
-  TokenKind.LOCAL_NAME_WILDCARD,
-  TokenKind.INTEGER,
-  TokenKind.DECIMAL,
-  TokenKind.DOUBLE,
-  TokenKind.STRING,
-]);
-
-/** Whether a relative path can start at the current token. */
+/** Whether a relative path can start at the current token: any name, wildcard or literal, or one of the symbols. */
 function startsRelativePath(tokens: TokenStream): boolean {
-  const token = tokens.peek();
-  return PATH_START_TOKENS.has(token.kind) || (token.kind === TokenKind.SYMBOL && PATH_START_SYMBOLS.has(token.text));
+  const { kind, text } = tokens.peek();
+  return kind === TokenKind.SYMBOL ? PATH_START_SYMBOLS.has(text) : kind !== TokenKind.END;
 }
 
 /** The step `descendant-or-self::node()` that `//` stands for, spanning the `//`. */
@@ -49,13 +38,12 @@ function descendantOrSelfStep(token: Token): AxisStepSyntax {
 export function parsePathExpression(tokens: TokenStream): ExpressionSyntax {
   const start = tokens.start;
   const steps: ExpressionSyntax[] = [];
-  if (tokens.atSymbol('/')) {
+  if (tokens.atSymbol('/') || tokens.atSymbol('//')) {
     const slash = tokens.next();
-    steps.push({ kind: 'root', start: slash.start, end: slash.end });
-    if (!startsRelativePath(tokens)) return steps[0] as ExpressionSyntax;
-  } else if (tokens.atSymbol('//')) {
-    const slashes = tokens.next();
-    steps.push({ kind: 'root', start: slashes.start, end: slashes.end }, descendantOrSelfStep(slashes));
+    const root: ExpressionSyntax = { kind: 'root', start, end: slash.end };
+    steps.push(root);
+    if (slash.text === '//') steps.push(descendantOrSelfStep(slash));
+    else if (!startsRelativePath(tokens)) return root;
   }
   parseRelativeSteps(tokens, steps);
   return steps.length === 1 ? (steps[0] as ExpressionSyntax) : { kind: 'path', steps, start, end: tokens.end };
@@ -75,27 +63,16 @@ function parseRelativeSteps(tokens: TokenStream, steps: ExpressionSyntax[]): voi
 function parseStepExpression(tokens: TokenStream): ExpressionSyntax {
   const token = tokens.peek();
   const start = token.start;
-  switch (token.kind) {
-    case TokenKind.NAMESPACE_WILDCARD:
-    case TokenKind.LOCAL_NAME_WILDCARD: {
-      return parseAxisStepRest(tokens, start, 'child', parseNodeTest(tokens));
-    }
-    case TokenKind.NAME: {
-      return parseNamedStep(tokens);
-    }
-    case TokenKind.SYMBOL: {
-      if (tokens.takeSymbol('@')) return parseAxisStepRest(tokens, start, 'attribute', parseNodeTest(tokens));
-      if (tokens.takeSymbol('..')) {
-        const nodeTest: NodeTestSyntax = { kind: 'any-kind-test', start, end: token.end };
-        return parseAxisStepRest(tokens, start, 'parent', nodeTest);
-      }
-      if (token.text === '*') return parseAxisStepRest(tokens, start, 'child', parseNodeTest(tokens));
-      return parsePostfixExpression(tokens);
-    }
-    default: {
-      return parsePostfixExpression(tokens);
-    }
+  if (token.kind === TokenKind.NAME) return parseNamedStep(tokens);
+  if (tokens.takeSymbol('@')) return parseAxisStepRest(tokens, start, 'attribute', parseNodeTest(tokens));
+  if (tokens.takeSymbol('..')) {
+    const nodeTest: NodeTestSyntax = { kind: 'any-kind-test', start, end: token.end };
+    return parseAxisStepRest(tokens, start, 'parent', nodeTest);
   }
+  // A wildcard, `*`, `p:*` or `*:local`, is a name test on the child axis.
+  const isWildcardToken = token.kind === TokenKind.NAMESPACE_WILDCARD || token.kind === TokenKind.LOCAL_NAME_WILDCARD;
+  if (isWildcardToken || tokens.atSymbol('*')) return parseAxisStepRest(tokens, start, 'child', parseNodeTest(tokens));
+  return parsePostfixExpression(tokens);
 }
 
 /** Parses a step that starts with a name: an axis, a kind test, a name test, or a call or constructor. */
@@ -132,25 +109,13 @@ function defaultAxis(nodeTest: NodeTestSyntax): AxisName {
 function parseNodeTest(tokens: TokenStream): NodeTestSyntax {
   if (atKindTest(tokens)) return parseKindTest(tokens);
   const token = tokens.peek();
-  const span = { start: token.start, end: token.end };
-  switch (token.kind) {
-    case TokenKind.NAME: {
-      tokens.next();
-      return { kind: 'name-test', name: nameOf(token), ...span };
-    }
-    case TokenKind.NAMESPACE_WILDCARD: {
-      tokens.next();
-      return { kind: 'namespace-test', prefix: token.prefix, namespaceURI: token.namespaceURI, ...span };
-    }
-    case TokenKind.LOCAL_NAME_WILDCARD: {
-      tokens.next();
-      return { kind: 'local-name-test', localName: token.localName, ...span };
-    }
-    default: {
-      if (!tokens.takeSymbol('*')) tokens.fail('Expected a name test or kind test');
-      return { kind: 'any-name-test', ...span };
-    }
-  }
+  const { start, end, prefix, namespaceURI, localName } = token;
+  if (tokens.takeKind(TokenKind.NAME)) return { kind: 'name-test', name: nameOf(token), start, end };
+  if (tokens.takeKind(TokenKind.NAMESPACE_WILDCARD))
+    return { kind: 'namespace-test', prefix, namespaceURI, start, end };
+  if (tokens.takeKind(TokenKind.LOCAL_NAME_WILDCARD)) return { kind: 'local-name-test', localName, start, end };
+  if (!tokens.takeSymbol('*')) tokens.fail('Expected a name test or kind test');
+  return { kind: 'any-name-test', start, end };
 }
 
 /** Parses the predicates of an axis step whose axis and node test have been read. */

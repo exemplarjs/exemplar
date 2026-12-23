@@ -1,5 +1,5 @@
 import { QName } from '@exemplarjs/xml';
-import { copyString, localPartOf, prefixOf } from '@exemplarjs/xml/internal';
+import { copyString, localPartOf, NAME_SLOTS, slotOf, prefixOf } from '@exemplarjs/xml/internal';
 
 // The three name-code sentinels below must differ.
 
@@ -30,6 +30,10 @@ export const SEVERAL_CODES = -3;
 export class NameTable {
   /** The name each code stands for. */
   readonly #names: QName[] = [];
+  /** The table's copy of each code's qualified name. */
+  readonly #qualifiedNames: string[] = [];
+  /** The code of the name last looked up at each slot, or NO_NAME, so a repeated name is found without hashing it. */
+  readonly #recentCodes = new Int32Array(NAME_SLOTS).fill(NO_NAME);
   /** The expanded-name id of each code. */
   readonly #expanded: number[] = [];
   /** Codes by qualified name: the first code seen for each, whichever namespace it was in. */
@@ -44,6 +48,11 @@ export class NameTable {
   readonly #codeOfExpanded: number[] = [];
   /** The table's copy of each namespace URI. */
   readonly #uris = new Map<string, string>([['', '']]);
+
+  /** A table that holds one name: `xml`, the prefix that names a namespace node of every element. */
+  constructor() {
+    this.code('xml', '');
+  }
 
   /** How many codes the table holds. */
   get size(): number {
@@ -65,6 +74,22 @@ export class NameTable {
 
   /** The code of a qualified name in a namespace (`''` for none), added when new. */
   code(qualifiedName: string, namespaceURI: string): number {
+    const slot = slotOf(qualifiedName);
+    const recent = this.#recentCodes[slot] as number;
+    if (
+      recent !== NO_NAME &&
+      this.#qualifiedNames[recent] === qualifiedName &&
+      (this.#names[recent] as QName).namespaceURI === namespaceURI
+    ) {
+      return recent;
+    }
+    const code = this.#mappedCode(qualifiedName, namespaceURI);
+    this.#recentCodes[slot] = code;
+    return code;
+  }
+
+  /** The code of a qualified name in a namespace, from the maps. */
+  #mappedCode(qualifiedName: string, namespaceURI: string): number {
     const code = this.#byQName.get(qualifiedName);
     if (code !== undefined && (this.#names[code] as QName).namespaceURI === namespaceURI) return code;
     return this.#otherCode(qualifiedName, namespaceURI, code === undefined);
@@ -90,6 +115,7 @@ export class NameTable {
     const prefix = prefixOf(qualifiedName);
     const code = this.#names.length;
     this.#names.push(new QName(namespaceURI, localName, prefix));
+    this.#qualifiedNames.push(qualifiedName);
     const expanded = this.#expandedIdOf(namespaceURI, localName, true);
     this.#expanded.push(expanded);
     this.#codeOfExpanded[expanded] = this.#codeOfExpanded[expanded] === undefined ? code : SEVERAL_CODES;
@@ -116,6 +142,11 @@ export class NameTable {
     return this.#names[code] as QName;
   }
 
+  /** The qualified name a code stands for, as `prefix:local` or the local name alone. */
+  qualifiedName(code: number): string {
+    return this.#qualifiedNames[code] as string;
+  }
+
   /** The expanded-name id of a code: equal for codes with the same namespace and local name. */
   expandedName(code: number): number {
     return this.#expanded[code] as number;
@@ -140,6 +171,11 @@ export class NameTable {
   /** The one code with an expanded-name id, or SEVERAL_CODES when names with different prefixes share it. */
   singleCode(expandedName: number): number {
     return this.#codeOfExpanded[expandedName] as number;
+  }
+
+  /** How many expanded names the table holds: their ids run from 0 up to it. */
+  get expandedCount(): number {
+    return this.#expandedCount;
   }
 
   /** The expanded-name ids of every code, indexed by code, for loops that test many nodes. */

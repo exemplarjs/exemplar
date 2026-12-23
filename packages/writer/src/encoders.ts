@@ -101,25 +101,32 @@ function singleByte(canonical: string, table: string): Encoder {
   };
 }
 
-/** The encoders built in, by canonical encoding name. */
-const ENCODERS: Readonly<Record<string, () => Encoder>> = {
-  'utf-8': () => ({
-    name: 'UTF-8',
-    byteOrderMark: undefined,
-    unencodable: undefined,
-    encode: (text) => utf8.encode(text),
-  }),
-  'utf-16': () => utf16('UTF-16', 'big-endian', 'with BOM'),
-  'utf-16be': () => utf16('UTF-16BE', 'big-endian', 'without BOM'),
-  'utf-16le': () => utf16('UTF-16LE', 'little-endian', 'without BOM'),
-  ...Object.fromEntries(
-    Object.entries(SINGLE_BYTE_TABLES).map(([name, table]) => [name, () => singleByte(name, table)])
-  ),
-};
+/** The single-byte encoders, by canonical encoding name: each built on first use and shared, frozen, as building one is slow. */
+const SINGLE_BYTE_ENCODERS = Object.entries(SINGLE_BYTE_TABLES).map(([name, table]): [string, () => Encoder] => {
+  let encoder: Encoder | undefined;
+  return [name, () => (encoder ??= Object.freeze(singleByte(name, table)))];
+});
+
+/** The encoders built in, by canonical encoding name; a map, so that no property every object has is taken for one. */
+const ENCODERS: ReadonlyMap<string, () => Encoder> = new Map<string, () => Encoder>([
+  [
+    'utf-8',
+    () => ({ name: 'UTF-8', byteOrderMark: undefined, unencodable: undefined, encode: (text) => utf8.encode(text) }),
+  ],
+  ['utf-16', () => utf16('UTF-16', 'big-endian', 'with BOM')],
+  ['utf-16be', () => utf16('UTF-16BE', 'big-endian', 'without BOM')],
+  ['utf-16le', () => utf16('UTF-16LE', 'little-endian', 'without BOM')],
+  ...SINGLE_BYTE_ENCODERS,
+]);
+
+/** Whether an encoder is built in for an encoding name. */
+export function hasEncoder(name: string): boolean {
+  return ENCODERS.has(canonicalEncoding(name));
+}
 
 /** The encoder for an encoding name; throws when none is built in. */
 export function encoderFor(name: string): Encoder {
-  const createEncoder = ENCODERS[canonicalEncoding(name)];
+  const createEncoder = ENCODERS.get(canonicalEncoding(name));
   if (createEncoder === undefined) {
     throw ErrorFactory.create(InvalidArgumentError, `The encoding ${name} is not one the writer has an encoder for`);
   }

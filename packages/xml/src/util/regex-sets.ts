@@ -36,14 +36,37 @@ const MULTI_CHAR_ESCAPES: ReadonlyMap<string, string> = new Map([
   ['W', String.raw`[\p{P}\p{Z}\p{C}]`],
 ]);
 
+/** The first and last code points of a range. */
+type CodePointRange = readonly [first: number, last: number];
+
+/** How many code points end each plane that are no characters. */
+const NONCHARACTERS_AT_PLANE_END = 2;
+
+/** The code points of a Unicode block. */
+function block(name: string): CodePointRange {
+  return UNICODE_BLOCKS[name] as CodePointRange;
+}
+
+/** A block of the last code points of a plane, without the noncharacters that end it. */
+function withoutPlaneEnd([first, last]: CodePointRange): CodePointRange {
+  return [first, last - NONCHARACTERS_AT_PLANE_END];
+}
+
 /**
- * Block names XSD 1.0 used that Unicode has since renamed, with the blocks they now name.
- * `PrivateUse` covered all three private use blocks.
+ * The names of Unicode 3.1's blocks that have since been replaced, with the code points they cover (XSD 1.1 Part 2
+ * §G.4.2.3): its private use blocks stopped short of the noncharacters that end planes 15 and 16.
  */
-const LEGACY_BLOCKS: ReadonlyMap<string, readonly string[]> = new Map([
-  ['Greek', ['GreekandCoptic']],
-  ['CombiningMarksforSymbols', ['CombiningDiacriticalMarksforSymbols']],
-  ['PrivateUse', ['PrivateUseArea', 'SupplementaryPrivateUseArea-A', 'SupplementaryPrivateUseArea-B']],
+const LEGACY_BLOCKS: ReadonlyMap<string, readonly CodePointRange[]> = new Map([
+  ['Greek', [block('GreekandCoptic')]],
+  ['CombiningMarksforSymbols', [block('CombiningDiacriticalMarksforSymbols')]],
+  [
+    'PrivateUse',
+    [
+      block('PrivateUseArea'),
+      withoutPlaneEnd(block('SupplementaryPrivateUseArea-A')),
+      withoutPlaneEnd(block('SupplementaryPrivateUseArea-B')),
+    ],
+  ],
 ]);
 
 /** A block name as `\p{IsX}` may spell it: letters, digits and hyphens (XSD 1.1 Part 2 §G.4, IsBlock). */
@@ -73,9 +96,8 @@ export function isBlockName(name: string): boolean {
  * The code-point ranges of a Unicode block by its name with the spaces removed, as in
  * `\p{IsBasicLatin}`, or of a block XSD 1.0 named; undefined for a name neither knows.
  */
-export function blockRanges(name: string): (readonly [first: number, last: number])[] | undefined {
-  if (Object.hasOwn(UNICODE_BLOCKS, name)) return [UNICODE_BLOCKS[name] as readonly [number, number]];
-  return LEGACY_BLOCKS.get(name)?.map((current) => UNICODE_BLOCKS[current] as readonly [number, number]);
+export function blockRanges(name: string): readonly CodePointRange[] | undefined {
+  return Object.hasOwn(UNICODE_BLOCKS, name) ? [block(name)] : LEGACY_BLOCKS.get(name);
 }
 
 /** A character written to stand for itself, escaped where JavaScript reads it as syntax, or as `\u{...}` when not plain. */

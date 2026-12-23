@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { XdmAtomicValue, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
+import { XdmAtomicValue, type XdmNode, XdmValue } from '@exemplarjs/xdm';
 import { Expression } from '@/expressions/expression';
 import { DynamicContext, type Environment, READS_ITEM } from '@/runtime/dynamic-context';
 import { allItems } from '@/runtime/item-streams';
-import { ANY_ITEMS } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 import { parse } from '../helpers/evaluate.ts';
 
 /** An expression that writes `evaluate` alone: the string values of the context node's children, as strings. */
 class ChildStrings extends Expression {
   constructor() {
-    super(ANY_ITEMS, READS_ITEM);
+    super(StaticTypes.ANY_ITEMS, READS_ITEM);
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    return (context.contextItem() as XdmNode).children().map((child) => XdmAtomicValue.string(child.stringValue));
+    return XdmValue.from(
+      (context.contextItem() as XdmNode).children().map((child) => XdmAtomicValue.string(child.stringValue))
+    );
   }
 }
 
@@ -26,12 +28,22 @@ describe('the forms an expression has by default', () => {
 
   it('are made from its value', () => {
     const context = focusOn(ROOT);
-    expect(allItems(expression.iterate(context)).map((item) => (item as XdmAtomicValue).value)).toEqual(['one', 'two']);
+    expect(
+      allItems(expression.iterate(context))
+        .toArray()
+        .map((item) => (item as XdmAtomicValue).value)
+    ).toEqual(['one', 'two']);
     expect((expression.evaluateItem(context) as XdmAtomicValue).value).toBe('one');
     expect(expression.count(context)).toBe(2);
     expect(expression.evaluateAsString(context)).toBe('one');
     expect(expression.evaluateAsync(context)).toEqual(expression.evaluate(context));
     expect(expression.isAsync).toBe(false);
+    const written: XdmValue[] = [];
+    expression.writeTo(context, { append: (value) => written.push(value) });
+    expect(expression.pushesItems).toBe(false);
+    expect(written.map((value) => value.toArray().map((item) => (item as XdmAtomicValue).value))).toEqual([
+      ['one', 'two'],
+    ]);
   });
 
   it('give plain strings, and plain numbers only for integers that numbers hold exactly', () => {

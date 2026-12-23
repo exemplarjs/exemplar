@@ -4,9 +4,14 @@ import type { AtomicType } from '@/types/built-in-types';
 /** The lexical form of `xs:integer` (XML Schema Part 2, §3.3.13.1). */
 const INTEGER_LEXICAL = /^[+-]?\d+$/;
 
+/** Whether a text is the lexical form of an integer, such as `-012`, with no whitespace round it. */
+export function isIntegerLexical(text: string): boolean {
+  return INTEGER_LEXICAL.test(text);
+}
+
 /** The integer a lexical form such as `-012` names, or undefined when it is not one. */
 export function parseInteger(text: string): bigint | undefined {
-  return INTEGER_LEXICAL.test(text) ? BigInt(text) : undefined;
+  return isIntegerLexical(text) ? BigInt(text) : undefined;
 }
 
 /** Whether an integer lies in the range a type's restriction allows, through every type it derives from. */

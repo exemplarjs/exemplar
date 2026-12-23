@@ -14,16 +14,12 @@ describe('the static errors the builder raises', () => {
 
   it('give the reason a library has for a function it lacks', () => {
     const { staticContext } = buildContextFor('');
-    const explaining = new StaticContext({
-      text: 'none()',
+    const functions = new FunctionLibrary(() => 'it is in another group');
+    const evaluationContext = staticContext.evaluationContext.with({
       namespaces: new Map(),
-      defaultElementNamespace: '',
-      baseURI: undefined,
-      defaultCollation: staticContext.defaultCollation,
-      functions: new FunctionLibrary(() => 'it is in another group'),
-      variables: new Map(),
-      compilerState: staticContext.compilerState,
+      functionLookupLibrary: functions,
     });
+    const explaining = new StaticContext({ text: 'none()', evaluationContext, functions });
     const building = (): unknown => build(parseXPath('none()'), new BuildContext(explaining, 0));
     expect(building).toThrow('There is no function none#0: it is in another group');
   });

@@ -1,6 +1,8 @@
+import { errorAt } from '@/api/xpath-exception';
+import type { ItemSink } from '@/expressions/expression';
 import type { CallBody } from '@/functions/function-library';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { FunctionCall, type FunctionCallParts } from './function-call.ts';
+import { FunctionCall, type FunctionCallConfig } from './function-call.ts';
 
 /**
  * A call of a function whose body is an expression, as a stylesheet function's is. Asked for its
@@ -9,15 +11,21 @@ import { FunctionCall, type FunctionCallParts } from './function-call.ts';
  */
 export class BodyCall extends FunctionCall {
   readonly #body: CallBody;
+  /** Whether `pushesItems` is being answered, so that a body that leads back to this call answers false. */
+  #inProgress = false;
 
-  constructor(parts: FunctionCallParts, body: CallBody) {
-    super(parts);
+  constructor(cfg: FunctionCallConfig, body: CallBody) {
+    super(cfg);
     this.#body = body;
   }
 
   /** The context the body runs in for this call's arguments. */
   #enter(context: DynamicContext): DynamicContext {
-    return this.#body.enter(this.argumentValues(context), context);
+    try {
+      return this.#body.enter(this.argumentValues(context), context);
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 
   override effectiveBooleanValue(context: DynamicContext): boolean {
@@ -34,5 +42,23 @@ export class BodyCall extends FunctionCall {
 
   override evaluateAsNumber(context: DynamicContext): number | undefined {
     return this.#body.expression().evaluateAsNumber(this.#enter(context));
+  }
+
+  override get pushesItems(): boolean {
+    if (this.#inProgress) return false;
+    this.#inProgress = true;
+    try {
+      return this.#body.expression().pushesItems;
+    } finally {
+      this.#inProgress = false;
+    }
+  }
+
+  override writeTo(context: DynamicContext, sink: ItemSink): void {
+    try {
+      this.#body.expression().writeTo(this.#enter(context), sink);
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 }

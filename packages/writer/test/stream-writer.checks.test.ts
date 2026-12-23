@@ -6,7 +6,7 @@ const XML = 'http://www.w3.org/XML/1998/namespace';
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 
 /** A table row: what the write does wrong, the writes, and the code it throws. */
-type Refusal = [string, (w: StreamWriter) => void, string];
+type InvalidWrite = [string, (w: StreamWriter) => void, string];
 
 describe('writeEndElement with a name', () => {
   it('checks the name against the open element, unless checks are off', () => {
@@ -24,7 +24,7 @@ describe('writeEndElement with a name', () => {
 });
 
 describe('StreamWriter checks: names (§2.3, Namespaces §3)', () => {
-  it.each<Refusal>([
+  it.each<InvalidWrite>([
     ['an element name starting with a digit', (w) => w.writeStartElement('1a'), 'WRITE_NAME'],
     ['a qualified name given as a local name', (w) => w.writeStartElement('a:b'), 'WRITE_NAME'],
     ['a local name with a space', (w) => w.writeStartElement('bad name'), 'WRITE_NAME'],
@@ -118,7 +118,7 @@ describe('StreamWriter checks: names (§2.3, Namespaces §3)', () => {
 });
 
 describe('StreamWriter checks: characters (§2.2)', () => {
-  it.each<Refusal>([
+  it.each<InvalidWrite>([
     ['U+0000 in text', inRoot((w) => w.writeCharacters('a\u0000')), 'WRITE_CHARACTER'],
     ['U+0001 in an attribute value', inRoot((w) => w.writeAttribute('a', '\u0001')), 'WRITE_CHARACTER'],
     ['a lone surrogate in text', inRoot((w) => w.writeCharacters('\uD800')), 'WRITE_CHARACTER'],
@@ -147,7 +147,7 @@ describe('StreamWriter checks: characters (§2.2)', () => {
 });
 
 describe('StreamWriter checks: comments, PIs and CDATA (§2.5–§2.7)', () => {
-  it.each<Refusal>([
+  it.each<InvalidWrite>([
     ['-- in a comment', (w) => w.writeComment('a--b'), 'WRITE_COMMENT'],
     ['a comment ending with -', (w) => w.writeComment('a-'), 'WRITE_COMMENT'],
     ['a comment of one -', (w) => w.writeComment('-'), 'WRITE_COMMENT'],
@@ -164,7 +164,7 @@ describe('StreamWriter checks: comments, PIs and CDATA (§2.5–§2.7)', () => {
 });
 
 describe('StreamWriter checks: document structure (§2.1, §2.8)', () => {
-  it.each<Refusal>([
+  it.each<InvalidWrite>([
     ['an XML declaration after an element', (w) => (w.writeEmptyElement('a'), w.writeStartDocument()), 'WRITE_STATE'],
     ['an XML declaration after a comment', (w) => (w.writeComment('c'), w.writeStartDocument()), 'WRITE_STATE'],
     [
@@ -230,7 +230,7 @@ describe('StreamWriter checks: document structure (§2.1, §2.8)', () => {
 });
 
 describe('StreamWriter checks: attributes and prefixes (§3.1, Namespaces §5)', () => {
-  it.each<Refusal>([
+  it.each<InvalidWrite>([
     [
       'an attribute written twice (WFC: Unique Att Spec)',
       inRoot((w) => (w.writeAttribute('x', '1'), w.writeAttribute('x', '2'))),

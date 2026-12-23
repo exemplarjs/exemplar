@@ -1,7 +1,5 @@
 import { Decimal, type RoundingMode } from '@exemplarjs/xdm';
 
-export type { RoundingMode } from '@exemplarjs/xdm';
-
 /** An integer rounded to a number of places, which only a negative number changes. */
 export function roundInteger(value: bigint, places: number, mode: RoundingMode): bigint {
   if (places >= 0) return value;

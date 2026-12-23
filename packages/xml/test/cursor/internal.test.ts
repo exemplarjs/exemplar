@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   ADD_FILTER,
   ANCESTOR_XML_ATTRIBUTES,
-  copyString,
   CREATE_READER,
   DTD_COMPLETE,
   DTD_ITEMS,
@@ -16,16 +15,6 @@ import {
   outOfRange,
   READER_OPTIONS,
 } from '@/cursor/internal';
-
-describe('copyString', () => {
-  it('returns an equal string, whatever its length', () => {
-    expect(copyString('')).toBe('');
-    expect(copyString('x')).toBe('x');
-    const sliced = `${'a'.repeat(100)}${'b'.repeat(100)}`.slice(50, 150);
-    expect(copyString(sliced)).toBe(sliced);
-    expect(copyString(sliced.slice(48, 52))).toBe('aabb');
-  });
-});
 
 describe('indexes', () => {
   it('takes an integer from 0 that fits in 32 bits as an index', () => {

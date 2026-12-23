@@ -7,9 +7,11 @@ export type Span = TextSpan;
 /** A node of the syntax tree, of one kind, with its span. */
 interface SyntaxNode<Kind extends string> extends Span {
   readonly kind: Kind;
+  /** Set on one expression written in parentheses, whose parentheses the tree otherwise drops. */
+  readonly inParentheses?: true;
 }
 
-/** A node that is a name and nothing more, as a name test and a variable reference are. */
+/** A node with a name: on its own, as a name test or a variable reference, or with more, as a function call. */
 interface NamedSyntax<Kind extends string> extends SyntaxNode<Kind> {
   readonly name: UnresolvedName;
 }
@@ -27,9 +29,6 @@ export interface UnresolvedName extends Span {
 
 // Types.
 
-/** `item()`. */
-export type AnyItemTestSyntax = SyntaxNode<'any-item-test'>;
-
 /** An atomic or union type named in a sequence type, such as `xs:integer`. */
 export type AtomicOrUnionTypeSyntax = NamedSyntax<'atomic-or-union-type'>;
 
@@ -38,30 +37,23 @@ export type AnyKindTestSyntax = SyntaxNode<'any-kind-test'>;
 
 /** `document-node()`, or `document-node(element(...))` for documents with one such element. */
 export interface DocumentTestSyntax extends SyntaxNode<'document-test'> {
-  readonly elementTest: ElementTestSyntax | SchemaElementTestSyntax | undefined;
+  readonly elementTest: ElementOrAttributeTestSyntax | SchemaTestSyntax | undefined;
 }
 
-/** `element()`, `element(name)` or `element(name, type)`; `element(*)` is written as `element()`. */
-export interface ElementTestSyntax extends SyntaxNode<'element-test'> {
-  /** The element's name, or undefined for any. */
+/**
+ * `element()`, `element(name)` or `element(name, type)`, or the same forms of `attribute`; `element(*)` is written as
+ * `element()`.
+ */
+export interface ElementOrAttributeTestSyntax extends SyntaxNode<'element-test' | 'attribute-test'> {
+  /** The node's name, or undefined for any. */
   readonly name: UnresolvedName | undefined;
   readonly typeName: UnresolvedName | undefined;
-  /** Whether the type is followed by `?`, which lets the element be nilled. */
+  /** Whether an element test's type is followed by `?`, which lets the element be nilled. */
   readonly nillable: boolean;
 }
 
-/** `attribute()`, `attribute(name)` or `attribute(name, type)`. */
-export interface AttributeTestSyntax extends SyntaxNode<'attribute-test'> {
-  /** The attribute's name, or undefined for any. */
-  readonly name: UnresolvedName | undefined;
-  readonly typeName: UnresolvedName | undefined;
-}
-
-/** `schema-element(name)`. */
-export type SchemaElementTestSyntax = NamedSyntax<'schema-element-test'>;
-
-/** `schema-attribute(name)`. */
-export type SchemaAttributeTestSyntax = NamedSyntax<'schema-attribute-test'>;
+/** `schema-element(name)` or `schema-attribute(name)`. */
+export type SchemaTestSyntax = NamedSyntax<'schema-element-test' | 'schema-attribute-test'>;
 
 /** `processing-instruction()` or `processing-instruction(target)`, the target given as a name or a string. */
 export interface ProcessingInstructionTestSyntax extends SyntaxNode<'processing-instruction-test'> {
@@ -69,30 +61,20 @@ export interface ProcessingInstructionTestSyntax extends SyntaxNode<'processing-
   readonly target: string | undefined;
 }
 
-/** `comment()`. */
-export type CommentTestSyntax = SyntaxNode<'comment-test'>;
-
-/** `text()`. */
-export type TextTestSyntax = SyntaxNode<'text-test'>;
-
-/** `namespace-node()`. */
-export type NamespaceNodeTestSyntax = SyntaxNode<'namespace-node-test'>;
+/** `comment()`, `text()` or `namespace-node()`, which ask for a kind alone. */
+export type KindOnlyTestSyntax = SyntaxNode<'comment-test' | 'text-test' | 'namespace-node-test'>;
 
 /** A test of a node's kind, and of its name where the kind has one. */
 export type KindTestSyntax =
   | AnyKindTestSyntax
   | DocumentTestSyntax
-  | ElementTestSyntax
-  | AttributeTestSyntax
-  | SchemaElementTestSyntax
-  | SchemaAttributeTestSyntax
+  | ElementOrAttributeTestSyntax
+  | SchemaTestSyntax
   | ProcessingInstructionTestSyntax
-  | CommentTestSyntax
-  | TextTestSyntax
-  | NamespaceNodeTestSyntax;
+  | KindOnlyTestSyntax;
 
-/** `function(*)`. */
-export type AnyFunctionTestSyntax = SyntaxNode<'any-function-test'>;
+/** `item()`, `function(*)`, `map(*)` or `array(*)`, which take any item, function, map or array. */
+export type WildcardTypeSyntax = SyntaxNode<'any-item-test' | 'any-function-test' | 'any-map-test' | 'any-array-test'>;
 
 /** `function(xs:string, item()*) as xs:boolean`. */
 export interface TypedFunctionTestSyntax extends SyntaxNode<'typed-function-test'> {
@@ -100,17 +82,11 @@ export interface TypedFunctionTestSyntax extends SyntaxNode<'typed-function-test
   readonly returnType: SequenceTypeSyntax;
 }
 
-/** `map(*)`. */
-export type AnyMapTestSyntax = SyntaxNode<'any-map-test'>;
-
 /** `map(xs:string, item()*)`. */
 export interface TypedMapTestSyntax extends SyntaxNode<'typed-map-test'> {
   readonly keyType: AtomicOrUnionTypeSyntax;
   readonly valueType: SequenceTypeSyntax;
 }
-
-/** `array(*)`. */
-export type AnyArrayTestSyntax = SyntaxNode<'any-array-test'>;
 
 /** `array(xs:integer)`. */
 export interface TypedArrayTestSyntax extends SyntaxNode<'typed-array-test'> {
@@ -119,14 +95,11 @@ export interface TypedArrayTestSyntax extends SyntaxNode<'typed-array-test'> {
 
 /** What each item of a sequence type must be; parentheses around one are dropped. */
 export type ItemTypeSyntax =
-  | AnyItemTestSyntax
+  | WildcardTypeSyntax
   | AtomicOrUnionTypeSyntax
   | KindTestSyntax
-  | AnyFunctionTestSyntax
   | TypedFunctionTestSyntax
-  | AnyMapTestSyntax
   | TypedMapTestSyntax
-  | AnyArrayTestSyntax
   | TypedArrayTestSyntax;
 
 /** `empty-sequence()`. */
@@ -142,8 +115,7 @@ export interface ItemSequenceTypeSyntax extends SyntaxNode<'item-sequence-type'>
 export type SequenceTypeSyntax = EmptySequenceTypeSyntax | ItemSequenceTypeSyntax;
 
 /** The type of a cast: an atomic type's name, and whether `?` allows the empty sequence. */
-export interface SingleTypeSyntax extends SyntaxNode<'single-type'> {
-  readonly name: UnresolvedName;
+export interface SingleTypeSyntax extends NamedSyntax<'single-type'> {
   readonly allowsEmpty: boolean;
 }
 
@@ -159,15 +131,10 @@ export type NameTestSyntax = NamedSyntax<'name-test'>;
 export type AnyNameTestSyntax = SyntaxNode<'any-name-test'>;
 
 /** `dc:*` or `Q{uri}*`: any local name in one namespace. */
-export interface NamespaceTestSyntax extends SyntaxNode<'namespace-test'> {
-  readonly prefix: string;
-  readonly namespaceURI: string | undefined;
-}
+export type NamespaceTestSyntax = SyntaxNode<'namespace-test'> & Pick<UnresolvedName, 'prefix' | 'namespaceURI'>;
 
 /** `*:title`: one local name in any namespace. */
-export interface LocalNameTestSyntax extends SyntaxNode<'local-name-test'> {
-  readonly localName: string;
-}
+export type LocalNameTestSyntax = SyntaxNode<'local-name-test'> & Pick<UnresolvedName, 'localName'>;
 
 /** What a step's nodes must be: a kind test or a name test. */
 export type NodeTestSyntax =
@@ -214,15 +181,13 @@ export type ArgumentPlaceholderSyntax = SyntaxNode<'argument-placeholder'>;
 /** An argument of a call: an expression or a placeholder. */
 export type ArgumentSyntax = ExpressionSyntax | ArgumentPlaceholderSyntax;
 
-/** `name(arguments)`. */
-export interface FunctionCallSyntax extends SyntaxNode<'function-call'> {
-  readonly name: UnresolvedName;
+/** `name(arguments)`; `a => name(b)` is written as the call it stands for, `name(a, b)`. */
+export interface FunctionCallSyntax extends NamedSyntax<'function-call'> {
   readonly arguments: readonly ArgumentSyntax[];
 }
 
 /** `name#arity`. */
-export interface NamedFunctionReferenceSyntax extends SyntaxNode<'named-function-reference'> {
-  readonly name: UnresolvedName;
+export interface NamedFunctionReferenceSyntax extends NamedSyntax<'named-function-reference'> {
   readonly arity: number;
 }
 
@@ -263,14 +228,9 @@ export interface CurlyArrayConstructorSyntax extends SyntaxNode<'curly-array-con
 /** A lookup's key: an expression, with `?name` and `?1` written as the literals they stand for, or `*` for every key. */
 export type LookupKeySyntax = ExpressionSyntax | '*';
 
-/** `base?key`. */
+/** `base?key`; `?key`, which looks up in the context item, is written as `.?key`. */
 export interface LookupSyntax extends SyntaxNode<'lookup'> {
   readonly base: ExpressionSyntax;
-  readonly key: LookupKeySyntax;
-}
-
-/** `?key`, looking up in the context item. */
-export interface UnaryLookupSyntax extends SyntaxNode<'unary-lookup'> {
   readonly key: LookupKeySyntax;
 }
 
@@ -280,7 +240,7 @@ export interface FilterSyntax extends SyntaxNode<'filter'> {
   readonly predicate: ExpressionSyntax;
 }
 
-/** `function-expression(arguments)`, calling a function item. */
+/** `function-expression(arguments)`, calling a function item; `a => $f(b)` is written as `$f(a, b)`. */
 export interface DynamicCallSyntax extends SyntaxNode<'dynamic-call'> {
   readonly function: ExpressionSyntax;
   readonly arguments: readonly ArgumentSyntax[];
@@ -292,7 +252,8 @@ export interface PathSyntax extends SyntaxNode<'path'> {
 }
 
 /** An operation on two operands, written between them. */
-interface BinarySyntax<Kind extends string> extends SyntaxNode<Kind> {
+interface BinarySyntax<Kind extends string, Operator extends string> extends SyntaxNode<Kind> {
+  readonly operator: Operator;
   readonly left: ExpressionSyntax;
   readonly right: ExpressionSyntax;
 }
@@ -304,39 +265,31 @@ interface TypeOperationSyntax<Kind extends string, Type> extends SyntaxNode<Kind
 }
 
 /** `a or b`, `a and b`. */
-export interface LogicalSyntax extends BinarySyntax<'logical'> {
-  readonly operator: 'or' | 'and';
-}
+export type LogicalSyntax = BinarySyntax<'logical', 'or' | 'and'>;
 
 /** The comparison operators: value, general and node comparisons. */
 export type ComparisonOperator = ValueOperator | '=' | '!=' | '<' | '<=' | '>' | '>=' | 'is' | '<<' | '>>';
 
 /** `a eq b`, `a = b`, `a is b` and the other comparisons. */
-export interface ComparisonSyntax extends BinarySyntax<'comparison'> {
-  readonly operator: ComparisonOperator;
-}
+export type ComparisonSyntax = BinarySyntax<'comparison', ComparisonOperator>;
 
 /** `a || b`. */
-export type StringConcatenationSyntax = BinarySyntax<'string-concatenation'>;
+export type StringConcatenationSyntax = BinarySyntax<'string-concatenation', '||'>;
 
 /** `a to b`. */
-export type RangeSyntax = BinarySyntax<'range'>;
+export type RangeSyntax = BinarySyntax<'range', 'to'>;
 
 /** The arithmetic operators. */
 export type ArithmeticOperator = '+' | '-' | '*' | 'div' | 'idiv' | 'mod';
 
 /** `a + b`, `a div b` and the other arithmetic. */
-export interface ArithmeticSyntax extends BinarySyntax<'arithmetic'> {
-  readonly operator: ArithmeticOperator;
-}
+export type ArithmeticSyntax = BinarySyntax<'arithmetic', ArithmeticOperator>;
 
 /** `a union b` (or `a | b`), `a intersect b`, `a except b`. */
-export interface SetOperationSyntax extends BinarySyntax<'set-operation'> {
-  readonly operator: 'union' | 'intersect' | 'except';
-}
+export type SetOperationSyntax = BinarySyntax<'set-operation', 'union' | 'intersect' | 'except'>;
 
 /** `a ! b`: `b` evaluated for each item of `a`. */
-export type SimpleMapSyntax = BinarySyntax<'simple-map'>;
+export type SimpleMapSyntax = BinarySyntax<'simple-map', '!'>;
 
 /** `-a` or `+a`. */
 export interface UnarySyntax extends SyntaxNode<'unary'> {
@@ -344,31 +297,11 @@ export interface UnarySyntax extends SyntaxNode<'unary'> {
   readonly operand: ExpressionSyntax;
 }
 
-/** `a instance of type`. */
-export type InstanceOfSyntax = TypeOperationSyntax<'instance-of', SequenceTypeSyntax>;
+/** `a instance of type` or `a treat as type`. */
+export type SequenceTypeOperationSyntax = TypeOperationSyntax<'instance-of' | 'treat-as', SequenceTypeSyntax>;
 
-/** `a treat as type`. */
-export type TreatAsSyntax = TypeOperationSyntax<'treat-as', SequenceTypeSyntax>;
-
-/** `a castable as type`. */
-export type CastableAsSyntax = TypeOperationSyntax<'castable-as', SingleTypeSyntax>;
-
-/** `a cast as type`. */
-export type CastAsSyntax = TypeOperationSyntax<'cast-as', SingleTypeSyntax>;
-
-/** `a => f(b)`: the function named `f` called with `a` and then `b`. */
-export interface StaticArrowSyntax extends SyntaxNode<'static-arrow'> {
-  readonly operand: ExpressionSyntax;
-  readonly name: UnresolvedName;
-  readonly arguments: readonly ArgumentSyntax[];
-}
-
-/** `a => $f(b)` or `a => (expression)(b)`: a function item called with `a` and then `b`. */
-export interface DynamicArrowSyntax extends SyntaxNode<'dynamic-arrow'> {
-  readonly operand: ExpressionSyntax;
-  readonly function: ExpressionSyntax;
-  readonly arguments: readonly ArgumentSyntax[];
-}
+/** `a cast as type` or `a castable as type`. */
+export type CastSyntax = TypeOperationSyntax<'cast-as' | 'castable-as', SingleTypeSyntax>;
 
 /** One `$name in expression` or `$name := expression` of a `for`, `let`, `some` or `every`. */
 export interface VariableBindingSyntax extends Span {
@@ -376,24 +309,20 @@ export interface VariableBindingSyntax extends Span {
   readonly expression: ExpressionSyntax;
 }
 
-/** `for $a in x, $b in y return body`. */
-export interface ForSyntax extends SyntaxNode<'for'> {
+/** An expression that binds variables: its bindings, then the body it returns or, for `some` and `every`, tests. */
+interface BindingExpressionSyntax<Kind extends string> extends SyntaxNode<Kind> {
   readonly bindings: readonly VariableBindingSyntax[];
   readonly body: ExpressionSyntax;
 }
+
+/** `for $a in x, $b in y return body`. */
+export type ForSyntax = BindingExpressionSyntax<'for'>;
 
 /** `let $a := x, $b := y return body`. */
-export interface LetSyntax extends SyntaxNode<'let'> {
-  readonly bindings: readonly VariableBindingSyntax[];
-  readonly body: ExpressionSyntax;
-}
+export type LetSyntax = BindingExpressionSyntax<'let'>;
 
 /** `some $a in x satisfies condition`, or `every`. */
-export interface QuantifiedSyntax extends SyntaxNode<'quantified'> {
-  readonly quantifier: 'some' | 'every';
-  readonly bindings: readonly VariableBindingSyntax[];
-  readonly condition: ExpressionSyntax;
-}
+export type QuantifiedSyntax = BindingExpressionSyntax<'some' | 'every'>;
 
 /** `if (condition) then a else b`. */
 export interface IfSyntax extends SyntaxNode<'if'> {
@@ -416,7 +345,6 @@ export type ExpressionSyntax =
   | SquareArrayConstructorSyntax
   | CurlyArrayConstructorSyntax
   | LookupSyntax
-  | UnaryLookupSyntax
   | FilterSyntax
   | DynamicCallSyntax
   | PathSyntax
@@ -429,13 +357,14 @@ export type ExpressionSyntax =
   | SetOperationSyntax
   | SimpleMapSyntax
   | UnarySyntax
-  | InstanceOfSyntax
-  | TreatAsSyntax
-  | CastableAsSyntax
-  | CastAsSyntax
-  | StaticArrowSyntax
-  | DynamicArrowSyntax
+  | SequenceTypeOperationSyntax
+  | CastSyntax
   | ForSyntax
   | LetSyntax
   | QuantifiedSyntax
   | IfSyntax;
+
+/** A function for each kind of syntax, given a node of that kind and what it is compiled in. */
+export type SyntaxCompilers<Syntax extends { readonly kind: string }, Context, Compiled> = {
+  readonly [Kind in Syntax['kind']]: (syntax: Syntax & { readonly kind: Kind }, context: Context) => Compiled;
+};

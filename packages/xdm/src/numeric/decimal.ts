@@ -1,7 +1,8 @@
 import { InvalidArgumentError } from '@exemplarjs/xml';
 import { Char, ErrorFactory } from '@exemplarjs/xml/internal';
 import { XPathErrorCode, xdmError } from '@/errors';
-import { doubleParts } from '@/numeric/double-layout';
+import { significandAndExponent } from '@/numeric/double-layout';
+import { integerDivide, integerModulo } from '@/numeric/integer';
 
 /** A division keeps at least 18 places after the point and at least 18 significant digits, rounding half to even. */
 const DIVISION_PLACES = 18;
@@ -11,9 +12,6 @@ const DIVISION_SIGNIFICANT_DIGITS = 18;
 const MAX_SIGNIFICANT_DIGITS = 100;
 
 const { PLUS, HYPHEN, PERIOD, DIGIT_ZERO, DIGIT_NINE } = Char;
-
-/** The most trailing zeros removed at a time; then half as many, down to one. */
-const MAX_ZERO_RUN = 16;
 
 /** The powers of ten as bigints, made as needed. */
 const POWERS_OF_TEN: bigint[] = [1n];
@@ -46,7 +44,7 @@ function digitCount(value: bigint): number {
 export type RoundingMode = 'half-up' | 'half-even' | 'ceiling' | 'floor';
 
 /** A quotient rounded by a mode; the remainder is taken from the floor, so a negative quotient needs no mirror case. */
-function roundedQuotient(dividend: bigint, divisor: bigint, mode: RoundingMode): bigint {
+export function roundedQuotient(dividend: bigint, divisor: bigint, mode: RoundingMode): bigint {
   if (divisor < 0n) return roundedQuotient(-dividend, -divisor, mode);
   let quotient = dividend / divisor;
   let remainder = dividend % divisor;
@@ -95,21 +93,15 @@ export class Decimal {
 
   /** A decimal of digits and a scale, with trailing zeros after the point removed. */
   static of(digits: bigint, scale = 0): Decimal {
-    let normalized = digits;
-    let normalizedScale = scale;
-    // Zeros go in runs, the longest first, so that the many a division leaves take few steps.
-    if (scale > 0 && digits % 10n === 0n) {
-      for (let run = MAX_ZERO_RUN; run >= 1; run >>= 1) {
-        const power = powerOfTen(run);
-        while (normalizedScale >= run && normalized % power === 0n) {
-          normalized /= power;
-          normalizedScale -= run;
-        }
-      }
-    }
-    return normalizedScale < 0
-      ? new Decimal(normalized * powerOfTen(-normalizedScale), 0)
-      : new Decimal(normalized, normalizedScale);
+    if (scale < 0) return new Decimal(digits * powerOfTen(-scale), 0);
+    if (scale === 0 || digits % 10n !== 0n) return new Decimal(digits, scale);
+    if (digits === 0n) return Decimal.ZERO;
+    // The zeros are cut from the text, as each division of a bigint is slow.
+    const text = digits.toString();
+    let trailingZeroCount = 1;
+    while (trailingZeroCount < scale && text.charCodeAt(text.length - 1 - trailingZeroCount) === DIGIT_ZERO)
+      trailingZeroCount++;
+    return new Decimal(BigInt(text.slice(0, -trailingZeroCount)), scale - trailingZeroCount);
   }
 
   /** The decimal a lexical form such as `-1.50` or `.5` stands for (XML Schema Part 2, §3.2.3.1), or undefined when it is not one. */
@@ -139,11 +131,7 @@ export class Decimal {
   /** The decimal closest to a finite number: the one its shortest decimal form names. */
   static fromNumber(value: number): Decimal {
     if (!Number.isFinite(value)) return xdmError(XPathErrorCode.NOT_A_FINITE_NUMBER, `${value} is not a finite number`);
-    const [mantissa = '0', exponent = '0'] = String(Math.abs(value)).split('e');
-    const parsed = Decimal.parse(mantissa) as Decimal;
-    const shift = Number(exponent);
-    const shifted = Decimal.of(parsed.digits, parsed.scale - shift);
-    return value < 0 ? shifted.negate() : shifted;
+    return scientificDecimal(String(value));
   }
 
   /**
@@ -153,7 +141,7 @@ export class Decimal {
    */
   static exactly(value: number): Decimal {
     if (!Number.isFinite(value)) return xdmError(XPathErrorCode.NOT_A_FINITE_NUMBER, `${value} is not a finite number`);
-    const [significand, exponent] = doubleParts(value);
+    const [significand, exponent] = significandAndExponent(value);
     const isWhole = exponent >= 0;
     // m × 2^-k is m × 5^k / 10^k: k decimal places.
     const digits = isWhole ? significand << BigInt(exponent) : significand * 5n ** BigInt(-exponent);
@@ -217,16 +205,14 @@ export class Decimal {
 
   /** The quotient truncated toward zero, as `idiv` gives it; raises FOAR0001 for division by zero. */
   integerDivide(other: Decimal): bigint {
-    if (other.isZero()) return xdmError(XPathErrorCode.DIVISION_BY_ZERO, 'Integer division by zero');
     const scale = Math.max(this.scale, other.scale);
-    return this.#digitsAt(scale) / other.#digitsAt(scale);
+    return integerDivide(this.#digitsAt(scale), other.#digitsAt(scale));
   }
 
   /** The remainder, with the sign of the dividend, as `mod` gives it; raises FOAR0001 for division by zero. */
   modulo(other: Decimal): Decimal {
-    if (other.isZero()) return xdmError(XPathErrorCode.DIVISION_BY_ZERO, 'Modulus by zero');
     const scale = Math.max(this.scale, other.scale);
-    return Decimal.#result(this.#digitsAt(scale) % other.#digitsAt(scale), scale);
+    return Decimal.#result(integerModulo(this.#digitsAt(scale), other.#digitsAt(scale)), scale);
   }
 
   /** The decimal rounded to a number of places after the point, which may be negative to round to tens, hundreds and so on. */
@@ -255,6 +241,13 @@ export class Decimal {
     const padded = text.padStart(this.scale + 1, '0');
     return `${sign}${padded.slice(0, -this.scale)}.${padded.slice(-this.scale)}`;
   }
+}
+
+/** The decimal a valid number in scientific notation stands for, such as `-1.5e-7`, or one without an exponent. */
+export function scientificDecimal(text: string): Decimal {
+  const [mantissa = '', exponent = '0'] = text.toLowerCase().split('e');
+  const { digits, scale } = Decimal.from(mantissa);
+  return Decimal.of(digits, scale - Number(exponent));
 }
 
 /** The absolute value of a decimal. */

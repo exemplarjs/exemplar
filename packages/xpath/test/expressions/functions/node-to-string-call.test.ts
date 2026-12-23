@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r xmlns:p="urn:p"><x n="1">one</x><p:y>two</p:y><!--c--></r>');
-const SETTING = { contextItem: TREE, variables: { numbers: [1, 2] } };
+const SETTING = { contextItem: TREE, variables: { numbers: doubles(1, 2) } };
 
 describe('a call of a function of the context node that gives a string', () => {
   it('is built for a call with no argument or with the context item', () => {

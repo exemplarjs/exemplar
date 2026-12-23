@@ -134,7 +134,7 @@ describe('the encoding declaration in the first bytes (§4.3.3)', () => {
     }
   });
 
-  it('waits for four bytes while they may begin a byte-order mark or a wide <, then for the end of an XML declaration', () => {
+  it('leaves the encoding pending while the start may be a byte-order mark, a wide < or an open declaration', () => {
     const heads = [
       [],
       [0x3c],
@@ -163,7 +163,7 @@ describe('the encoding declaration in the first bytes (§4.3.3)', () => {
     expect(detect(utf8('<?xml-'), false)).toMatchObject({ decoderName: 'utf-8' });
   });
 
-  it('waits for the end of the declaration however long it is (§4.3.3)', () => {
+  it('leaves the encoding pending until the declaration ends, however long it is (§4.3.3)', () => {
     const long = `<?xml version="1.0"${' '.repeat(1100)}`;
     expect(detect(utf8(long), false)).toBeUndefined();
     expect(detect(utf8(`${long} encoding="ISO-8859-1"?>`), false)).toMatchObject({ decoderName: 'iso-8859-1' });

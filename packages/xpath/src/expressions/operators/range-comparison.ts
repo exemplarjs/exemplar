@@ -1,5 +1,6 @@
 import { type ComparisonOperator as ValueOperator, valueCompare, XdmAtomicValue, XS } from '@exemplarjs/xdm';
 import { tryCastAs } from '@exemplarjs/xdm/internal';
+import { errorAt } from '@/api/xpath-exception';
 import { BooleanExpression } from '@/expressions/boolean-expression';
 import type { Expression } from '@/expressions/expression';
 import { atomize, untypedAsDouble } from '@/runtime/atomization';
@@ -16,24 +17,11 @@ function isWholeNumber(value: XdmAtomicValue): boolean {
 function comparesWithAny(value: XdmAtomicValue, operator: ValueOperator, { from, to }: RangeBounds): boolean {
   const first = XdmAtomicValue.integer(from);
   const last = XdmAtomicValue.integer(to);
-  // Comparing with the first integer raises XPTY0004 for a value that is not a number, as comparing with any would.
-  const withFirst = valueCompare(value, first, operator);
-  switch (operator) {
-    case 'eq': {
-      // Within the bounds as promoted, so a float or double compares as it would with each integer.
-      return isWholeNumber(value) && valueCompare(value, first, 'ge') && valueCompare(value, last, 'le');
-    }
-    case 'ne': {
-      return withFirst || valueCompare(value, last, 'ne');
-    }
-    case 'lt':
-    case 'le': {
-      return valueCompare(value, last, operator);
-    }
-    default: {
-      return withFirst;
-    }
-  }
+  // A value unequal to, before or after some integer of the range is so of its first or its last.
+  if (operator !== 'eq') return valueCompare(value, first, operator) || valueCompare(value, last, operator);
+  // The bounds first, as they raise XPTY0004 for a value that is no number.
+  // Within the bounds as promoted, so a float or double compares as it would with each integer.
+  return valueCompare(value, first, 'ge') && valueCompare(value, last, 'le') && isWholeNumber(value);
 }
 
 /**
@@ -54,11 +42,15 @@ export class RangeComparison extends BooleanExpression {
   }
 
   effectiveBooleanValue(context: DynamicContext): boolean {
-    const bounds = this.#range.bounds(context);
-    if (bounds === undefined) return false;
-    for (const value of atomize(this.#values.evaluate(context))) {
-      if (comparesWithAny(untypedAsDouble(value), this.#operator, bounds)) return true;
+    try {
+      const bounds = this.#range.bounds(context);
+      if (bounds === undefined) return false;
+      for (const value of atomize(this.#values.evaluate(context))) {
+        if (comparesWithAny(untypedAsDouble(value), this.#operator, bounds)) return true;
+      }
+      return false;
+    } catch (error) {
+      throw errorAt(error, this.start);
     }
-    return false;
   }
 }

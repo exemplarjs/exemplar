@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
-import { RESIDENT_READERS } from '@/config/factory';
+import { RETAINED_READERS } from '@/config/factory';
 import type { XIncludeProcessor } from '@/config/options';
 import { StreamReaderDelegate } from '@/filters/index';
 import { AsyncEventReader, EventReader, EventType, type XMLEvent, XMLInputFactory } from '@/index';
@@ -189,7 +189,7 @@ describe('XMLInputFactory internals', () => {
   });
 
   it('keeps one reader alive for each kind of source', () => {
-    expect(RESIDENT_READERS).toHaveLength(2);
-    for (const reader of RESIDENT_READERS) expect(reader).toBeInstanceOf(StreamReader);
+    expect(RETAINED_READERS).toHaveLength(2);
+    for (const reader of RETAINED_READERS) expect(reader).toBeInstanceOf(StreamReader);
   });
 });

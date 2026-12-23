@@ -122,7 +122,7 @@ describe('spotting a declaration', () => {
     }
   });
 
-  it('waits on text too short to tell that could still become <?xml and one more character', () => {
+  it('counts text as a possible declaration start while it could still become <?xml and one more character', () => {
     for (const text of ['', '<', '<?', '<?x', '<?xml']) expect(couldStartDeclaration(text)).toBe(true);
     for (const text of ['a', '<a', '<?a', '<?xml ', '<?xml-']) expect(couldStartDeclaration(text)).toBe(false);
     expect(DECLARATION_START_LENGTH).toBe(6);

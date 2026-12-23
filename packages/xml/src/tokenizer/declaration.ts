@@ -141,7 +141,7 @@ export class DeclarationParser {
     for (;;) {
       // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
       const char = this.#text.charCodeAt(this.#pos);
-      // XML 1.1 ends lines with these too, but they can't be recognised until the declaration
+      // XML 1.1 ends lines with these too, but they can't be recognized until the declaration
       // has said which version and encoding apply, so they are an error inside it (XML 1.1 §2.11).
       if (char === NEXT_LINE || char === LINE_SEPARATOR) {
         throw scanError(

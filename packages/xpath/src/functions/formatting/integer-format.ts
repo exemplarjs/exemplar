@@ -9,6 +9,7 @@ import { cardinalWords, ordinalSuffix, ordinalWords } from './english-words.ts';
  * - a decimal digit pattern such as `001` or `#,##0`;
  * - `a` or `A` for letters (`a`, `b`, … `z`, `aa`), and `α` or `Α` for the Greek alphabet;
  * - `i` or `I` for roman numerals;
+ * - with the `a` modifier, any letter of those alphabets for its alphabet from that letter on, `i` and `I` included;
  * - a numbering sequence such as `①` or `⑴`, by the character for one;
  * - `w`, `W` or `Ww` for English words in lower, upper or title case.
  *
@@ -21,17 +22,17 @@ import { cardinalWords, ordinalSuffix, ordinalWords } from './english-words.ts';
 export type PrimaryToken =
   | { readonly kind: 'decimal'; readonly pattern: DigitPattern }
   | { readonly kind: 'alphabetic'; readonly letters: readonly string[] }
-  | { readonly kind: 'roman'; readonly upperCase: boolean }
+  | { readonly kind: 'roman'; readonly letterCase: LetterCase }
   | { readonly kind: 'sequence'; readonly first: number; readonly characters: readonly string[] }
   | { readonly kind: 'words'; readonly letterCase: LetterCase };
 
-/** How words are capitalized: `w`, `W` and `Ww`. */
+/** How words and roman numerals are capitalized: `w`, `W` and `Ww`. */
 type LetterCase = 'lower' | 'upper' | 'title';
 
 /** What else shapes a number: whether it is an ordinal, and the fewest digits a digit pattern writes. */
 export interface IntegerStyle {
   readonly ordinal: boolean;
-  readonly minimumDigits?: number;
+  readonly minimumDigits?: number | undefined;
 }
 
 /** A format modifier, as regular expression source: `c` or `o` with an optional `(…)` variant, then `a` or `t` (F&O §4.6.1). */
@@ -40,13 +41,19 @@ export const FORMAT_MODIFIER = String.raw`(?:[co](?:\(.+\))?)?[at]?`;
 /** The token `1`: ASCII digits, as many as the number needs. */
 const DECIMAL_TOKEN: PrimaryToken = { kind: 'decimal', pattern: digitPattern(Char.DIGIT_ZERO, 1, 1, new Map()) };
 
-/** The alphabets of the letter tokens, each by its first letter; Greek leaves out the final sigma. */
-const ALPHABETS: ReadonlyMap<string, readonly string[]> = new Map(
-  ['abcdefghijklmnopqrstuvwxyz', 'αβγδεζηθικλμνξοπρστυφχψω'].flatMap((letters) => [
-    [letters[0] as string, Array.from(letters)],
-    [(letters[0] as string).toUpperCase(), Array.from(letters.toUpperCase())],
-  ])
+/** The alphabets letter tokens count in, lower and upper case; Greek leaves out the final sigma. */
+const ALPHABETS: readonly (readonly string[])[] = ['abcdefghijklmnopqrstuvwxyz', 'αβγδεζηθικλμνξοπρστυφχψω'].flatMap(
+  (letters) => [Array.from(letters), Array.from(letters.toUpperCase())]
 );
+
+/**
+ * The letters a token counts through: the alphabet it is the first letter of, or with the `a` modifier, `isAlphabetic`,
+ * its alphabet from that letter on; undefined for no such letter.
+ */
+function lettersOf(token: string, isAlphabetic: boolean): readonly string[] | undefined {
+  const alphabet = ALPHABETS.find((letters) => (isAlphabetic ? letters.includes(token) : letters[0] === token));
+  return alphabet?.slice(alphabet.indexOf(token));
+}
 
 /**
  * The numbering sequences written in characters of their own, from zero or from one: each is found
@@ -98,8 +105,8 @@ const SEQUENCES: ReadonlyMap<string, PrimaryToken> = new Map(
 
 /** The tokens that are words or roman numerals. */
 const NAMED_TOKENS: ReadonlyMap<string, PrimaryToken> = new Map([
-  ['i', { kind: 'roman', upperCase: false }],
-  ['I', { kind: 'roman', upperCase: true }],
+  ['i', { kind: 'roman', letterCase: 'lower' }],
+  ['I', { kind: 'roman', letterCase: 'upper' }],
   ['w', { kind: 'words', letterCase: 'lower' }],
   ['W', { kind: 'words', letterCase: 'upper' }],
   ['Ww', { kind: 'words', letterCase: 'title' }],
@@ -130,17 +137,21 @@ export function isWordsToken(token: string | undefined): boolean {
   return token !== undefined && NAMED_TOKENS.get(token)?.kind === 'words';
 }
 
-/** Whether a token is one this module writes, rather than one standing for `1`. */
-export function isPrimaryToken(token: string): boolean {
-  return hasDecimalDigit(token) || NAMED_TOKENS.has(token) || ALPHABETS.has(token) || SEQUENCES.has(token);
+/** Whether a token is one this module writes, rather than one standing for `1`; `isAlphabetic` for the `a` modifier. */
+export function isPrimaryToken(token: string, isAlphabetic = false): boolean {
+  if (hasDecimalDigit(token) || NAMED_TOKENS.has(token) || SEQUENCES.has(token)) return true;
+  return lettersOf(token, isAlphabetic) !== undefined;
 }
 
-/** Reads a primary format token; `errorCode` is raised for a malformed decimal digit pattern. */
-export function parsePrimaryToken(token: string, errorCode: string): PrimaryToken {
+/**
+ * Reads a primary format token; `errorCode` is raised for a malformed decimal digit pattern. With the `a` modifier,
+ * `isAlphabetic`, any letter counts through its alphabet from that letter, so `i` writes i, j, k, not roman numerals.
+ */
+export function parsePrimaryToken(token: string, errorCode: string, isAlphabetic = false): PrimaryToken {
   if (hasDecimalDigit(token)) return { kind: 'decimal', pattern: parseDigitPattern(token, errorCode) };
   const named = NAMED_TOKENS.get(token);
-  if (named !== undefined) return named;
-  const letters = ALPHABETS.get(token);
+  if (named !== undefined && !(isAlphabetic && named.kind === 'roman')) return named;
+  const letters = lettersOf(token, isAlphabetic);
   if (letters !== undefined) return { kind: 'alphabetic', letters };
   return SEQUENCES.get(token) ?? DECIMAL_TOKEN;
 }
@@ -186,8 +197,7 @@ function writeMagnitude(value: bigint, token: PrimaryToken, style: IntegerStyle)
     }
     case 'roman': {
       if (value < 1n || value > ROMAN_LIMIT) return undefined;
-      const numerals = inRomanNumerals(value);
-      return token.upperCase ? numerals.toUpperCase() : numerals;
+      return inLetterCase(inRomanNumerals(value), token.letterCase);
     }
     case 'sequence': {
       return token.characters[Number(value) - token.first];

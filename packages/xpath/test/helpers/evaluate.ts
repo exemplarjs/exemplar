@@ -39,6 +39,7 @@ export function evaluate(
   return new XPathCompiler(options)
     .compile(expression)
     .evaluate(contextItem)
+    .toArray()
     .map((item) => describeItem(item));
 }
 
@@ -51,19 +52,34 @@ export function strings(
   return new XPathCompiler(options).compile(expression).evaluateStrings(contextItem);
 }
 
+/** The code of the XPathException an action raises, or undefined when it raises none; other errors pass through. */
+export function codeOf(action: () => unknown): string | undefined {
+  try {
+    action();
+    return undefined;
+  } catch (error) {
+    if (error instanceof XPathException) return error.code;
+    throw error;
+  }
+}
+
+/** The error a call raises. */
+export function errorOf(run: () => unknown): Error {
+  try {
+    run();
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error('nothing was raised');
+}
+
 /** The code of the error compiling or evaluating an expression raises, or undefined when it raises none. */
 export function errorCode(
   expression: string,
   contextItem: XdmItem | null = null,
   options: XPathCompilerOptions = {}
 ): string | undefined {
-  try {
-    new XPathCompiler(options).compile(expression).evaluate(contextItem);
-    return undefined;
-  } catch (error) {
-    if (error instanceof XPathException) return error.code;
-    throw error;
-  }
+  return codeOf(() => new XPathCompiler(options).compile(expression).evaluate(contextItem));
 }
 
 /** A small library document, the context of many tests. */

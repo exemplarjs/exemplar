@@ -1,10 +1,7 @@
-import { codeOf } from '@test/helpers/values';
+import { codeOf, value } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
 import { castDateTime } from '@/casting/date-time-casts';
-import { type AtomicType, castAs, XdmAtomicValue, XS } from '@/index';
-
-/** A value of a type from its lexical form. */
-const value = (type: AtomicType, text: string): XdmAtomicValue => castAs(XdmAtomicValue.string(text), type);
+import { type AtomicType, XdmAtomicValue, XS } from '@/index';
 
 /** A value cast to a type, as its canonical text, or undefined when castDateTime leaves the pair to the caller. */
 function cast(source: XdmAtomicValue, target: AtomicType): string | undefined {

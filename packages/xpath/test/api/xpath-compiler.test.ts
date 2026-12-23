@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { XdmAtomicValue, XdmMap } from '@exemplarjs/xdm';
+import { XdmAtomicValue, XdmMap, XdmValue } from '@exemplarjs/xdm';
 import { defineFunction } from '@/functions/signatures';
 import {
   type DecimalFormatProperties,
@@ -8,25 +8,27 @@ import {
   XPathCompiler,
   XPathException,
 } from '@/index';
+import { errorOf } from '../helpers/evaluate.ts';
 
 /** The code of the error compiling an expression raises. */
-function compileError(compile: () => unknown): string | undefined {
-  try {
-    compile();
-    return undefined;
-  } catch (error) {
-    return (error as XPathException).code;
-  }
+function compileError(compile: () => unknown): string {
+  return (errorOf(compile) as XPathException).code;
 }
+
+/** A collation that ignores case and accents. */
+const PRIMARY = 'http://www.w3.org/2013/collation/UCA?strength=primary';
+
+/** A compiler comparing strings by that collation where an expression names none. */
+const insensitive = new XPathCompiler({ defaultCollation: PRIMARY });
 
 describe('XPathCompiler', () => {
   it('has the function groups it is given, each function replacing its own of that name and arity', () => {
     const answer: FunctionGroup = {
       name: 'answer',
-      functions: [defineFunction('fn:transform($options as map(*)) as map(*)', () => [XdmMap.of([])])],
+      functions: [defineFunction('fn:transform($options as map(*)) as map(*)', () => XdmValue.of(XdmMap.of([])))],
     };
     const compiler = new XPathCompiler({ functions: [answer] });
-    expect(compiler.compile('map:size(transform(map {}))').evaluate()).toEqual([XdmAtomicValue.integer(0n)]);
+    expect(compiler.compile('map:size(transform(map {}))').evaluate().toArray()).toEqual([XdmAtomicValue.integer(0n)]);
   });
 
   it('has the default and named decimal formats it is given, which format-number reads', () => {
@@ -81,14 +83,20 @@ describe('XPathCompiler', () => {
 
   it('declares variables by name, or by name and type, prefixes and all', () => {
     const compiler = new XPathCompiler({ namespaces: { p: 'urn:p' } });
-    expect(compiler.compile('$a', { variables: ['a'] }).evaluate(null, { variables: { a: 'x' } })).toEqual([
-      XdmAtomicValue.string('x'),
-    ]);
+    expect(
+      compiler
+        .compile('$a', { variables: ['a'] })
+        .evaluate(null, { variables: { a: 'x' } })
+        .toArray()
+    ).toEqual([XdmAtomicValue.string('x')]);
     expect(compiler.compile('$p:a', { variables: ['p:a'] }).evaluateString(null, { variables: { 'p:a': 'x' } })).toBe(
       'x'
     );
     expect(
-      compiler.compile('$a', { variables: { a: 'xs:string?' } }).evaluate(null, { variables: { a: undefined } })
+      compiler
+        .compile('$a', { variables: { a: 'xs:string?' } })
+        .evaluate(null, { variables: { a: undefined } })
+        .toArray()
     ).toEqual([]);
     expect(compileError(() => compiler.compile('1', { variables: ['a b'] }))).toBe('XPST0003');
     expect(compileError(() => compiler.compile('1', { variables: ['q:a'] }))).toBe('XPST0081');
@@ -117,17 +125,32 @@ describe('XPathCompiler', () => {
   });
 
   it('compares and sorts strings by its default collation where an expression names none', () => {
-    const primary = 'http://www.w3.org/2013/collation/UCA?strength=primary';
-    const insensitive = new XPathCompiler({ defaultCollation: primary });
     const compared = insensitive.compile("$a = 'A', compare($a, 'A'), index-of(('b', 'A'), $a), default-collation()", {
       variables: ['a'],
     });
-    expect(compared.evaluateStrings(null, { variables: { a: 'a' } })).toEqual(['true', '0', '2', primary]);
+    expect(compared.evaluateStrings(null, { variables: { a: 'a' } })).toEqual(['true', '0', '2', PRIMARY]);
     expect(insensitive.compile("'a' = 'A'").evaluateBoolean()).toBe(true);
     expect(new XPathCompiler().compile("'a' = 'A'").evaluateBoolean()).toBe(false);
     expect(() => new XPathCompiler({ defaultCollation: 'urn:none' })).toThrow(
       'The collation urn:none is not supported'
     );
+  });
+
+  it('compares strings by its default collation in value and general comparisons, whatever their operands', () => {
+    const comparisons = [
+      "$a eq 'A'",
+      "($a, 'b') = ('A', 'c')",
+      "$a = ('A', 'c')",
+      "parse-xml('<x>a</x>')/x = ('A', 'c')",
+      "parse-xml('<x>a</x>')/x = 'A'",
+    ];
+    const compiled = insensitive.compile(comparisons.join(', '), { variables: ['a'] });
+    expect(compiled.evaluateStrings(null, { variables: { a: 'a' } })).toEqual(comparisons.map(() => 'true'));
+  });
+
+  it('compares dates by the implicit timezone, whatever its default collation', () => {
+    const compiled = insensitive.compile("xs:date('2026-12-05') = xs:date('2026-12-05+01:00')");
+    expect(compiled.evaluateBoolean(null, { temporal: { implicitTimezone: '+01:00' } })).toBe(true);
   });
 
   it('keeps the executables it makes, unless it is told to compile afresh each time', () => {
@@ -176,34 +199,27 @@ describe('XPathCompiler', () => {
   it('gives the span of the text a static error was found in, and its description apart', () => {
     const compiler = new XPathCompiler();
     const thrown = (run: () => unknown) => {
-      try {
-        run();
-      } catch (error) {
-        const { code, description, offset } = error as XPathException;
-        return { code, description, offset };
-      }
-      return undefined;
+      const { code, description, location } = errorOf(run) as XPathException;
+      return { code, description, location };
     };
     expect(thrown(() => compiler.compile('count($chep)'))).toEqual({
       code: 'XPST0008',
       description: 'The variable $chep is not declared',
-      offset: { start: 6, end: 11 },
+      location: { line: 1, column: 7, offset: 6, endOffset: 11 },
     });
-    expect(thrown(() => compiler.compile('1 + q:a'))?.offset).toEqual({ start: 4, end: 7 });
-    expect(thrown(() => compiler.compile('1', { variables: ['a b'] }))?.offset).toEqual({ start: 0, end: 3 });
-    expect(thrown(() => compiler.compile('1', { variables: { a: 'xs:string xs:string' } }))?.offset).toEqual({
-      start: 10,
-      end: 19,
+    expect(thrown(() => compiler.compile('1 + q:a')).location).toMatchObject({ offset: 4, endOffset: 7 });
+    expect(thrown(() => compiler.compile('1', { variables: ['a b'] })).location).toMatchObject({
+      offset: 0,
+      endOffset: 3,
+    });
+    expect(thrown(() => compiler.compile('1', { variables: { a: 'xs:string xs:string' } })).location).toMatchObject({
+      offset: 10,
+      endOffset: 19,
     });
   });
 
-  it('reports positions in characters, counting one beyond the BMP as one', () => {
-    let column: number | undefined;
-    try {
-      new XPathCompiler().compile('"\u{10000}\u{10000}" +');
-    } catch (error) {
-      column = (error as XPathException).position?.column;
-    }
-    expect(column).toBe(7);
+  it('reports columns in code units, counting a character beyond the BMP as two', () => {
+    const error = errorOf(() => new XPathCompiler().compile('"\u{10000}\u{10000}" +')) as XPathException;
+    expect(error.location?.column).toBe(9);
   });
 });

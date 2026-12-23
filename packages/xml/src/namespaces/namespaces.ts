@@ -1,4 +1,4 @@
-import { holdsAt, sameSpan } from '@/scan/scanner';
+import { matchesAt, sameSpan } from '@/scan/scanner';
 import { XML_NAMESPACE } from '@/util/namespaces';
 
 /** The binding of the `xml` prefix, which is always in scope. */
@@ -37,7 +37,7 @@ export class NamespaceBindings {
   /** The innermost binding of the prefix at buffer indexes `[start, end)`, or -1 if it isn't bound. */
   findBinding(buffer: string, bufferOffset: number, start: number, end: number): number {
     const length = end - start;
-    if (length === 'xml'.length && holdsAt(buffer, start, 'xml')) return XML_BINDING;
+    if (length === 'xml'.length && matchesAt(buffer, start, 'xml')) return XML_BINDING;
     for (let binding = this.count - 1; binding >= FIRST_DECLARED; binding--) {
       const prefix = this.#prefixes[binding];
       const prefixStart = (this.#prefixStart[binding] as number) - bufferOffset;
@@ -45,7 +45,7 @@ export class NamespaceBindings {
         prefix === undefined ? (this.#prefixEnd[binding] as number) - bufferOffset - prefixStart : prefix.length;
       if (
         prefixLength === length &&
-        (prefix === undefined ? sameSpan(buffer, start, prefixStart, length) : holdsAt(buffer, start, prefix))
+        (prefix === undefined ? sameSpan(buffer, start, prefixStart, length) : matchesAt(buffer, start, prefix))
       ) {
         return binding;
       }

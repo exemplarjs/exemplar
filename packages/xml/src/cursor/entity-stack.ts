@@ -44,7 +44,7 @@ export class EntityStack {
   /** How many elements were open where the innermost entity began; 0 in the document. */
   entityStartDepth = 0;
   /** Tokenizers of internal entities that have ended, kept to read the next one without allocating. */
-  readonly #spareTokenizers: Tokenizer[] = [];
+  readonly #tokenizerPool: Tokenizer[] = [];
 
   constructor(document: Tokenizer, systemId: string | undefined) {
     this.document = document;
@@ -63,8 +63,8 @@ export class EntityStack {
   }
 
   /** A tokenizer an internal entity has finished with, to read the next one; undefined when none is kept. */
-  takeSpareTokenizer(): Tokenizer | undefined {
-    return this.#spareTokenizers.pop();
+  pollPooledTokenizer(): Tokenizer | undefined {
+    return this.#tokenizerPool.pop();
   }
 
   /**
@@ -101,7 +101,7 @@ export class EntityStack {
         'An entity must end the elements it starts'
       );
     }
-    if (tokenizer.isReplacementText) this.#spareTokenizers.push(tokenizer);
+    if (tokenizer.isReplacementText) this.#tokenizerPool.push(tokenizer);
     this.#frames.pop();
     this.current = frame.parent;
     this.depth--;

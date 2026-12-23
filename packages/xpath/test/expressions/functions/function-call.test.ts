@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest';
 import { parse } from '../../helpers/evaluate.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const TREE = parse('<r><x n="1">one</x><x n="2">two</x></r>');
 const SETTING = { contextItem: TREE, variables: { text: 'abc', many: ['a', 'b'] } };
@@ -57,8 +57,8 @@ describe('a call of a function of the library', () => {
     );
   });
 
-  it('gives the promise of a function that reads a resource to what waits for it', async () => {
-    await expectOutcomesWaiting([
+  it('gives the promise of a function that reads a resource to what awaits it', async () => {
+    await expectResourceOutcomes([
       ['doc("u:" || "b.xml")/b/string()', '3', '3'],
       ['for-each((1, 2), function($i) { doc("u:" || $i || ".xml")/x/string() })', '1, 2', '1, 2'],
       ['unparsed-text("u:" || "none")', 'error FOUT1170', 'error FOUT1170'],
@@ -99,8 +99,24 @@ describe('a call of a function of the library', () => {
         ['sum(//book/price)', 'xs:double 20.5'],
         ['floor("x")', 'xs:double NaN'],
         ['substring-before(12345, 3)', 'xs:string 12'],
+        ['translate("abc", //none, "x")', 'xs:string abc'],
+        ['compare(//none, "a")', ''],
+        ['compare(//book/@id, "b1")', 'xs:integer 0'],
+        ['resolve-uri(//none, "http://a.example/")', ''],
+        ['resolve-uri(//book/@id, "http://a.example/")', 'xs:anyURI http://a.example/b1'],
+        ['round(//none)', 'xs:double NaN'],
+        ['namespace-uri-from-QName(QName(//none, "x"))', 'xs:anyURI '],
+        ['namespace-uri-from-QName(QName(//book/@id, "x"))', 'xs:anyURI b1'],
+        ['floor(//book/price)', 'xs:double 12'],
+        ['concat(//none, "a")', 'xs:string a'],
+        ['concat([1], "a")', 'xs:string 1a'],
+        ['concat($numbers, "a")', 'xs:string 5a'],
+        ['contains(//book/@id, 1)', 'xs:boolean true'],
+        ['sum((1, 2))', 'xs:integer 3'],
+        ['distinct-values(("a", "b"), 1)', 'error FOCH0002'],
+        ['distinct-values(("a", "b"), //none)', 'error FOCH0002'],
       ],
-      { options: { xpath10Compatible: true }, variables: { numbers: [5, 6], text: 'b' } }
+      { options: { xpath10Compatible: true }, variables: { numbers: doubles(5, 6), text: 'b' } }
     );
   });
 });

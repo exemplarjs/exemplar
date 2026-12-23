@@ -25,7 +25,7 @@ const {
 /** What `#queued` holds when no event waits to be returned. */
 const NO_EVENT = 0;
 /** What `#queued` holds while an asynchronous reader has still to reach the event it starts from. */
-const SETTLING = -1;
+const PENDING_START = -1;
 
 /** How a consumer reads a reader. */
 export interface ReaderInputOptions {
@@ -73,7 +73,7 @@ export class ReaderInput {
   /** Where the reader is, for the errors the checks throw. */
   readonly #where: () => Location;
   readonly #structure: StructureCheck;
-  /** An event to return before reading on, NO_EVENT, or SETTLING. */
+  /** An event to return before reading on, NO_EVENT, or PENDING_START. */
   #queued: number = NO_EVENT;
   /** Whether the input is one element rather than a whole document. */
   #isElement = false;
@@ -117,7 +117,7 @@ export class ReaderInput {
   /** Gives the consumer every event to the end of the input. */
   read(consumer: ReaderConsumer): void {
     try {
-      for (let type = this.first(); !this.#give(consumer, type); type = this.next());
+      for (let type = this.first(); !this.#emit(consumer, type); type = this.next());
     } finally {
       cursorOf(this.reader)[LISTEN_ENTITIES](undefined);
     }
@@ -130,7 +130,7 @@ export class ReaderInput {
         if (type === NEED_INPUT) {
           if (consumer.drain !== undefined) await consumer.drain();
           await this.reader.fill();
-        } else if (this.#give(consumer, type)) return;
+        } else if (this.#emit(consumer, type)) return;
       }
     } finally {
       cursorOf(this.reader)[LISTEN_ENTITIES](undefined);
@@ -138,7 +138,7 @@ export class ReaderInput {
   }
 
   /** Gives the consumer one event, and the root the namespaces it inherits; returns true at the end of the input. */
-  #give(consumer: ReaderConsumer, type: EventType): boolean {
+  #emit(consumer: ReaderConsumer, type: EventType): boolean {
     if (consumer.add(type)) return true;
     if (type === START_ELEMENT && this.#structure.depth === 1) consumer.inherit?.(this.#inherited);
     return false;
@@ -147,8 +147,8 @@ export class ReaderInput {
   /** The first event: START_DOCUMENT, or NEED_INPUT while an asynchronous reader has to read to where it starts. */
   first(): EventType {
     const type = this.reader.eventType();
-    if (type !== NEED_INPUT) return this.#settle(type);
-    this.#queued = SETTLING;
+    if (type !== NEED_INPUT) return this.#advanceToStart(type);
+    this.#queued = PENDING_START;
     return this.#needInput();
   }
 
@@ -192,12 +192,12 @@ export class ReaderInput {
     }
   }
 
-  /** The queued event, or for SETTLING, the event the reader starts from, once it has the input. */
+  /** The queued event, or for PENDING_START, the event the reader starts from, once it has the input. */
   #takeQueued(): EventType {
     const queued = this.#queued;
-    if (queued === SETTLING) {
+    if (queued === PENDING_START) {
       const type = this.reader.next();
-      return type === NEED_INPUT ? this.#needInput() : this.#settle(type);
+      return type === NEED_INPUT ? this.#needInput() : this.#advanceToStart(type);
     }
     // The document's end stays queued, so that the reader stays at the element's end tag.
     if (queued === END_DOCUMENT) return END_DOCUMENT;
@@ -210,7 +210,7 @@ export class ReaderInput {
    * Settles what to read from the event the reader stands at. At START_DOCUMENT, the whole document;
    * at a start tag, that element, returning a START_DOCUMENT first and queuing the start tag.
    */
-  #settle(type: EventType): EventType {
+  #advanceToStart(type: EventType): EventType {
     this.#queued = NO_EVENT;
     if (type === START_DOCUMENT) return type;
     if (type !== START_ELEMENT) {

@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { XdmAtomicValue } from '@exemplarjs/xdm';
 import { Literal } from '@/expressions/values/literal';
+import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { expectOutcomes } from '../../helpers/outcomes.ts';
 
 describe('a literal', () => {
   it('gives its one value in every form, the same sequence each time', () => {
     const value = XdmAtomicValue.string('text');
     const literal = new Literal(value);
-    expect(literal.evaluate()).toEqual([value]);
+    expect(literal.evaluate().toArray()).toEqual([value]);
     expect(literal.evaluate()).toBe(literal.evaluate());
     expect(literal.evaluateItem()).toBe(value);
-    expect(literal.count()).toBe(1);
+    expect(literal.count(new DynamicContext(undefined, 1, 1, [], {} as Environment))).toBe(1);
     expect(literal.evaluateAsString()).toBe('text');
     expect(literal.type).toEqual({ items: 'atomic', cardinality: 'one', atomicType: value.type });
   });

@@ -14,15 +14,15 @@ const DOC = `<!DOCTYPE r [
 const document = parse({ systemId: 'http://example.com/doc.xml', text: DOC });
 const root = at(document, 0);
 const [first, second] = [at(root, 0), at(root, 1)];
+const [comment] = document.children() as [XdmNode];
+const pi = root.children()[1] as XdmNode;
+const text = first.children()[0] as XdmNode;
+const idAttribute = first.attributes()[0] as XdmNode;
+const pNamespace = root.namespaceNodes()[2] as XdmNode;
 
 describe('XdmNode', () => {
   it('gives each kind of node its kind and name', () => {
-    const [comment] = document.children();
-    const pi = root.children()[1] as XdmNode;
-    const text = first.children()[0] as XdmNode;
-    const attribute = first.attributes()[0] as XdmNode;
-    const namespace = root.namespaceNodes()[2] as XdmNode;
-    const nodes = [document, comment as XdmNode, root, pi, text, attribute, namespace];
+    const nodes = [document, comment, root, pi, text, idAttribute, pNamespace];
     expect(nodes.map((node) => node.kindName)).toEqual([
       'document',
       'comment',
@@ -45,7 +45,7 @@ describe('XdmNode', () => {
   it('gives string values', () => {
     expect(document.stringValue).toBe('onetwo');
     expect(first.attributes().map((attribute) => attribute.stringValue)).toEqual(['a', '1']);
-    expect((root.children()[1] as XdmNode).stringValue).toBe('data');
+    expect(pi.stringValue).toBe('data');
     expect((root.namespaceNodes()[1] as XdmNode).stringValue).toBe('urn:r');
   });
 
@@ -62,10 +62,7 @@ describe('XdmNode', () => {
 
   it('gives base and document URIs', () => {
     expect([document.documentURI, root.documentURI]).toEqual(['http://example.com/doc.xml', null]);
-    expect([first.baseURI, (first.attributes()[0] as XdmNode).baseURI]).toEqual([
-      'http://example.com/doc.xml',
-      'http://example.com/doc.xml',
-    ]);
+    expect([first.baseURI, idAttribute.baseURI]).toEqual(['http://example.com/doc.xml', 'http://example.com/doc.xml']);
     expect((root.namespaceNodes()[0] as XdmNode).baseURI).toBeNull();
   });
 
@@ -77,9 +74,7 @@ describe('XdmNode', () => {
   });
 
   it('gives the untyped type names and nilled property', () => {
-    const text = first.children()[0] as XdmNode;
-    const attribute = first.attributes()[0] as XdmNode;
-    expect([root.typeName?.localName, attribute.typeName?.localName, text.typeName?.localName]).toEqual([
+    expect([root.typeName?.localName, idAttribute.typeName?.localName, text.typeName?.localName]).toEqual([
       'untyped',
       'untypedAtomic',
       'untypedAtomic',
@@ -93,8 +88,7 @@ describe('XdmNode', () => {
     expect(labels(root.children())).toEqual(['element item', 'processing-instruction pi', 'element item']);
     expect(labels(first.attributes())).toEqual(['attribute id', 'attribute p:x']);
     expect(labels(first.namespaceNodes())).toEqual(['namespace xml', 'namespace(urn:r)', 'namespace p']);
-    const attribute = first.attributes()[0] as XdmNode;
-    expect([attribute.children(), attribute.attributes(), attribute.namespaceNodes()]).toEqual([[], [], []]);
+    expect([idAttribute.children(), idAttribute.attributes(), idAttribute.namespaceNodes()]).toEqual([[], [], []]);
     expect((root.namespaceNodes()[0] as XdmNode).children()).toEqual([]);
   });
 
@@ -128,10 +122,7 @@ describe('XdmNode', () => {
   });
 
   it('gives typed values: untyped atomic, or a string for comments, processing instructions and namespace nodes', () => {
-    const [comment] = document.children();
-    const pi = root.children()[1] as XdmNode;
-    const namespace = root.namespaceNodes()[2] as XdmNode;
-    const nodes = [document, root, first.attributes()[0] as XdmNode, comment as XdmNode, pi, namespace];
+    const nodes = [document, root, idAttribute, comment, pi, pNamespace];
     expect(
       nodes.map((node) => [node.typedValue.type.name.localName, node.typedValue.value, node.hasUntypedValue])
     ).toEqual([
@@ -145,20 +136,13 @@ describe('XdmNode', () => {
   });
 
   it('says which nodes it contains: itself, its descendants, and their attributes and namespace nodes', () => {
-    const attribute = first.attributes()[0] as XdmNode;
     const namespace = first.namespaceNodes()[0] as XdmNode;
-    const text = first.children()[0] as XdmNode;
-    expect([root.contains(root), root.contains(text), root.contains(attribute), root.contains(namespace)]).toEqual([
-      true,
-      true,
-      true,
-      true,
-    ]);
+    expect([root, text, idAttribute, namespace].map((node) => root.contains(node))).toEqual([true, true, true, true]);
     expect([
       first.contains(second),
       text.contains(first),
-      attribute.contains(attribute),
-      attribute.contains(first),
+      idAttribute.contains(idAttribute),
+      idAttribute.contains(first),
     ]).toEqual([false, false, true, false]);
     expect(root.contains(parse('<r/>'))).toBe(false);
   });
@@ -181,37 +165,34 @@ describe('XdmNode', () => {
 
   it('says whether it has a name, by local name and namespace, a node without one having the name ""', () => {
     const attribute = first.attributes()[1] as XdmNode;
-    const text = first.children()[0] as XdmNode;
     expect([
       root.hasName('r', 'urn:r'),
       root.hasName('r'),
       attribute.hasName('x', 'urn:p'),
       attribute.hasName('x'),
     ]).toEqual([true, false, true, false]);
-    expect([
-      text.hasName(''),
-      document.hasName(''),
-      text.hasName('x'),
-      (root.children()[1] as XdmNode).hasName('pi'),
-    ]).toEqual([true, true, false, true]);
+    expect([text.hasName(''), document.hasName(''), text.hasName('x'), pi.hasName('pi')]).toEqual([
+      true,
+      true,
+      false,
+      true,
+    ]);
   });
 
   it('passes node tests, whatever its kind', () => {
     const names = document.tree.names;
     const item = { kind: NodeKind.ELEMENT, name: names.lookup('urn:r', 'item') };
     const id = { kind: NodeKind.ATTRIBUTE, name: names.lookup('', 'id') };
-    const attribute = first.attributes()[0] as XdmNode;
-    const namespace = root.namespaceNodes()[2] as XdmNode;
-    expect([first.matches(item), root.matches(item), attribute.matches(id), first.matches(id)]).toEqual([
+    expect([first.matches(item), root.matches(item), idAttribute.matches(id), first.matches(id)]).toEqual([
       true,
       false,
       true,
       false,
     ]);
     expect([
-      namespace.matches(ANY_NODE),
-      namespace.matches({ kind: NodeKind.NAMESPACE, name: ANY_NAME }),
-      namespace.matches(item),
+      pNamespace.matches(ANY_NODE),
+      pNamespace.matches({ kind: NodeKind.NAMESPACE, name: ANY_NAME }),
+      pNamespace.matches(item),
     ]).toEqual([true, true, false]);
     const p = { kind: NodeKind.NAMESPACE, name: names.lookup('', 'p') };
     const wildP = { kind: NodeKind.NAMESPACE, name: ANY_NAME, wildcard: NameWildcard.withLocalName('p') };
@@ -226,19 +207,13 @@ describe('XdmNode', () => {
 
   it('gives the namespaces in scope at an element, and the URI of a prefix', () => {
     expect(first.inScopeNamespaces().map(({ prefix }) => prefix)).toEqual(['xml', '', 'p']);
-    expect([first.namespaceForPrefix('p'), first.namespaceForPrefix(''), first.namespaceForPrefix('q')]).toEqual([
-      'urn:p',
-      'urn:r',
-      undefined,
-    ]);
-    const text = first.children()[0] as XdmNode;
+    expect(['p', '', 'q'].map((prefix) => first.namespaceForPrefix(prefix))).toEqual(['urn:p', 'urn:r', undefined]);
     expect([text.inScopeNamespaces(), text.namespaceForPrefix('p')]).toEqual([[], undefined]);
   });
 
   it('gives identifiers that are the same each time, differ between nodes, and are letters and digits', () => {
-    const attribute = first.attributes()[0] as XdmNode;
     const namespaces = root.namespaceNodes();
-    const ids = [document, root, first, attribute, ...namespaces].map((node) => node.generateId());
+    const ids = [document, root, first, idAttribute, ...namespaces].map((node) => node.generateId());
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.every((id) => /^[A-Za-z][A-Za-z0-9]*$/v.test(id))).toBe(true);
     expect(XdmNode.of(document.tree, first.index).generateId()).toBe(first.generateId());

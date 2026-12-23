@@ -4,14 +4,18 @@ import type { ByteSink, Sink } from './sinks.ts';
 /** How much text the writer gathers before handing it to the sink. */
 const CHUNK_LENGTH = 65_536;
 
+/** How many pieces of text are joined at a time, while they are still in the processor's cache. */
+export const JOIN_GROUP_SIZE = 128;
+
 /** Gathers written text and hands it to a sink in chunks, encoding it for a byte sink. */
 export class Output {
   /** The sink, when it takes text; otherwise `#byteSink` is set. */
   readonly #textSink: Sink | undefined;
   readonly #byteSink: ByteSink | undefined;
   readonly #encoder: Encoder;
-  /** The text written since the last flush, and its length. */
-  readonly #parts: string[] = [];
+  /** The text written since the last flush: that joined so far, that since the last join, and the length of both. */
+  readonly #joinedTexts: string[] = [];
+  readonly #texts: string[] = [];
   #length = 0;
   /** How much text has been written in all, flushed or not. */
   #writtenLength = 0;
@@ -36,17 +40,25 @@ export class Output {
 
   /** Adds text, handing it on once a chunk has gathered. */
   write(text: string): void {
-    this.#parts.push(text);
+    this.#texts.push(text);
     this.#length += text.length;
     this.#writtenLength += text.length;
     if (this.#length >= CHUNK_LENGTH) this.flush();
+    else if (this.#texts.length >= JOIN_GROUP_SIZE) this.#joinTexts();
+  }
+
+  /** Joins the texts written since the last join. */
+  #joinTexts(): void {
+    this.#joinedTexts.push(this.#texts.join(''));
+    this.#texts.length = 0;
   }
 
   /** Hands what has gathered to the sink, encoded for a byte sink. */
   flush(): void {
-    if (this.#parts.length === 0) return;
-    const text = this.#parts.join('');
-    this.#parts.length = 0;
+    if (this.#joinedTexts.length === 0 && this.#texts.length === 0) return;
+    this.#joinTexts();
+    const text = this.#joinedTexts.join('');
+    this.#joinedTexts.length = 0;
     this.#length = 0;
     if (this.#textSink !== undefined) {
       this.#textSink.write(text);

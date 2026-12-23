@@ -15,9 +15,9 @@ class Probe extends Canonicalizer {
     return this.output;
   }
 
-  /** Whether comments are kept. */
-  get commentsKept(): boolean {
-    return this.keepsComments;
+  /** Whether comments are included. */
+  get includesComments(): boolean {
+    return this.retainsComments;
   }
 
   /** Writes character data; returns all written so far. */
@@ -131,9 +131,9 @@ describe('Canonicalizer', () => {
   });
 
   it('keeps comments only when asked', () => {
-    expect(new Probe().commentsKept).toBe(false);
-    expect(new Probe({ comments: false }).commentsKept).toBe(false);
-    expect(new Probe({ comments: true }).commentsKept).toBe(true);
+    expect(new Probe().includesComments).toBe(false);
+    expect(new Probe({ comments: false }).includesComments).toBe(false);
+    expect(new Probe({ comments: true }).includesComments).toBe(true);
   });
 
   describe('used, for Exclusive Canonicalization (Exc-C14N §3)', () => {

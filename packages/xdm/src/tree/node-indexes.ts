@@ -1,7 +1,8 @@
 import { NodeKind } from '@/node-kind';
 import type { XdmNode } from '@/node/xdm-node';
 import { NO_NODE, type Tree } from '@/tree/tree';
-import { isNode, type XdmValue } from '@/values/item';
+import { isNode, type XdmItem } from '@/values/item';
+import { NodeSequence, type XdmValue } from '@/values/xdm-value';
 
 const { ATTRIBUTE, NAMESPACE } = NodeKind;
 
@@ -15,23 +16,29 @@ export function hasNodeIndex(node: XdmNode): boolean {
  * undefined for a value with other items, attributes or namespace nodes, or nodes of several trees.
  */
 export function sharedTree(value: XdmValue): Tree | undefined {
-  const first = value[0];
+  if (value instanceof NodeSequence) return value.tree;
+  const first = value.at(0);
   if (first === undefined || !isNode(first)) return undefined;
   const tree = first.tree;
-  for (const item of value) {
+  for (let position = 0; position < value.length; position++) {
+    const item = value.at(position) as XdmItem;
     if (!isNode(item) || item.tree !== tree || !hasNodeIndex(item)) return undefined;
   }
   return tree;
 }
 
-/** The indexes of nodes of one tree. */
-export function indexesOf(nodes: XdmValue): number[] {
-  return nodes.map((node) => (node as XdmNode).index);
+/** The indexes of nodes of one tree in document order without duplicates; may be a node sequence's own array, not to be changed. */
+export function orderedIndexesOf(nodes: XdmValue): readonly number[] {
+  if (nodes instanceof NodeSequence) return inIndexOrder(nodes.indexes);
+  const indexes: number[] = [];
+  for (let position = 0; position < nodes.length; position++) indexes.push((nodes.at(position) as XdmNode).index);
+  return inIndexOrder(indexes);
 }
 
 /** The index of a value's only node, or NO_NODE when the value holds more or fewer than one; for a value of tree nodes. */
 export function onlyNodeIndex(nodes: XdmValue): number {
-  return nodes.length === 1 ? (nodes[0] as XdmNode).index : NO_NODE;
+  if (nodes.length !== 1) return NO_NODE;
+  return (nodes.at(0) as XdmNode).index;
 }
 
 /** Node indexes sorted, each once. */
@@ -43,11 +50,44 @@ function sortedDistinct(indexes: readonly number[]): number[] {
 }
 
 /** Node indexes in document order without duplicates: as they are when already so, else sorted. */
-export function inIndexOrder(indexes: number[]): number[] {
+export function inIndexOrder(indexes: readonly number[]): readonly number[] {
   for (let position = 1; position < indexes.length; position++) {
     if ((indexes[position] as number) <= (indexes[position - 1] as number)) return sortedDistinct(indexes);
   }
   return indexes;
+}
+
+/** Two lists of node indexes, each in document order without duplicates, merged into one: their union. */
+export function mergeIndexes(first: readonly number[], second: readonly number[]): readonly number[] {
+  if (first.length === 0) return second;
+  if (second.length === 0) return first;
+  const merged: number[] = [];
+  let next = 0;
+  for (let position = 0; position < first.length; position++) {
+    const index = first[position] as number;
+    while (next < second.length && (second[next] as number) < index) merged.push(second[next++] as number);
+    if (second[next] === index) next++;
+    merged.push(index);
+  }
+  for (; next < second.length; next++) merged.push(second[next] as number);
+  return merged;
+}
+
+/** Of two index lists in document order without duplicates, the first's in the second (intersect) or not (except). */
+export function filterIndexes(
+  first: readonly number[],
+  second: readonly number[],
+  operator: 'intersect' | 'except'
+): number[] {
+  const inSecond = operator === 'intersect';
+  const filtered: number[] = [];
+  let next = 0;
+  for (let position = 0; position < first.length; position++) {
+    const index = first[position] as number;
+    while (next < second.length && (second[next] as number) < index) next++;
+    if ((second[next] === index) === inSecond) filtered.push(index);
+  }
+  return filtered;
 }
 
 /** How many children of each open ancestor a walk in document order has counted, the deepest ancestor last. */

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { XdmAtomicValue, XdmDocumentBuilder } from '@exemplarjs/xdm';
-import { type CollectionResolver, type EvaluationOptions, XPathCompiler, XPathException } from '@/index';
-import { parse } from '../../helpers/evaluate.ts';
+import { type CollectionResolver, type EvaluationOptions, XPathCompiler } from '@/index';
+import { ASYNC } from '@/runtime/awaitable';
+import { codeOf, parse } from '../../helpers/evaluate.ts';
 import { resolverOf } from '../../helpers/resources.ts';
 
 const BASE = 'http://example.org/c/';
@@ -13,15 +14,8 @@ function strings(expression: string, options: EvaluationOptions = {}): string[] 
 }
 
 /** The code of the error an expression raises with options. */
-function errorCode(expression: string, options: EvaluationOptions = {}): string | undefined {
-  try {
-    compiler.compile(expression).evaluate(null, options);
-    return undefined;
-  } catch (error) {
-    if (error instanceof XPathException) return error.code;
-    throw error;
-  }
-}
+const errorCode = (expression: string, options: EvaluationOptions = {}): string | undefined =>
+  codeOf(() => compiler.compile(expression).evaluate(null, options));
 
 const given = parse('<given/>', 'http://example.org/given.xml');
 const collections: CollectionResolver = {
@@ -94,7 +88,7 @@ describe('uri-collection', () => {
 
 describe('collection with resolvers that answer with promises', () => {
   it('asks for every member document together, and gives them in order', async () => {
-    const uriResolver = resolverOf({ 'u:1.xml': '<x>1</x>', 'u:2.xml': '<x>2</x>' }, true);
+    const uriResolver = resolverOf({ 'u:1.xml': '<x>1</x>', 'u:2.xml': '<x>2</x>' }, ASYNC);
     const collectionResolver = { resolveCollection: () => Promise.resolve(['u:1.xml', 'u:2.xml']) };
     const items = new XPathCompiler().compile('collection("u:c")/x/string()');
     const options = { resources: { uriResolver, collectionResolver } };

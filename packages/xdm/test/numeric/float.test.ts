@@ -7,6 +7,20 @@ describe('parseFloat32', () => {
     expect(parseFloat32('0.1')).toBe(Math.fround(0.1));
     expect(parseFloat32('x')).toBeUndefined();
   });
+
+  it('rounds once from the exact value, where rounding to a double first would land on another float', () => {
+    // Just above halfway between 1 and the next float, too near to it for a double to tell.
+    expect(parseFloat32('1.00000005960464477539062500001')).toBe(1 + 2 ** -23);
+    expect(parseFloat32('-1000000059604644775390625.00001E-24')).toBe(-(1 + 2 ** -23));
+  });
+
+  it('reads values beyond the range of floats as infinities and zeros, with their sign', () => {
+    expect(
+      ['1e39', '-1e300', '1e999', '1e-47', '-1e-300', '-0.0', '-0e99999999', '1e-99999999'].map((text) =>
+        parseFloat32(text)
+      )
+    ).toEqual([Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, 0, -0, -0, -0, 0]);
+  });
 });
 
 describe('fractionToFloat', () => {

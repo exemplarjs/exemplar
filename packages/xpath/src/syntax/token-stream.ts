@@ -1,4 +1,4 @@
-import { XPathErrorCode, xpathError } from '@/api/xpath-exception';
+import { type TextSpan, XPathErrorCode, xpathError } from '@/api/xpath-exception';
 import { tokenize } from './lexer.ts';
 import type { UnresolvedName } from './syntax-tree.ts';
 import { type Token, TokenKind } from './tokens.ts';
@@ -69,6 +69,13 @@ export class TokenStream {
     return this.atKeyword(keyword) && this.atSymbol(symbol, 1);
   }
 
+  /** Reads a token of a kind when it is next, and says whether it was. */
+  takeKind(kind: TokenKind): boolean {
+    if (this.peek().kind !== kind) return false;
+    this.next();
+    return true;
+  }
+
   /** Reads a symbol when it is next, and says whether it was. */
   takeSymbol(symbol: string): boolean {
     if (!this.atSymbol(symbol)) return false;
@@ -96,26 +103,25 @@ export class TokenStream {
   }
 
   /** Reads a name, with any prefix or braced URI, that must come next. */
-  expectName(what = 'a name'): UnresolvedName {
+  expectName(expected = 'a name'): UnresolvedName {
     const token = this.peek();
-    if (token.kind !== TokenKind.NAME) this.fail(`Expected ${what}`);
-    this.next();
+    if (!this.takeKind(TokenKind.NAME)) this.fail(`Expected ${expected}`);
     return nameOf(token);
   }
 
   /** Reads a name without prefix or URI that must come next, and returns it. */
-  expectNcName(what: string): string {
+  expectNcName(expected: string): string {
     const token = this.peek();
-    if (token.kind !== TokenKind.NAME || !isNcNameToken(token)) this.fail(`Expected ${what}`);
+    if (token.kind !== TokenKind.NAME || !isNcNameToken(token)) this.fail(`Expected ${expected}`);
     this.next();
     return token.localName;
   }
 
-  /** Reads the keyword that is next and the `(` that must follow it, as a kind test or inline function begins; gives where it starts. */
-  takeOpening(): number {
+  /** Reads the keyword that is next and the `open` symbol that must follow it, as a kind test, `if` or `map {` begins; gives where it starts. */
+  expectOpening(open = '('): number {
     const start = this.start;
     this.next();
-    this.expectSymbol('(');
+    this.expectSymbol(open);
     return start;
   }
 
@@ -134,7 +140,12 @@ export class TokenStream {
   fail(message: string): never {
     const token = this.peek();
     const found = token.kind === TokenKind.END ? 'the end of the expression' : `"${token.text}"`;
-    return xpathError(XPathErrorCode.SYNTAX_ERROR, `${message}, but found ${found}`, token, this.text);
+    return this.failAt(token, `${message}, but found ${found}`);
+  }
+
+  /** Raises an error at a token or span of the text, XPST0003 unless another code is given. */
+  failAt(at: TextSpan, message: string, code: string = XPathErrorCode.SYNTAX_ERROR): never {
+    return xpathError(code, message, at, this.text);
   }
 }
 

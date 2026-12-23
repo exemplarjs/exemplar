@@ -6,6 +6,7 @@ import {
   isWhitespaceSpan,
   normalizePublicId,
   splitWhitespace,
+  trimLeadingWhitespace,
   trimWhitespace,
   WHITESPACE_CLASS,
 } from '@/util/whitespace';
@@ -66,13 +67,15 @@ describe('normalizePublicId (§4.2.2, XML Catalogs §6.2)', () => {
   });
 });
 
-describe('collapseWhitespace, trimWhitespace and splitWhitespace', () => {
+describe('collapseWhitespace, trimWhitespace, trimLeadingWhitespace and splitWhitespace', () => {
   it('take only space, tab, CR and LF as whitespace, never U+00A0', () => {
     expect(collapseWhitespace(' a \t\r\n b ')).toBe('a b');
     expect(collapseWhitespace('\u00A0a\u00A0')).toBe('\u00A0a\u00A0');
     expect(trimWhitespace(' \t a b \n')).toBe('a b');
     expect(trimWhitespace('\u00A0a ')).toBe('\u00A0a');
     expect(trimWhitespace('  ')).toBe('');
+    expect(trimWhitespace(undefined)).toBeUndefined();
+    expect(trimLeadingWhitespace(' \t\u00A0a ')).toBe('\u00A0a ');
     expect(splitWhitespace(' a  b\tc ')).toEqual(['a', 'b', 'c']);
     expect(splitWhitespace(' \n ')).toEqual([]);
   });

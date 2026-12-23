@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { IfExpression } from '@/expressions/control/if-expression';
+import type { Expression } from '@/expressions/expression';
+import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { built } from '../../helpers/build.ts';
-import { expectOutcomes, expectOutcomesWaiting } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
-const SETTING = { variables: { numbers: [5, 6], text: 'b', nothing: [] } };
+const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
 describe('an if expression', () => {
   it('gives the branch its condition chooses', () => {
@@ -28,10 +31,28 @@ describe('an if expression', () => {
         ['string-length(if (1) then "abc" else "de")', 'xs:integer 3'],
         ['sum(//book/(if (@year) then 1 else 2))', 'xs:integer 3'],
         ['(if (1) then //book else ())[2]', 'element book #7'],
+        ['(if (//book) then (1, error()) else ())[1]', 'xs:integer 1'],
         ['//book[if (@year) then price else ()]', 'element book #2'],
       ],
       SETTING
     );
+  });
+
+  it('chooses the branch of the first test that holds, asking no test after it', () => {
+    const [one, two, three] = ['1', '2', '3'].map((text) => built(text)) as [Expression, Expression, Expression];
+    const [trueTest, falseTest, errorTest] = ['true()', 'false()', 'error()'].map((text) => built(text)) as [
+      Expression,
+      Expression,
+      Expression,
+    ];
+    const context = new DynamicContext(undefined, 0, 0, [], {} as Environment);
+    const evaluateWithTests = (tests: Expression[]) =>
+      new IfExpression(tests, [one, two], three).evaluateAsString(context);
+    expect([
+      evaluateWithTests([trueTest, errorTest]),
+      evaluateWithTests([falseTest, trueTest]),
+      evaluateWithTests([falseTest, falseTest]),
+    ]).toEqual(['1', '2', '3']);
   });
 
   it('has the type both branches give', () => {
@@ -46,8 +67,8 @@ describe('an if expression', () => {
     expect(built('if (a) then 1 else b').type).toEqual({ items: 'any', cardinality: 'many' });
   });
 
-  it('waits for its condition, and for the branch it chooses', async () => {
-    await expectOutcomesWaiting([
+  it('awaits its condition, and the branch it chooses', async () => {
+    await expectResourceOutcomes([
       ['if (doc("u:" || "a.xml")//n = 2) then "y" else "n"', 'y', 'y'],
       ['if (1) then doc("u:" || "b.xml")/b/string() else ()', '3', '3'],
       ['if (()) then 1 else doc("u:" || "b.xml")/b/string()', '3', '3'],

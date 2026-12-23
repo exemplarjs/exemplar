@@ -7,7 +7,7 @@ const MATCH = 1;
 const NO_MATCH = 2;
 
 /** A namespace URI and local name, as a QName and an XdmNode both give them. */
-interface ExpandedName {
+export interface ExpandedName {
   readonly namespaceURI: string;
   readonly localName: string;
 }

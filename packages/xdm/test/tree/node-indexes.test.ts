@@ -1,12 +1,15 @@
 import { at, parse } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
-import { NO_NODE, type XdmNode, XdmAtomicValue, XS } from '@/index';
+import { NO_NODE, type XdmNode, XdmAtomicValue, XdmValue, XS } from '@/index';
+import { NodeSequence } from '@/internal';
 import {
   ChildCounts,
+  filterIndexes,
   hasNodeIndex,
   inIndexOrder,
-  indexesOf,
+  mergeIndexes,
   onlyNodeIndex,
+  orderedIndexesOf,
   outermostIndexes,
   sharedTree,
 } from '@/tree/node-indexes';
@@ -23,25 +26,48 @@ describe('node indexes', () => {
   });
 
   it('find the one tree a value is tree nodes of', () => {
-    expect(sharedTree([a, b])).toBe(document.tree);
-    expect([sharedTree([]), sharedTree([a, x]), sharedTree([a, parse('<z/>')])]).toEqual([
+    expect(sharedTree(XdmValue.of(a, b))).toBe(document.tree);
+    const other = parse('<z/>');
+    expect([sharedTree(XdmValue.of()), sharedTree(XdmValue.of(a, x)), sharedTree(XdmValue.of(a, other))]).toEqual([
       undefined,
       undefined,
       undefined,
     ]);
-    expect(sharedTree([new XdmAtomicValue(XS.string, 'a')])).toBeUndefined();
-    expect(sharedTree([a, new XdmAtomicValue(XS.string, 'a')])).toBeUndefined();
+    const string = new XdmAtomicValue(XS.string, 'a');
+    expect(sharedTree(XdmValue.of(string))).toBeUndefined();
+    expect(sharedTree(XdmValue.of(a, string))).toBeUndefined();
   });
 
-  it('give the indexes of nodes, and of the only one', () => {
-    expect(indexesOf([b, d])).toEqual([2, 4]);
-    expect([onlyNodeIndex([d]), onlyNodeIndex([]), onlyNodeIndex([b, d])]).toEqual([4, NO_NODE, NO_NODE]);
+  it('give the indexes of nodes in document order, and of the only one', () => {
+    expect(orderedIndexesOf(XdmValue.of(d, b, d))).toEqual([2, 4]);
+    // A node sequence in order gives its own indexes, with no node made.
+    const nodes = new NodeSequence(document.tree, [2, 4]);
+    expect(orderedIndexesOf(nodes)).toBe(nodes.indexes);
+    expect(sharedTree(nodes)).toBe(document.tree);
+    expect([onlyNodeIndex(XdmValue.of(d)), onlyNodeIndex(XdmValue.of()), onlyNodeIndex(XdmValue.of(b, d))]).toEqual([
+      4,
+      NO_NODE,
+      NO_NODE,
+    ]);
   });
 
   it('put indexes in document order without duplicates, giving a list already so as it is', () => {
     const ordered = [1, 2, 4];
     expect(inIndexOrder(ordered)).toBe(ordered);
     expect(inIndexOrder([4, 2, 4, 1])).toEqual([1, 2, 4]);
+  });
+
+  it('merge sorted indexes without duplicates', () => {
+    expect(mergeIndexes([1, 3, 5], [2, 3, 6])).toEqual([1, 2, 3, 5, 6]);
+    const indexes = [2, 4];
+    expect(mergeIndexes([], indexes)).toBe(indexes);
+    expect(mergeIndexes(indexes, [])).toBe(indexes);
+  });
+
+  it('filter sorted indexes by whether another sorted list contains them', () => {
+    expect(filterIndexes([1, 3, 5, 7], [3, 4, 7], 'intersect')).toEqual([3, 7]);
+    expect(filterIndexes([1, 3, 5, 7], [3, 4, 7], 'except')).toEqual([1, 5]);
+    expect(filterIndexes([1, 2], [5, 6], 'except')).toEqual([1, 2]);
   });
 
   it('keep the outermost of indexes in document order', () => {

@@ -206,8 +206,8 @@ function writeAttribute(writer: StreamWriter, element: WritableNode, attr: Writa
   }
   let chosen = writer.prefixOf(uri);
   if (chosen === undefined || chosen === '') {
-    const keepsPrefix = prefix !== '' && !declared.has(prefix);
-    chosen = keepsPrefix ? prefix : freePrefix(writer, declared);
+    const usesPrefix = prefix !== '' && !declared.has(prefix);
+    chosen = usesPrefix ? prefix : freePrefix(writer, declared);
     declareNamespace(writer, declared, chosen, uri);
   }
   writer.writeAttribute(chosen, localName, uri, value);

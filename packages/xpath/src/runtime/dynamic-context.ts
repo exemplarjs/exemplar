@@ -1,23 +1,21 @@
 import { isNode, NO_NODE, NodeKind, type Tree, type XdmItem, XdmNode, type XdmValue } from '@exemplarjs/xdm';
-import { hasNodeIndex } from '@exemplarjs/xdm/internal';
+import { hasNodeIndex, NodeSequence } from '@exemplarjs/xdm/internal';
+import type { TraceMessage } from '@/api/evaluation-options';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import type { StaticContext } from '@/static/static-context';
 import type { ResourcePool } from './resources.ts';
 
 const { ATTRIBUTE } = NodeKind;
 
-/** What stays the same for one evaluation of an expression: its static context, the clock, the implicit timezone and the resources read. */
+/** What stays the same for one evaluation of an expression: the clock, the implicit timezone, the resources read, and where traces go. */
 export interface Environment {
-  /** The static context the expression was compiled in, for its base URI and for `function-lookup`. */
-  readonly staticContext: StaticContext;
   /** The current date and time, fixed for the evaluation. */
   readonly currentDateTime: Date;
   /** The implicit timezone, in minutes east of UTC. */
   readonly implicitTimezone: number;
-  /** Compares strings by the default collation; undefined when that compares by code points. */
-  readonly compareStrings: ((a: string, b: string) => number) | undefined;
   /** The documents, text and collections read, and the resolvers they are read through. */
   readonly resources: ResourcePool;
+  /** Gives the evaluation's listener what `fn:trace` was called with. */
+  trace(message: TraceMessage): void;
 }
 
 /**
@@ -48,9 +46,9 @@ export class DynamicContext {
   attributeTree: Tree | undefined;
   /** The focus attribute's index in `attributeTree`, or NO_NODE. Set only by the `moveTo…` methods. */
   attribute: number;
-  /** The context position, read only when there is a context item. Set only by `moveToItemAt`. */
+  /** The context position, read only when there is a context item. Set only by `moveToItemAt` and `moveToNodeAt`. */
   position: number;
-  /** The context size, read only when there is a context item. Set only by `moveToItemAt`. */
+  /** The context size, read only when there is a context item. Set only by `moveToItemAt` and `moveToNodeAt`. */
   size: number;
   /** Variable values by slot; bindings write their slots as they run. */
   readonly variables: XdmValue[];
@@ -91,7 +89,12 @@ export class DynamicContext {
 
   /** The same context with the item at an index of a value as the focus. */
   focusOn(items: XdmValue, index: number): DynamicContext {
-    return this.withFocus(items[index] as XdmItem, index + 1, items.length);
+    return this.withFocus(items.at(index) as XdmItem, index + 1, items.length);
+  }
+
+  /** The same context with no focus, as a template with `use="absent"` runs in. */
+  withoutFocus(): DynamicContext {
+    return new DynamicContext(undefined, 0, 0, this.variables, this.environment);
   }
 
   /** A context of its own, with no focus yet, for a loop to move from item to item with `moveToNode` and `moveToItem`. */
@@ -117,6 +120,13 @@ export class DynamicContext {
     this.attributeTree = undefined;
   }
 
+  /** Moves the focus to a node of a tree by its index, at a position among a number of items. */
+  moveToNodeAt(tree: Tree, node: number, position: number, size: number): void {
+    this.moveToNode(tree, node);
+    this.position = position;
+    this.size = size;
+  }
+
   /** Moves the focus to an attribute of a tree by its index, as the only item. */
   moveToAttribute(tree: Tree, attribute: number): void {
     this.#item = undefined;
@@ -140,6 +150,12 @@ export class DynamicContext {
     this.moveToItem(item);
     this.position = position;
     this.size = size;
+  }
+
+  /** Moves the focus to a value's item at an index from 0, among `size` items; a node sequence's by its index, no node made. */
+  moveToItemIn(items: XdmValue, index: number, size: number): void {
+    if (items instanceof NodeSequence) this.moveToNodeAt(items.tree, items.indexes[index] as number, index + 1, size);
+    else this.moveToItemAt(items.at(index) as XdmItem, index + 1, size);
   }
 
   /** Holds a node of the focus by its index too: a tree node in `tree`, an attribute in `attributeTree`. */
@@ -182,4 +198,4 @@ export const READS_ROOT = 8;
 /** Reads any of the focus. */
 export const READS_FOCUS = READS_ITEM | READS_POSITION | READS_SIZE;
 /** Reads the context position or size: the item's place among those its focus came from. */
-export const READS_PLACE = READS_POSITION | READS_SIZE;
+export const READS_POSITION_OR_SIZE = READS_POSITION | READS_SIZE;

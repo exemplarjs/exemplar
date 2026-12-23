@@ -38,7 +38,7 @@ import {
   CDATA_CLOSE_LENGTH,
   CDATA_OPEN_LENGTH,
   COMMENT_OPEN_LENGTH,
-  couldBecomeWord,
+  isWordPrefix,
   EMPTY_TAG_CLOSE_LENGTH,
   END_TAG_OPEN_LENGTH,
   PI_CLOSE_LENGTH,
@@ -419,13 +419,13 @@ export class Tokenizer implements ScanState {
 
   /** Drops the text before the current token, which no token needs again. */
   private [DROP_BEFORE_TOKEN](): void {
-    const dropped = this.tokenStart;
-    if (dropped === 0) return;
-    this.onDrop?.(this.bufferOffset + dropped);
-    this.lines.drop(dropped);
-    this.buffer = this.buffer.slice(dropped);
-    this.bufferOffset += dropped;
-    this.nextTokenStart -= dropped;
+    const discarded = this.tokenStart;
+    if (discarded === 0) return;
+    this.onDrop?.(this.bufferOffset + discarded);
+    this.lines.drop(discarded);
+    this.buffer = this.buffer.slice(discarded);
+    this.bufferOffset += discarded;
+    this.nextTokenStart -= discarded;
     this.tokenStart = 0;
   }
 
@@ -618,7 +618,7 @@ export class Tokenizer implements ScanState {
     if (text.startsWith('<!--', lessThan)) return this[SCAN_COMMENT](lessThan);
     if (text.startsWith('<![CDATA[', lessThan)) return this[SCAN_CDATA](lessThan);
     if (text.startsWith('<!DOCTYPE', lessThan)) return this[SCAN_DOCTYPE](lessThan);
-    if (couldBecomeWord(this, lessThan, COMMENT_CDATA_DOCTYPE_OPENERS)) return MORE;
+    if (isWordPrefix(this, lessThan, COMMENT_CDATA_DOCTYPE_OPENERS)) return MORE;
     throw scanError(ErrorCode.WF_MARKUP, lessThan, 'Unrecognized markup after <!');
   }
 

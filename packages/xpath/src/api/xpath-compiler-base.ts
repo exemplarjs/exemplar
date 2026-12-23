@@ -1,21 +1,21 @@
 import { LruCache } from '@exemplarjs/xml/internal';
+import type { VariableScope } from '@/build/build-context';
 import { buildExpression } from '@/build/builder';
-import { codepointCollation, type Collation } from '@/functions/collations/collation';
+import { codepointCollation } from '@/functions/collations/collation';
 import { COLLATIONS } from '@/functions/collations/resolve-collation';
-import type { DecimalFormat } from '@/functions/formatting/number-picture';
 import type { FunctionGroup } from '@/functions/function-group';
 import type { FunctionLibrary } from '@/functions/function-library';
 import { CompilerState } from '@/static/compiler-state';
 import { resolvePlainName } from '@/static/name-resolution';
-import { type DeclaredVariable, DEFAULT_NAMESPACES, expandedKey, StaticContext } from '@/static/static-context';
+import { DEFAULT_NAMESPACES, EvaluationContext, expandedKey, StaticContext } from '@/static/static-context';
 import { sequenceTypeFromText } from '@/static/type-resolution';
 import { parseXPath } from '@/syntax/parser';
 import { TokenStream } from '@/syntax/token-stream';
-import type { Converters } from './converters.ts';
+import { typeOfSequenceType } from '@/types/static-type';
+import { type Converters, NO_CONVERTERS } from './converters.ts';
 import { type DecimalFormatProperties, decimalFormatsOf } from './decimal-formats.ts';
 import type { BoundVariable } from './variable-binding.ts';
 import type { VariableDeclarations, VariableValues } from './variable-types.ts';
-import { XPathErrorCode, xpathError } from './xpath-exception.ts';
 import { XPathExecutable } from './xpath-executable.ts';
 
 /** How a compiler compiles every expression it is given. */
@@ -71,40 +71,39 @@ const EXECUTABLE_CAPACITY = 256;
  */
 export class XPathCompilerBase<Custom = never> {
   readonly #options: XPathCompilerOptions;
-  readonly #namespaces: ReadonlyMap<string, string>;
-  readonly #defaultCollation: Collation;
-  readonly #decimalFormats: ReadonlyMap<string, DecimalFormat> | undefined;
-  /** What every expression the compiler compiles shares, such as the collations their URIs name. */
-  readonly #state = new CompilerState();
+  /** The place every expression is compiled in: the compiler's namespaces, base URI, collation and decimal formats. */
+  readonly #evaluationContext: EvaluationContext;
   /** The executables made, by expression and variables, unless `cache` is off. */
   readonly #executables: LruCache<string, XPathExecutable<unknown>> | undefined;
-  /** The functions expressions can call. */
+  /** The functions expressions can call. @internal */
   protected readonly library: FunctionLibrary;
 
   constructor(options: XPathCompilerOptions, library: FunctionLibrary) {
     this.#options = options;
-    this.#namespaces = new Map(Object.entries({ ...DEFAULT_NAMESPACES, ...options.namespaces }));
     this.library = library;
     const collation = options.defaultCollation;
-    this.#defaultCollation =
-      collation === undefined ? codepointCollation : this.#state.get(COLLATIONS).resolve(collation, options.baseURI);
     this.#executables = options.cache === false ? undefined : new LruCache(EXECUTABLE_CAPACITY);
-    this.#decimalFormats = decimalFormatsOf(options.decimalFormat, options.decimalFormats);
+    // What every expression the compiler compiles shares, such as the collations their URIs name.
+    const state = new CompilerState();
+    this.#evaluationContext = new EvaluationContext({
+      namespaces: new Map(Object.entries({ ...DEFAULT_NAMESPACES, ...options.namespaces })),
+      defaultElementNamespace: options.defaultElementNamespace ?? '',
+      baseURI: options.baseURI,
+      defaultCollation:
+        collation === undefined ? codepointCollation : state.get(COLLATIONS).resolve(collation, options.baseURI),
+      decimalFormats: decimalFormatsOf(options.decimalFormat, options.decimalFormats),
+      compilerState: state,
+      functionLookupLibrary: library,
+    });
   }
 
-  /** The static context an expression is compiled in, with the compiler's namespaces, base URI and functions. */
-  protected staticContext(expression: string, variables: ReadonlyMap<string, DeclaredVariable>): StaticContext {
+  /** The static context an expression is compiled in, with the compiler's namespaces, base URI and functions. @internal */
+  protected staticContext(expression: string): StaticContext {
     return new StaticContext({
       text: expression,
-      namespaces: this.#namespaces,
-      defaultElementNamespace: this.#options.defaultElementNamespace ?? '',
-      baseURI: this.#options.baseURI,
-      defaultCollation: this.#defaultCollation,
+      evaluationContext: this.#evaluationContext,
       functions: this.library,
-      variables,
       xpath10Compatible: this.#options.xpath10Compatible === true,
-      compilerState: this.#state,
-      ...(this.#decimalFormats !== undefined && { decimalFormats: this.#decimalFormats }),
     });
   }
 
@@ -131,45 +130,35 @@ export class XPathCompilerBase<Custom = never> {
   ): XPathExecutable<VariableValues<Declared, Custom>> {
     const syntax = parseXPath(expression);
     const variables = this.#declare(options.variables ?? []);
-    const declared = new Map<string, DeclaredVariable>(variables.map((variable) => [variable.key, variable]));
-    const context = this.staticContext(expression, declared);
-    return new XPathExecutable({
-      ...buildExpression(syntax, context, variables.length),
+    // The declared variables are in scope as the host's; one declared again hides the first.
+    let scope: VariableScope | undefined;
+    for (const { key, slot, type } of variables) scope = { key, slot, type: typeOfSequenceType(type), outer: scope };
+    return XPathExecutable.create({
+      ...buildExpression(syntax, this.staticContext(expression), variables.length, scope),
       variables,
-      staticContext: context,
-      converters: this.#options.converters ?? {},
+      text: expression,
+      converters: this.#options.converters ?? NO_CONVERTERS,
     });
   }
 
   /** The declared variables, each with its expanded key, its slot and its compiled type. */
-  #declare(declarations: VariableDeclarations): (BoundVariable & DeclaredVariable & { key: string })[] {
+  #declare(declarations: VariableDeclarations): (BoundVariable & { key: string })[] {
     const entries: [string, string | undefined][] = Array.isArray(declarations)
       ? (declarations as readonly string[]).map((name) => [name, undefined])
       : Object.entries(declarations as Readonly<Record<string, string>>);
     return entries.map(([name, type], slot) => {
       const tokens = new TokenStream(name);
-      const resolved = resolvePlainName(tokens.expectName('a variable name'), {
-        text: name,
-        defaultElementNamespace: '',
-        resolvePrefix: this.#resolvePrefix,
-      });
-      if (!tokens.atEnd)
-        xpathError(
-          XPathErrorCode.SYNTAX_ERROR,
-          `"${name}" is not a variable name`,
-          { start: 0, end: name.length },
-          name
-        );
-      return { name, slot, key: expandedKey(resolved), type: this.#compileType(type) };
+      const resolved = resolvePlainName(tokens.expectName('a variable name'), this.staticContext(name));
+      if (!tokens.atEnd) tokens.failAt({ start: 0, end: name.length }, `"${name}" is not a variable name`);
+      const describeRole = (): string => `The variable $${name}`;
+      return { name, describeRole, slot, key: expandedKey(resolved), type: this.#compileType(type) };
     });
   }
 
   /** A declared variable's type, compiled with the compiler's namespaces. */
-  #compileType(type: string | undefined): DeclaredVariable['type'] {
+  #compileType(type: string | undefined): BoundVariable['type'] {
     if (type === undefined) return undefined;
-    return sequenceTypeFromText(type, this.#resolvePrefix, this.#options.defaultElementNamespace);
+    const context = this.#evaluationContext;
+    return sequenceTypeFromText(type, (prefix) => context.resolvePrefix(prefix), context.defaultElementNamespace);
   }
-
-  /** The namespace a prefix is bound to among the compiler's namespaces. */
-  readonly #resolvePrefix = (prefix: string): string | undefined => this.#namespaces.get(prefix);
 }

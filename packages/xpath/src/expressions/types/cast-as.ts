@@ -1,5 +1,6 @@
 import type { XdmValue } from '@exemplarjs/xdm';
-import { Expression } from '@/expressions/expression';
+import { errorAt } from '@/api/xpath-exception';
+import { type Expression, SingleOperandExpression } from '@/expressions/expression';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import type { StaticType } from '@/types/static-type';
 
@@ -7,18 +8,20 @@ import type { StaticType } from '@/types/static-type';
 export type Cast = (value: XdmValue) => XdmValue;
 
 /** `a cast as T`, and a constructor function such as `xs:integer(a)`: the operand's one value cast to a type. */
-export class CastAs extends Expression {
-  readonly #operand: Expression;
+export class CastAs extends SingleOperandExpression {
   readonly #cast: Cast;
 
   /** A cast of an operand, and what is known of its result. */
   constructor(operand: Expression, cast: Cast, type: StaticType) {
-    super(type, operand.reads);
-    this.#operand = operand;
+    super(type, operand);
     this.#cast = cast;
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    return this.#cast(this.#operand.evaluate(context));
+    try {
+      return this.#cast(this.operand.evaluate(context));
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 }

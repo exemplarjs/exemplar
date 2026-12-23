@@ -16,7 +16,7 @@ describe('orElse', () => {
     expect(orElse(undefined, () => ({ text: 'second' }))).toEqual({ text: 'second' });
   });
 
-  it('waits for a promise before deciding', async () => {
+  it('awaits a promise before deciding', async () => {
     await expect(orElse(Promise.resolve({ text: 'first' }), () => ({ text: 'second' }))).resolves.toEqual({
       text: 'first',
     });

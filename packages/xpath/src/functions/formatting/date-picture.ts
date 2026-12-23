@@ -1,6 +1,7 @@
 import { WHITESPACE_CLASS } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { FORMAT_MODIFIER } from './integer-format.ts';
+import type { DigitPattern } from './digit-pattern.ts';
+import { FORMAT_MODIFIER, isPrimaryToken, type PrimaryToken } from './integer-format.ts';
 
 /**
  * The picture of `format-date` and its kin (F&O §9.8.4): literal text and variable markers such
@@ -14,7 +15,7 @@ import { FORMAT_MODIFIER } from './integer-format.ts';
  * parseDatePicture('[D1o] of [MNn]');
  * // [{ component: 'D', presentation: '1', ordinal: true, … }, ' of ', { component: 'M', presentation: 'Nn', … }]
  */
-export type PicturePart = string | VariableMarker;
+export type PictureSegment = string | VariableMarker;
 
 /** The component specifiers, each naming a part of a date or time. */
 const COMPONENTS = ['Y', 'M', 'D', 'd', 'F', 'W', 'w', 'H', 'h', 'P', 'm', 's', 'f', 'Z', 'z', 'C', 'E'] as const;
@@ -26,19 +27,34 @@ export interface WidthModifier {
   readonly maximum: number | undefined;
 }
 
+/** How a name is capitalized: `n` lower case, `N` upper case, `Nn` title case. */
+export type NameCase = 'n' | 'N' | 'Nn';
+
+/** The presentation modifiers that ask for a name. */
+const NAME_CASES: ReadonlySet<string | undefined> = new Set<NameCase>(['n', 'N', 'Nn']);
+
+/** Whether a presentation modifier asks for a name. */
+export function isNameCase(presentation: string | undefined): presentation is NameCase {
+  return NAME_CASES.has(presentation);
+}
+
 /** One variable marker of a picture. */
 export interface VariableMarker {
   readonly component: Component;
-  /** The first presentation modifier, or undefined for the component's default. */
+  /** The first presentation modifier, or undefined for the component's default, as for one this processor lacks (F&O §9.8.4.2). */
   readonly presentation: string | undefined;
-  /** Whether the second modifier asks for an ordinal, `o`, and for the traditional form, `t`. */
+  /** Whether the second modifier asks for an ordinal, `o`, for alphabetic numbering, `a`, and for the traditional form, `t`. */
   readonly ordinal: boolean;
+  readonly alphabetic: boolean;
   readonly traditional: boolean;
   readonly width: WidthModifier | undefined;
+  /** The token it writes a number by, and the pattern it writes a fraction by, each parsed when first needed. */
+  numberToken: PrimaryToken | undefined;
+  fractionPattern: DigitPattern | undefined;
 }
 
-/** The length of a doubled `[[` or `]]`, which stands for one bracket. */
-const DOUBLED_BRACKET_LENGTH = 2;
+/** The parts of a picture: a doubled bracket, which stands for one, a marker with its inside, a lone `]`, and text. */
+const PICTURE_TOKEN = /([[\]])\1|\[([^\]]*)\]?|\]|[^[\]]+/g;
 
 /** Modifiers split into the first, never empty, and the second, a format modifier as `format-integer` reads it. */
 const MODIFIERS = new RegExp(`^(.+?)(${FORMAT_MODIFIER})$`);
@@ -49,7 +65,7 @@ const WIDTH_MODIFIER = /^(\*|\d+)(?:-(\*|\d+))?$/;
 /** Whitespace, which a marker ignores. */
 const WHITESPACE = new RegExp(WHITESPACE_CLASS, 'g');
 
-/** FODF1340 for a picture that breaks a rule. */
+/** FOFD1340 for a picture that breaks a rule. */
 function invalidDatePicture(reason: string): never {
   return dynamicError(XPathErrorCode.INVALID_DATE_TIME_PICTURE, reason);
 }
@@ -82,41 +98,40 @@ function parseMarker(text: string): VariableMarker {
   const comma = content.lastIndexOf(',');
   const modifiers = comma === -1 ? content.slice(1) : content.slice(1, comma);
   const width = comma === -1 ? undefined : parseWidth(content.slice(comma + 1));
-  const [, presentation, second = ''] = MODIFIERS.exec(modifiers) ?? [];
+  const [, first, second = ''] = MODIFIERS.exec(modifiers) ?? [];
+  const alphabetic = second.endsWith('a');
+  // A timezone has presentations of its own, which `formatTimezone` reads.
+  const isSupported =
+    component === 'Z' ||
+    component === 'z' ||
+    isNameCase(first) ||
+    (first !== undefined && isPrimaryToken(first, alphabetic));
   return {
     component: component as Component,
-    presentation,
+    presentation: isSupported ? first : undefined,
     ordinal: second.startsWith('o'),
+    alphabetic,
     traditional: second.endsWith('t'),
     width,
+    numberToken: undefined,
+    fractionPattern: undefined,
   };
 }
 
 /** Reads a picture into literal text and markers; FOFD1340 for an unclosed marker or a lone `]`. */
-export function parseDatePicture(picture: string): PicturePart[] {
-  const parts: PicturePart[] = [];
+export function parseDatePicture(picture: string): PictureSegment[] {
+  const segments: PictureSegment[] = [];
   let literal = '';
-  let index = 0;
-  while (index < picture.length) {
-    const character = picture[index] as string;
-    const doubled = picture[index + 1] === character;
-    if ((character === '[' || character === ']') && doubled) {
-      literal += character;
-      index += DOUBLED_BRACKET_LENGTH;
-    } else if (character === '[') {
-      const close = picture.indexOf(']', index);
-      if (close === -1) invalidDatePicture(`The picture '${picture}' has a '[' without a ']'`);
-      if (literal !== '') parts.push(literal);
+  for (const [token, bracket, marker] of picture.matchAll(PICTURE_TOKEN)) {
+    if (token === ']') invalidDatePicture(`The picture '${picture}' has a ']' that closes no marker`);
+    if (marker === undefined) literal += bracket ?? token;
+    else {
+      if (!token.endsWith(']')) invalidDatePicture(`The picture '${picture}' has a '[' without a ']'`);
+      if (literal !== '') segments.push(literal);
       literal = '';
-      parts.push(parseMarker(picture.slice(index + 1, close)));
-      index = close + 1;
-    } else if (character === ']') {
-      invalidDatePicture(`The picture '${picture}' has a ']' that closes no marker`);
-    } else {
-      literal += character;
-      index++;
+      segments.push(parseMarker(marker));
     }
   }
-  if (literal !== '') parts.push(literal);
-  return parts;
+  if (literal !== '') segments.push(literal);
+  return segments;
 }

@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { formatDigits, hasDecimalDigit, parseDigitPattern } from '@/functions/formatting/digit-pattern';
+import { Decimal } from '@exemplarjs/xdm';
+import {
+  decimalDigits,
+  formatDigits,
+  formatFraction,
+  hasDecimalDigit,
+  parseDigitPattern,
+  parseFractionPattern,
+} from '@/functions/formatting/digit-pattern';
+import { codeOf } from '../../helpers/evaluate.ts';
 
 const CODE = 'FODF1310';
 
 /** The code a pattern raises, or undefined. */
-function failure(token: string): string | undefined {
-  try {
-    parseDigitPattern(token, CODE);
-    return undefined;
-  } catch (error) {
-    return (error as { code: string }).code;
-  }
-}
+const failure = (token: string): string | undefined => codeOf(() => parseDigitPattern(token, CODE));
 
 describe('decimal digit patterns', () => {
   it('are told apart by holding a digit', () => {
@@ -33,9 +35,32 @@ describe('decimal digit patterns', () => {
     expect(formatDigits('123456', parseDigitPattern('0,00-000', CODE))).toBe('1,23-456');
   });
 
+  it('find the interval of more separators than a call takes arguments', () => {
+    expect(parseDigitPattern(`${'#,'.repeat(300_000)}0`, CODE).regularInterval).toBe(1);
+  });
+
   it('pad to a minimum and write digits of the family', () => {
     expect(formatDigits('7', parseDigitPattern('0', CODE), 3)).toBe('007');
     expect(formatDigits('1234', parseDigitPattern('#,\u0660\u0660\u0660', CODE))).toBe('\u0661,\u0662\u0663\u0664');
+  });
+
+  it('write the digits of a fraction by separators counted from the point', () => {
+    const groupedPattern = parseFractionPattern('000,0##', CODE);
+    expect([formatFraction('12', groupedPattern, 4), formatFraction('123456', groupedPattern, 4)]).toEqual([
+      '120,0',
+      '123,456',
+    ]);
+    expect(formatFraction('5', parseFractionPattern('\u0660\u0660', CODE), 2)).toBe('\u0665\u0660');
+  });
+
+  it('split a decimal into its digits before and after the point', () => {
+    const digits = ['0', '7', '12.5', '0.005'].map((text) => decimalDigits(Decimal.parse(text) as Decimal));
+    expect(digits).toEqual([
+      { integer: '', fraction: '' },
+      { integer: '7', fraction: '' },
+      { integer: '12', fraction: '5' },
+      { integer: '', fraction: '005' },
+    ]);
   });
 
   it('reject letters, mixed families, late optional digits and misplaced separators', () => {

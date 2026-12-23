@@ -131,6 +131,11 @@ describe('Automaton', () => {
     expect(a.next(once, 'a')).toBe(once);
   });
 
+  it("compiles a choice of more names than the engine's argument limit", () => {
+    const names = Array.from({ length: 300_000 }, (_, index) => `a${index}`);
+    expect(matches(`((${names.join('|')}),z)`, ['a299999', 'z'])).toBe(true);
+  });
+
   it('lists the names it allows next, each once', () => {
     const a = automaton('((a,b)|(a,c))');
     expect(a.expected(a.start)).toEqual(['a']);

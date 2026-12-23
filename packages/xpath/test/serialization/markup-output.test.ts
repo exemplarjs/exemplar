@@ -93,6 +93,9 @@ describe('the HTML output method', () => {
     expect(serialized('html', '<html><basefont/></html>', '"html-version": 4.01')).toBe('<html><basefont></html>');
     expect(serialized('html', '<html><keygen/></html>', '"html-version": 4.01')).toBe('<html><keygen></keygen></html>');
     expect(serializeError('html', '<p>\u0085</p>', '"html-version": 4.0')).toBe('SERE0014');
+    expect(serializeError('html', '<p a="\u007F"/>', '"html-version": 4.0')).toBe('SERE0014');
+    expect(serialized('html', '<p a="\u0085">\u007F</p>')).toBe('<p a="&#133;">&#127;</p>');
+    expect(serialized('xhtml', '<p a="\u009F">\u0080</p>')).toBe('<p a="&#159;">&#128;</p>');
     expect(serializeError('html', '<p/>', '"html-version": 6')).toBe('SESU0013');
     expect(serializeError('html', '<p/>', '"encoding": "no-such"')).toBe('SESU0007');
   });

@@ -4,6 +4,7 @@ import {
   resolveEscapedTargetURI,
   escapeURI,
   hasScheme,
+  isURIReference,
   percentEscape,
   protocolOf,
   resolveTargetURI,
@@ -59,6 +60,25 @@ describe('resolveURI', () => {
     expect(resolveURI('urn:x', 'http://example.org/')).toBe('urn:x');
   });
 
+  it.each([
+    ['a.xml', 'urn:out', 'urn:a.xml'],
+    ['a.xml#f', 'urn:out', 'urn:a.xml#f'],
+    ['a.xml', 'urn:x:out', 'urn:a.xml'],
+    ['#g', 'urn:x#f', 'urn:x#g'],
+    ['#a b', 'urn:x', 'urn:x#a%20b'],
+    ['%zz', 'urn:out', undefined],
+    ['\u00E9.xml', 'urn:out', 'urn:%C3%A9.xml'],
+    ['#f', 'urn:x', 'urn:x#f'],
+    ['b', 'mailto:a@example.org', 'mailto:b'],
+  ])('resolves %s against a base with an opaque path, %s, as RFC 3986 §5.2 gives', (reference, base, resolved) => {
+    expect(resolveURI(reference, base)).toBe(resolved);
+  });
+
+  it('resolves against a base of a special scheme as the URL parser does, a slash after its colon or not', () => {
+    expect(resolveURI('b.xml', 'file:a/c.xml')).toBe('file:///a/b.xml');
+    expect(resolveURI('b.xml', 'HTTP://example.org/a')).toBe('http://example.org/b.xml');
+  });
+
   it('gives an absolute system id without a base', () => {
     expect(resolveURI('http://example.org/a/../b.dtd', undefined)).toBe('http://example.org/b.dtd');
   });
@@ -67,6 +87,19 @@ describe('resolveURI', () => {
     expect(resolveURI(undefined, 'http://example.org/')).toBeUndefined();
     expect(resolveURI('b.dtd', undefined)).toBeUndefined();
     expect(resolveURI('b.dtd', 'not a base')).toBeUndefined();
+  });
+});
+
+describe('isURIReference', () => {
+  it.each(['http://example.org/a', 'urn:x', 'a/b.xml', '../b', '', '#f'])(
+    'accepts %j, an absolute or relative reference the URL parser reads',
+    (reference) => {
+      expect(isURIReference(reference)).toBe(true);
+    }
+  );
+
+  it.each(['http://[bad', 'http://a:port/'])('refuses %j, which the URL parser cannot read', (reference) => {
+    expect(isURIReference(reference)).toBe(false);
   });
 });
 

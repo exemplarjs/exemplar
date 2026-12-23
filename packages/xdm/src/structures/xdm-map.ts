@@ -1,14 +1,31 @@
 import type { QName } from '@exemplarjs/xml';
 import { sameKeyOf } from '@/compare/same-key';
 import type { XdmAtomicValue } from '@/values/atomic-value';
-import type { XdmValue } from '@/values/item';
+import type { XdmItem } from '@/values/item';
+import { XdmValue } from '@/values/xdm-value';
 import { XdmFunction } from './xdm-function.ts';
 
 /** One entry of a map: its key and its value. */
 export type MapEntry = readonly [key: XdmAtomicValue, value: XdmValue];
 
+/** An entry given to `XdmMap.of`: its key and its value as a sequence or any iterable of items. */
+export type MapEntryInput = readonly [key: XdmAtomicValue, value: Iterable<XdmItem>];
+
 /** What to make of a key given twice when building a map: the entry to keep, from the one there and the one added. */
 export type DuplicateKeys = (existing: MapEntry, added: MapEntry) => MapEntry;
+
+/** A given entry with its value as a sequence. */
+function entryOf(input: MapEntryInput): MapEntry {
+  return input[1] instanceof XdmValue ? (input as MapEntry) : [input[0], XdmValue.from(input[1])];
+}
+
+/** Reads a map's value for a same-key string, set by the class as it loads. */
+let readSameKey: (map: XdmMap, sameKey: string) => XdmValue | undefined;
+
+/** A map's value for a key given as its same-key string, as `sameKeyOf` makes it, for a key known in advance. */
+export function valueForSameKey(map: XdmMap, sameKey: string): XdmValue | undefined {
+  return readSameKey(map, sameKey);
+}
 
 /** A later entry replaces an earlier one. */
 const LAST_WINS: DuplicateKeys = (_existing, added) => added;
@@ -20,7 +37,7 @@ const LAST_WINS: DuplicateKeys = (_existing, added) => added;
  *
  * ```ts
  * const prices = XdmMap.of([[XdmAtomicValue.string('tea'), [XdmAtomicValue.integer(3n)]]]);
- * prices.get(XdmAtomicValue.untypedAtomic('tea')); // [3]
+ * prices.get(XdmAtomicValue.untypedAtomic('tea'))?.at(0); // 3
  * prices.put(XdmAtomicValue.string('cake'), [XdmAtomicValue.integer(5n)]).size; // 2
  * ```
  *
@@ -38,10 +55,15 @@ export class XdmMap extends XdmFunction {
     this.#entries = entries;
   }
 
+  static {
+    readSameKey = (map, sameKey) => map.#entries.get(sameKey)?.[1];
+  }
+
   /** A map of entries; a key given twice keeps the entry `duplicates` chooses, by default the later one. */
-  static of(entries: Iterable<MapEntry>, duplicates: DuplicateKeys = LAST_WINS): XdmMap {
+  static of(entries: Iterable<MapEntryInput>, duplicates: DuplicateKeys = LAST_WINS): XdmMap {
     const built = new Map<string, MapEntry>();
-    for (const entry of entries) {
+    for (const input of entries) {
+      const entry = entryOf(input);
       const sameKey = sameKeyOf(entry[0]);
       const existing = built.get(sameKey);
       built.set(sameKey, existing === undefined ? entry : duplicates(existing, entry));
@@ -83,10 +105,10 @@ export class XdmMap extends XdmFunction {
   }
 
   /** A map with one more entry, replacing any entry of the same key. */
-  put(key: XdmAtomicValue, value: XdmValue): XdmMap {
+  put(key: XdmAtomicValue, value: Iterable<XdmItem>): XdmMap {
     const entries = new Map(this.#entries);
     const sameKey = sameKeyOf(key);
-    entries.set(sameKey, [key, value]);
+    entries.set(sameKey, [key, XdmValue.from(value)]);
     return new XdmMap(entries);
   }
 

@@ -2,7 +2,7 @@ import type { DeclarationStore } from '@/dtd/store';
 import { ScanFlag } from '@/scan/scanner';
 import { Token, type Tokenizer } from '@/tokenizer/tokenizer';
 import { decodeReferences, normalizeLineEnds } from '@/util/normalize';
-import { copyString } from './internal.ts';
+import { copyString } from '@/util/strings';
 import type { Doctype } from './stream-reader.ts';
 
 // Module-level constants, so V8 can inline them; imported bindings are read again on every use.

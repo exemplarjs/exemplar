@@ -94,6 +94,16 @@ describe('Text.wholeText (DOM Level 3)', () => {
     expect(middle.wholeText).toBe('abcd');
   });
 
+  it("reads through nested entity references to more text nodes than the engine's argument limit", () => {
+    const cdataSections = '<![CDATA[x]]>'.repeat(200_000);
+    const document = build(`<!DOCTYPE r [<!ENTITY e "${cdataSections}"><!ENTITY o "&e;">]><r>&e;a&o;</r>`, {
+      replaceEntityReferences: false,
+      limits: { totalEntitySize: 6_000_000, generalEntitySize: 3_000_000, entityReferenceNodes: 1_000_000 },
+    });
+    const text = document.documentElement?.childNodes.item(1) as Text;
+    expect(text.wholeText).toBe(`${'x'.repeat(200_000)}a${'x'.repeat(200_000)}`);
+  });
+
   it('reads through entity references that hold only text, nested ones too', () => {
     const text = firstText('<!DOCTYPE r [<!ENTITY t "T"><!ENTITY n "&t;<![CDATA[C]]>">]><r>a&n;b&t;</r>');
     expect(text.wholeText).toBe('aTCbT');

@@ -277,7 +277,7 @@ describe('resolvers that answer with promises', () => {
     return eventsAsync(f.createAsyncStreamReader({ text: main, systemId: MAIN }));
   }
 
-  it('waits for them in an asynchronous reader', async () => {
+  it('awaits them in an asynchronous reader', async () => {
     expect(
       await readAsync(
         factory(FILES, { async: true }),
@@ -337,7 +337,7 @@ describe('resolvers that answer with promises', () => {
     expect(await readAsync(based, INCLUDE)).toBe(`<r ${XI}><unnamed xml:base="part.xml"></unnamed></r>`);
   });
 
-  it('waits again when a pointer’s later part needs the document read again', async () => {
+  it('awaits the resolver again when a pointer’s later part needs the document read again', async () => {
     const main = `<r ${XI}><xi:include href="two.xml" xpointer="element(/9) element(/1/2)"/></r>`;
     const files = { 'file:///doc/two.xml': '<t><a/><b/></t>' };
     expect(await readAsync(factory(files, { async: true, settings: { fixupBaseURIs: false } }), main)).toBe(
@@ -368,7 +368,7 @@ describe('resolvers that answer with promises', () => {
     expect(await eventsAsync(reader)).toBe(`<r ${XI}><s xml:id="s">S</s>F</r>`);
   });
 
-  it('lets the caller wait on the reader while an included document is read', async () => {
+  it('lets the caller await fill() while an included document is read', async () => {
     const reader = factory(FILES, { async: true }).createAsyncStreamReader({ text: INCLUDE, systemId: MAIN });
     let names = '';
     for (let e = reader.next(); e !== EventType.END_DOCUMENT; e = reader.next()) {

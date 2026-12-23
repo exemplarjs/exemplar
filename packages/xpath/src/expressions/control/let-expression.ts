@@ -1,55 +1,24 @@
-import type { XdmItem, XdmValue } from '@exemplarjs/xdm';
-import { type Binding, Expression, readsOfAll } from '@/expressions/expression';
+import type { XdmValue } from '@exemplarjs/xdm';
+import { type Binding, DelegatingExpression, type Expression, readsOfBindings } from '@/expressions/expression';
 import type { Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import type { ItemStream } from '@/runtime/item-streams';
 
 /**
  * `let $a := A, $b := B return body`: each value bound in turn, then the body. Every form is the
  * body's own, asked once the variables are bound.
  */
-export class LetExpression extends Expression {
+export class LetExpression extends DelegatingExpression {
   readonly #bindings: readonly Binding[];
   readonly #body: Expression;
 
   constructor(bindings: readonly Binding[], body: Expression) {
-    super(
-      body.type,
-      readsOfAll(
-        bindings.map((binding) => binding.expression),
-        body.reads
-      )
-    );
+    super(body.type, readsOfBindings(bindings, body));
     this.#bindings = bindings;
     this.#body = body;
   }
 
-  evaluate(context: DynamicContext): XdmValue {
-    return this.#bound(context).evaluate(context);
-  }
-
-  override iterate(context: DynamicContext): ItemStream {
-    return this.#bound(context).iterate(context);
-  }
-
-  override evaluateItem(context: DynamicContext): XdmItem | undefined {
-    return this.#bound(context).evaluateItem(context);
-  }
-
-  override effectiveBooleanValue(context: DynamicContext): boolean {
-    return this.#bound(context).effectiveBooleanValue(context);
-  }
-
-  override count(context: DynamicContext): number {
-    return this.#bound(context).count(context);
-  }
-
-  override evaluateAsString(context: DynamicContext): string | undefined {
-    return this.#bound(context).evaluateAsString(context);
-  }
-
   /** Evaluates each binding's value into its slot, in order, each in scope for those after it; gives the body, to ask next. */
-  #bound(context: DynamicContext): Expression {
+  protected delegateFor(context: DynamicContext): Expression {
     for (const binding of this.#bindings) context.variables[binding.slot] = binding.expression.evaluate(context);
     return this.#body;
   }

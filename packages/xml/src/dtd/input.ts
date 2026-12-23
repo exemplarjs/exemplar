@@ -227,9 +227,9 @@ export class DtdInput {
   }
 
   /** Reports when markup that began in one entity ends in another (the PE nesting constraints). */
-  checkSameEntity(startFrame: Frame, description: string): void {
+  checkSameEntity(startFrame: Frame, construct: string): void {
     if (this.currentFrame() !== startFrame)
-      this.reportInvalid(ErrorCode.VC_PE_NESTING, `${description} must start and end in the same entity`);
+      this.reportInvalid(ErrorCode.VC_PE_NESTING, `${construct} must start and end in the same entity`);
   }
 
   /** Whether declarations read here count as external, which `standalone="yes"` does not count. */
@@ -419,14 +419,14 @@ export class DtdInput {
     return frame.pos + 1 < frame.end && !isWhitespaceChar(next, false);
   }
 
-  /** Reads a name in the current frame; `description` names what is expected, for the error. */
-  readName(description: string): string {
+  /** Reads a name in the current frame; `expected` names what is expected, for the error. */
+  readName(expected: string): string {
     const ascii = this.#readAsciiName();
     if (ascii !== undefined) return ascii;
     const name = this.readToken();
     if (!isXmlName(name)) {
       this.currentFrame().pos -= name.length;
-      this.fail(ErrorCode.WF_DECLARATION, `Expected ${description}`);
+      this.fail(ErrorCode.WF_DECLARATION, `Expected ${expected}`);
     }
     return name;
   }
@@ -453,8 +453,8 @@ export class DtdInput {
   }
 
   /** Reads a name and checks it against Namespaces: a QName when `isQName`, for elements and attributes, and no colon for the others. */
-  readCheckedName(description: string, isQName: boolean): string {
-    const name = this.readName(description);
+  readCheckedName(expected: string, isQName: boolean): string {
+    const name = this.readName(expected);
     this.checkNamespaceName(name, isQName);
     return name;
   }
@@ -490,16 +490,16 @@ export class DtdInput {
    * Reads a quoted literal, which must close in the frame it opened in. Returns its content with
    * line ends normalized, the frame, and where the literal starts, for errors found in it later.
    */
-  readLiteral(description: string): Literal {
+  readLiteral(literalKind: string): Literal {
     const frame = this.currentFrame();
     const quote = this.currentChar();
     if (quote !== DOUBLE_QUOTE && quote !== APOSTROPHE) {
-      this.fail(ErrorCode.WF_DECLARATION, `Expected a quoted ${description}`);
+      this.fail(ErrorCode.WF_DECLARATION, `Expected a quoted ${literalKind}`);
     }
     // eslint-disable-next-line prefer-code-point -- a quote character
     const closingQuote = frame.text.indexOf(String.fromCharCode(quote), frame.pos + 1);
     if (closingQuote === -1 || closingQuote >= frame.end)
-      this.fail(ErrorCode.WF_DECLARATION, `Unterminated ${description}`);
+      this.fail(ErrorCode.WF_DECLARATION, `Unterminated ${literalKind}`);
     const start = frame.pos;
     const value = frame.text.slice(frame.pos + 1, closingQuote);
     frame.pos = closingQuote + 1;
@@ -516,8 +516,8 @@ export class DtdInput {
     // A name without a colon is an NCName, so it passes either way.
     if (!this.#context.namespaceAware || !name.includes(':')) return;
     if (!isQName) this.fail(ErrorCode.NS_COLON, `${name} must not contain a colon`);
-    const parts = splitQName(name);
-    if (parts === undefined || (parts[0] !== '' && !isNcName(parts[1]))) {
+    const qName = splitQName(name);
+    if (qName === undefined || (qName[0] !== '' && !isNcName(qName[1]))) {
       this.fail(ErrorCode.NS_QNAME, `${name} is not a qualified name`);
     }
   }

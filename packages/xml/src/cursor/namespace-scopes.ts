@@ -1,7 +1,7 @@
 import { ErrorCode } from '@/errors/codes';
 import { NamespaceBindings } from '@/namespaces/namespaces';
 import { isNameStartCharBmp, NAME_CLASSES, NameClass } from '@/scan/classes';
-import { holdsAt } from '@/scan/scanner';
+import { matchesAt } from '@/scan/scanner';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
 import { Char, isHighSurrogate } from '@/util/chars';
 import { reservedBindingProblem, UNDECLARING_PROBLEM, XML_NAMESPACE, XMLNS_NAMESPACE } from '@/util/namespaces';
@@ -119,8 +119,8 @@ export class NamespaceScopes {
     // Only a prefix that starts with x can be reserved.
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const startsWithX = tokenizer.buffer.charCodeAt(prefixStart) === LOWER_X;
-    const xmlns = startsWithX && length === XMLNS_LENGTH && holdsAt(tokenizer.buffer, prefixStart, 'xmlns');
-    const xml = startsWithX && length === XML_LENGTH && holdsAt(tokenizer.buffer, prefixStart, 'xml');
+    const xmlns = startsWithX && length === XMLNS_LENGTH && matchesAt(tokenizer.buffer, prefixStart, 'xmlns');
+    const xml = startsWithX && length === XML_LENGTH && matchesAt(tokenizer.buffer, prefixStart, 'xml');
     if (
       xmlns ||
       xml !== attributeValueIs(tokenizer, attributeIndex, normalized, XML_NAMESPACE) ||
@@ -139,7 +139,7 @@ export class NamespaceScopes {
     checkQName(tokenizer, tokenizer.nameStart, tokenizer.nameEnd, tokenizer.nameFirstColon, tokenizer.nameColonCount);
     if (
       tokenizer.nameFirstColon - tokenizer.nameStart === XMLNS_LENGTH &&
-      holdsAt(tokenizer.buffer, tokenizer.nameStart, 'xmlns')
+      matchesAt(tokenizer.buffer, tokenizer.nameStart, 'xmlns')
     ) {
       fail(tokenizer, ErrorCode.NS_RESERVED, 'An element must not have the prefix xmlns', tokenizer.nameStart);
     }
@@ -253,6 +253,6 @@ function attributeValueIs(
   const start = tokenizer.attributeValueStart[attributeIndex] as number;
   return (
     (tokenizer.attributeValueEnd[attributeIndex] as number) - start === uri.length &&
-    holdsAt(tokenizer.buffer, start, uri)
+    matchesAt(tokenizer.buffer, start, uri)
   );
 }

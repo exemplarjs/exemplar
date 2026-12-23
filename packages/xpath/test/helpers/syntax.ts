@@ -8,12 +8,15 @@ export function explicit(text: string): string {
   return printXPath(parseXPath(text));
 }
 
-/** A syntax tree without its spans, and with each literal as its type and value, for comparing trees. */
+/** The keys of a syntax node that say how it is written, not what it means. */
+const LAYOUT_KEYS: ReadonlySet<string> = new Set(['start', 'end', 'inParentheses']);
+
+/** A syntax tree without its spans or parentheses, and with each literal as its type and value, for comparing trees. */
 export function shape(node: unknown): unknown {
   if (node instanceof XdmAtomicValue) return `${node.type.toString()} ${String(node.value)}`;
   if (Array.isArray(node)) return node.map((child) => shape(child));
   if (typeof node !== 'object' || node === null) return node;
-  const entries = Object.entries(node).filter(([key]) => key !== 'start' && key !== 'end');
+  const entries = Object.entries(node).filter(([key]) => !LAYOUT_KEYS.has(key));
   return Object.fromEntries(entries.map(([key, value]) => [key, shape(value)]));
 }
 

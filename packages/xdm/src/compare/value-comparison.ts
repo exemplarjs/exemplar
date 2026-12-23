@@ -87,26 +87,26 @@ export function compareAtomic(
   return notComparable(a.type, b.type);
 }
 
-/** Whether an order, as `compareAtomic` gives it, satisfies a value comparison operator; NaN satisfies only `ne`. */
-export function orderSatisfies(order: number, operator: ComparisonOperator): boolean {
+/** Whether two doubles compare true; NaN equals nothing, itself included. An order compares with 0 as the values it orders do. */
+export function numbersCompare(a: number, b: number, operator: ComparisonOperator): boolean {
   switch (operator) {
     case 'eq': {
-      return order === 0;
+      return a === b;
     }
     case 'ne': {
-      return order !== 0;
+      return a !== b;
     }
     case 'lt': {
-      return order < 0;
+      return a < b;
     }
     case 'le': {
-      return order <= 0;
+      return a <= b;
     }
     case 'gt': {
-      return order > 0;
+      return a > b;
     }
     default: {
-      return order >= 0;
+      return a >= b;
     }
   }
 }
@@ -118,5 +118,5 @@ export function valueCompare(
   operator: ComparisonOperator,
   options: ComparisonOptions = {}
 ): boolean {
-  return orderSatisfies(compareAtomic(a, b, operator !== 'eq' && operator !== 'ne', options), operator);
+  return numbersCompare(compareAtomic(a, b, operator !== 'eq' && operator !== 'ne', options), 0, operator);
 }

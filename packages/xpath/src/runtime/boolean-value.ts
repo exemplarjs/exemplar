@@ -1,9 +1,9 @@
 import { isAtomicValue, isNode, isNumericType, XdmAtomicValue, type XdmItem, type XdmValue, XS } from '@exemplarjs/xdm';
-import { isStringLike, numberAsBoolean } from '@exemplarjs/xdm/internal';
+import { isStringLike, NodeSequence, numberAsBoolean, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 
-const TRUE: XdmValue = [XdmAtomicValue.boolean(true)];
-const FALSE: XdmValue = [XdmAtomicValue.boolean(false)];
+const TRUE: XdmValue = new SingletonSequence(XdmAtomicValue.boolean(true));
+const FALSE: XdmValue = new SingletonSequence(XdmAtomicValue.boolean(false));
 
 /** A boolean as a value, one shared value for each. */
 export function booleanResult(value: boolean): XdmValue {
@@ -22,11 +22,19 @@ export function booleanOf(value: XdmValue): XdmValue {
  */
 export function effectiveBooleanValue(value: XdmValue): boolean {
   if (value.length === 0) return false;
-  const first = value[0] as XdmItem;
-  if (isNode(first)) return true;
-  if (!isAtomicValue(first)) return noBooleanValue('a function item');
-  if (value.length > 1) return noBooleanValue('a sequence of more than one item starting with an atomic value');
-  return atomicTruth(first);
+  // A node sequence starts with a node, so no node need be made.
+  if (value instanceof NodeSequence) return true;
+  const first = value.at(0) as XdmItem;
+  if (value.length > 1 && isAtomicValue(first))
+    return noBooleanValue('a sequence of more than one item starting with an atomic value');
+  return itemTruth(first);
+}
+
+/** The effective boolean value an item gives alone: true for a node, by its value for an atomic value; FORG0006 for a function. */
+export function itemTruth(item: XdmItem): boolean {
+  if (isNode(item)) return true;
+  if (!isAtomicValue(item)) return noBooleanValue('a function item');
+  return atomicTruth(item);
 }
 
 /** The effective boolean value of one atomic value. */
@@ -39,6 +47,6 @@ function atomicTruth(value: XdmAtomicValue): boolean {
 }
 
 /** Raises FORG0006 for a value that has no effective boolean value. */
-function noBooleanValue(what: string): never {
-  return dynamicError(XPathErrorCode.NO_BOOLEAN_VALUE, `There is no effective boolean value of ${what}`);
+function noBooleanValue(actual: string): never {
+  return dynamicError(XPathErrorCode.NO_BOOLEAN_VALUE, `There is no effective boolean value of ${actual}`);
 }

@@ -4,9 +4,9 @@ import { onlyItem, stringArgument, stringResult } from '@/functions/core/values'
 import { booleanOption, optionValue } from '@/functions/options';
 import { sequenceTypeOf } from '@/functions/signatures';
 import { callFunction } from '@/runtime/function-items';
-import { promiseNotAwaited } from '@/runtime/resources';
+import { failNotAwaited } from '@/runtime/resources';
 import { type JsonValue, parseJson, type StringDecoder } from './json-parser.ts';
-import { decodeEscapes, keepEscapes } from './json-strings.ts';
+import { decodeEscapes, escapingDecoder } from './json-strings.ts';
 
 /** The type of the `fallback` option: a function from a string to a string. */
 const FALLBACK_FUNCTION = sequenceTypeOf('function(xs:string) as xs:string');
@@ -21,13 +21,13 @@ function stringDecoder(options: XdmMap): StringDecoder {
   const fallback = optionValue(options, 'fallback', FALLBACK_FUNCTION);
   if (escape && fallback !== undefined)
     return dynamicError(XPathErrorCode.INVALID_OPTION, 'The options escape and fallback cannot be given together');
-  if (escape) return keepEscapes;
-  if (fallback === undefined) return decodeEscapes(undefined);
+  if (escape) return escapingDecoder;
+  if (fallback === undefined) return decodeEscapes();
   const action = onlyItem<XdmFunction>(fallback);
   return decodeEscapes((written) => {
     const result = callFunction(action, [stringResult(written)]);
     if (result instanceof Promise)
-      throw promiseNotAwaited('A fallback function must answer at once, without reading a resource');
+      return failNotAwaited(result, 'A fallback function must answer at once, without reading a resource');
     return stringArgument(result);
   });
 }

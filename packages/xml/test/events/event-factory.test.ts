@@ -58,15 +58,15 @@ describe('XMLEventFactory (StAX XMLEventFactory)', () => {
   });
 
   it('makes attributes by local name, by name, or by prefix, namespace URI and local name, and namespaces', () => {
-    const byName = events.createAttribute(new QName('urn:p', 'x', 'p'), '2');
-    const byParts = events.createAttribute('q', 'urn:q', 'y', '3');
-    expect([byName.toString(), byName.namespaceURI, byName.value, byParts.toString(), byParts.namespaceURI]).toEqual([
-      'p:x',
-      'urn:p',
-      '2',
-      'q:y',
-      'urn:q',
-    ]);
+    const byQName = events.createAttribute(new QName('urn:p', 'x', 'p'), '2');
+    const byStrings = events.createAttribute('q', 'urn:q', 'y', '3');
+    expect([
+      byQName.toString(),
+      byQName.namespaceURI,
+      byQName.value,
+      byStrings.toString(),
+      byStrings.namespaceURI,
+    ]).toEqual(['p:x', 'urn:p', '2', 'q:y', 'urn:q']);
     expect([events.createNamespace('urn:d'), events.createNamespace('p', 'urn:p')]).toEqual([
       { prefix: '', namespaceURI: 'urn:d' },
       { prefix: 'p', namespaceURI: 'urn:p' },

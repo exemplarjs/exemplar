@@ -1,44 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { type TemporalSettings, XPathCompiler } from '@/index';
+import { type TemporalOptions, XPathCompiler } from '@/index';
 import { describeItem, errorCode, evaluate } from '../../helpers/evaluate.ts';
+import { expectOutcomes } from '../../helpers/outcomes.ts';
 
 const compiler = new XPathCompiler();
 
 /** Evaluates an expression with a clock and an implicit timezone, describing each item of its result. */
-function evaluateAt(expression: string, temporal: TemporalSettings): string[] {
+function evaluateAt(expression: string, temporal: TemporalOptions): string[] {
   return compiler
     .compile(expression)
     .evaluate(null, { temporal })
+    .toArray()
     .map((item) => describeItem(item));
 }
 
 /** F&O's examples take the implicit timezone to be -05:00. */
-const MINUS_FIVE_HOURS: TemporalSettings = { implicitTimezone: '-05:00' };
+const MINUS_FIVE_HOURS: TemporalOptions = { implicitTimezone: '-05:00' };
 /** One minute after midnight UTC on a leap day, with milliseconds. */
 const LEAP_DAY_MORNING = new Date('2024-02-29T00:01:02.345Z');
 
 describe('fn:dateTime (F&O §9.3.1)', () => {
   it('joins a date and a time', () => {
-    expect(evaluate('dateTime(xs:date("1999-12-31"), xs:time("12:00:00"))')).toEqual([
-      'xs:dateTime 1999-12-31T12:00:00',
-    ]);
-    expect(evaluate('dateTime(xs:date("1999-12-31"), xs:time("24:00:00"))')).toEqual([
-      'xs:dateTime 1999-12-31T00:00:00',
-    ]);
-    expect(evaluate('dateTime(xs:date("2024-02-29"), xs:time("12:00:00.5"))')).toEqual([
-      'xs:dateTime 2024-02-29T12:00:00.5',
+    expectOutcomes([
+      ['dateTime(xs:date("1999-12-31"), xs:time("12:00:00"))', 'xs:dateTime 1999-12-31T12:00:00'],
+      ['dateTime(xs:date("1999-12-31"), xs:time("24:00:00"))', 'xs:dateTime 1999-12-31T00:00:00'],
+      ['dateTime(xs:date("2024-02-29"), xs:time("12:00:00.5"))', 'xs:dateTime 2024-02-29T12:00:00.5'],
     ]);
   });
 
   it('takes the timezone of either, or of both when they agree', () => {
-    expect(evaluate('dateTime(xs:date("1999-12-31+01:00"), xs:time("12:00:00"))')).toEqual([
-      'xs:dateTime 1999-12-31T12:00:00+01:00',
-    ]);
-    expect(evaluate('dateTime(xs:date("1999-12-31"), xs:time("12:00:00Z"))')).toEqual([
-      'xs:dateTime 1999-12-31T12:00:00Z',
-    ]);
-    expect(evaluate('dateTime(xs:date("1999-12-31Z"), xs:time("12:00:00+00:00"))')).toEqual([
-      'xs:dateTime 1999-12-31T12:00:00Z',
+    expectOutcomes([
+      ['dateTime(xs:date("1999-12-31+01:00"), xs:time("12:00:00"))', 'xs:dateTime 1999-12-31T12:00:00+01:00'],
+      ['dateTime(xs:date("1999-12-31"), xs:time("12:00:00Z"))', 'xs:dateTime 1999-12-31T12:00:00Z'],
+      ['dateTime(xs:date("1999-12-31Z"), xs:time("12:00:00+00:00"))', 'xs:dateTime 1999-12-31T12:00:00Z'],
     ]);
   });
 

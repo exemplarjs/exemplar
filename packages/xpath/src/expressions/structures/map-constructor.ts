@@ -1,9 +1,10 @@
 import { type MapEntry, type XdmAtomicValue, XdmMap, type XdmValue } from '@exemplarjs/xdm';
-import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
+import { dynamicError, errorAt, XPathErrorCode } from '@/api/xpath-exception';
 import { Expression, readsOfAll } from '@/expressions/expression';
 import { atomizeOptional } from '@/runtime/atomization';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { ONE_ITEM } from '@/types/static-type';
+import { StaticTypes } from '@/types/static-type';
 
 /** One `key: value` of a map constructor. */
 export interface MapEntryExpressions {
@@ -27,14 +28,18 @@ export class MapConstructor extends Expression {
   readonly #entries: readonly MapEntryExpressions[];
 
   constructor(entries: readonly MapEntryExpressions[]) {
-    super(ONE_ITEM, readsOfAll(entries.flatMap((entry) => [entry.key, entry.value])));
+    super(StaticTypes.ONE_MAP_OR_ARRAY, readsOfAll(entries.flatMap((entry) => [entry.key, entry.value])));
     this.#entries = entries;
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    const entries = this.#entries.map(
-      (entry) => [mapKey(entry.key.evaluate(context)), entry.value.evaluate(context)] as const
-    );
-    return [XdmMap.of(entries, duplicateKey)];
+    try {
+      const entries = this.#entries.map(
+        (entry) => [mapKey(entry.key.evaluate(context)), entry.value.evaluate(context)] as const
+      );
+      return new SingletonSequence(XdmMap.of(entries, duplicateKey));
+    } catch (error) {
+      throw errorAt(error, this.start);
+    }
   }
 }

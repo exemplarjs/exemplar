@@ -34,7 +34,7 @@ describe('topOverlay (XInclude §4.5.5, §4.5.6)', () => {
       false
     );
     expect(overlay).toEqual({
-      kept: [1],
+      retained: [1],
       added: [{ name: 'xml:base', localName: 'base', prefix: 'xml', namespaceURI: XML_NS, value: 'x/' }],
       declarations: [],
     });
@@ -80,7 +80,7 @@ describe('topOverlay (XInclude §4.5.5, §4.5.6)', () => {
   it('makes no fix-ups when none are asked for, as at the top of a fallback', () => {
     const inScope = scope('file:///doc/x/a.xml', 'fr', { p: 'urn:p' });
     expect(topOverlay(startTag('<a/>'), inScope, scope(BASE, 'en'), NO_FIXUPS, false)).toEqual({
-      kept: [],
+      retained: [],
       added: [],
       declarations: [['p', 'urn:p']],
     });
@@ -89,6 +89,6 @@ describe('topOverlay (XInclude §4.5.5, §4.5.6)', () => {
 
 describe('endTagOverlay', () => {
   it('has no attributes, and the declarations added to the start tag', () => {
-    expect(endTagOverlay([['p', 'urn:p']])).toEqual({ kept: [], added: [], declarations: [['p', 'urn:p']] });
+    expect(endTagOverlay([['p', 'urn:p']])).toEqual({ retained: [], added: [], declarations: [['p', 'urn:p']] });
   });
 });

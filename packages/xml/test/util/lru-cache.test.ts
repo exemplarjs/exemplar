@@ -31,6 +31,31 @@ describe('LruCache', () => {
     expect(computed).toEqual(['a', 'b', 'c', 'b']);
   });
 
+  it('keeps the order of use when the first, a middle or the last entry is used again', () => {
+    for (const [used, dropped] of [
+      ['a', 'b'],
+      ['b', 'a'],
+      ['c', 'a'],
+    ] as const) {
+      const { computed, of } = lengths(3);
+      for (const text of ['a', 'b', 'c', used, 'd']) of(text);
+      // Every entry but the dropped one is still held.
+      for (const text of ['a', 'b', 'c', 'd'].filter((each) => each !== dropped)) of(text);
+      expect(computed).toEqual(['a', 'b', 'c', 'd']);
+      of(dropped);
+      expect(computed).toEqual(['a', 'b', 'c', 'd', dropped]);
+    }
+  });
+
+  it('drops entries in the order of use, one for each new key', () => {
+    const { computed, of } = lengths(3);
+    for (const text of ['a', 'b', 'c', 'a', 'd', 'e', 'a']) of(text);
+    expect(computed).toEqual(['a', 'b', 'c', 'd', 'e']);
+    // Held, the least recently used first: d, e, a.
+    for (const text of ['f', 'e', 'a', 'd']) of(text);
+    expect(computed).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'd']);
+  });
+
   it('holds a value of undefined like any other, and no error', () => {
     const cache = new LruCache<string, string | undefined>(2);
     let computed = 0;
@@ -57,6 +82,26 @@ describe('LruCache', () => {
     expect(nested).toBe('inside');
     expect(cache.computeIfAbsent('inner', () => 'again')).toBe('in');
     expect(cache.computeIfAbsent('outer', () => 'again')).toBe('inside');
+  });
+
+  it('holds one entry for a key its own computation added', () => {
+    const cache = new LruCache<string, string>(2);
+    expect(cache.computeIfAbsent('a', () => `${cache.computeIfAbsent('a', () => 'inner')} outer`)).toBe('inner outer');
+    expect(cache.computeIfAbsent('a', () => 'again')).toBe('inner outer');
+    cache.computeIfAbsent('b', () => 'b');
+    cache.computeIfAbsent('c', () => 'c');
+    expect(cache.computeIfAbsent('b', () => 'again')).toBe('b');
+    expect(cache.computeIfAbsent('a', () => 'again')).toBe('again');
+  });
+
+  it('counts an entry its own computation added as used last, after others the computation used', () => {
+    const cache = new LruCache<string, string>(2);
+    cache.computeIfAbsent('a', () => {
+      cache.computeIfAbsent('a', () => 'inner');
+      return cache.computeIfAbsent('b', () => 'b');
+    });
+    cache.computeIfAbsent('c', () => 'c');
+    expect(cache.computeIfAbsent('a', () => 'again')).toBe('b');
   });
 
   it('takes keys of any kind', () => {

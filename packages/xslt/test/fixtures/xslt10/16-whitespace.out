@@ -1,0 +1,3 @@
+<out><title>Notes on   whitespace  and text</title><normalized>Notes on whitespace and text</normalized><children>4</children><para length="44" normalized="The quick brown fox jumps over the lazy dog."/><para length="22" normalized="Le renard brun rapide."/><para length="33" normalized="Leading and trailing spaces"/><para length="27" normalized="Tabs and newlines are here."/><code>  if (a &lt; b) {
+    return "x";
+  }</code>  kept  <gap/><gap>   </gap></out>

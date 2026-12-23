@@ -1,49 +1,17 @@
-import {
-  CODE_UNIT_HEX_DIGITS,
-  codePointOf,
-  isChar,
-  isHighSurrogate,
-  isLowSurrogate,
-  Radix,
-  SURROGATE_PAIR_LENGTH,
-  upperHex,
-} from '@exemplarjs/xml/internal';
+import { CODE_UNIT_HEX_DIGITS, isChar, upperHex } from '@exemplarjs/xml/internal';
 import type { StringDecoder } from './json-parser.ts';
 
-/** The characters the one-letter escapes stand for. */
+/** The one-letter escapes, by the characters they are written for. */
 const SHORT_ESCAPES: Readonly<Record<string, string>> = {
-  '"': '"',
-  '\\': '\\',
-  '/': '/',
-  b: '\b',
-  f: '\f',
-  n: '\n',
-  r: '\r',
-  t: '\t',
+  '"': String.raw`\"`,
+  '\\': String.raw`\\`,
+  '/': String.raw`\/`,
+  '\b': String.raw`\b`,
+  '\f': String.raw`\f`,
+  '\n': String.raw`\n`,
+  '\r': String.raw`\r`,
+  '\t': String.raw`\t`,
 };
-
-/** The one-letter escapes characters are written with: each short escape the other way round. */
-const WRITTEN_ESCAPES: Readonly<Record<string, string>> = Object.fromEntries(
-  Object.entries(SHORT_ESCAPES).map(([letter, character]) => [character, `\\${letter}`])
-);
-
-/** The start of a `\uXXXX` escape, the length of one and of a surrogate pair of them, and of a one-letter escape. */
-const UNICODE_ESCAPE_PREFIX = String.raw`\u`;
-const UNICODE_ESCAPE_LENGTH = UNICODE_ESCAPE_PREFIX.length + CODE_UNIT_HEX_DIGITS;
-const PAIRED_ESCAPE_LENGTH = SURROGATE_PAIR_LENGTH * UNICODE_ESCAPE_LENGTH;
-const SHORT_ESCAPE_LENGTH = 2;
-
-/** The characters `escape: true` writes as escapes besides those XML cannot hold: backslashes and the C0 and C1 controls. */
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const SPECIAL = /[\\\u0000-\u001F\u007F-\u009F]/;
-/** What a string must hold for decoding to change it: a backslash, a surrogate, or U+FFFE or U+FFFF, which XML cannot hold. */
-const DECODED = /[\\\uD800-\uDFFF\uFFFE\uFFFF]/;
-
-/** One character of a JSON string, decoded: its code point, and the text it was written with. */
-interface DecodedCharacter {
-  readonly codePoint: number;
-  readonly written: string;
-}
 
 /** A JSON escape after its backslash, as regular expression source: a one-letter escape or `uXXXX`. */
 export const ESCAPE_BODY = String.raw`(?:["\\/bfnrt]|u[\dA-Fa-f]{4})`;
@@ -52,6 +20,19 @@ export const ESCAPED_CHARACTERS = String.raw`"/\u0000-\u001F\u007F-\u009F`;
 
 /** The characters written as escapes in a string that holds none: backslashes and the escaped characters. */
 const NEEDS_ESCAPE = new RegExp(String.raw`[\\${ESCAPED_CHARACTERS}]`, 'g');
+
+/**
+ * What decoding looks at in a string's raw content, as it is written: an escape, a surrogate pair's two as one, and any
+ * control, lone surrogate or U+FFFE or U+FFFF; every other character stands for itself.
+ */
+const ESCAPE_OR_SPECIAL = new RegExp(
+  String.raw`\\u[Dd][89ABab][\dA-Fa-f]{2}\\u[Dd][C-Fc-f][\dA-Fa-f]{2}|\\${ESCAPE_BODY}|` +
+    String.raw`[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF\uFFFE\uFFFF]`,
+  'gu'
+);
+/** The characters `escape: true` writes as escapes besides those XML cannot hold: backslashes and the C0 and C1 controls. */
+// oxlint-disable-next-line no-control-regex -- finding control characters is the point
+const BACKSLASH_OR_CONTROL = /[\\\u0000-\u001F\u007F-\u009F]/;
 
 /** The string each level of indented output is indented with, in JSON and XML alike. */
 export const INDENT = '  ';
@@ -78,43 +59,22 @@ export function joinedJSON(members: readonly string[], open: string, close: stri
 /** A character as JSON writes it escaped: by its one-letter escape when it has one, else as `\uXXXX`, in capitals. */
 export function escapeCharacter(character: string): string {
   const codePoint = character.codePointAt(0) as number;
-  return WRITTEN_ESCAPES[character] ?? UNICODE_ESCAPE_PREFIX + upperHex(codePoint, CODE_UNIT_HEX_DIGITS);
+  return SHORT_ESCAPES[character] ?? String.raw`\u${upperHex(codePoint, CODE_UNIT_HEX_DIGITS)}`;
 }
 
-/** The code unit a `\uXXXX` escape at an offset gives, or undefined when there is none there. */
-function unicodeEscapeAt(raw: string, offset: number): number | undefined {
-  if (!raw.startsWith(UNICODE_ESCAPE_PREFIX, offset)) return undefined;
-  const digits = raw.slice(offset + UNICODE_ESCAPE_PREFIX.length, offset + UNICODE_ESCAPE_LENGTH);
-  return Number.parseInt(digits, Radix.HEXADECIMAL);
+/** Whether raw content that decoding looks at is written as an escape. */
+function isEscape(written: string): boolean {
+  return written.startsWith('\\');
 }
 
-/** The character at an offset of a string's raw content: an escape decoded, a surrogate pair as one, a lone surrogate on its own. */
-function characterAt(raw: string, offset: number): DecodedCharacter {
-  const unit = unicodeEscapeAt(raw, offset);
-  if (unit !== undefined) {
-    const low = isHighSurrogate(unit) ? unicodeEscapeAt(raw, offset + UNICODE_ESCAPE_LENGTH) : undefined;
-    const paired = low !== undefined && isLowSurrogate(low);
-    const writtenLength = paired ? PAIRED_ESCAPE_LENGTH : UNICODE_ESCAPE_LENGTH;
-    const written = raw.slice(offset, offset + writtenLength);
-    return { codePoint: paired ? codePointOf(unit, low) : unit, written };
-  }
-  if (raw.charAt(offset) === '\\') {
-    const decoded = SHORT_ESCAPES[raw.charAt(offset + 1)] as string;
-    return { codePoint: decoded.codePointAt(0) as number, written: raw.slice(offset, offset + SHORT_ESCAPE_LENGTH) };
-  }
-  const codePoint = raw.codePointAt(offset) as number;
-  return { codePoint, written: String.fromCodePoint(codePoint) };
+/** The character that raw content decoding looks at stands for: an escape decoded, a surrogate pair as one character. */
+function unescapeCharacter(written: string): string {
+  return isEscape(written) ? (JSON.parse(`"${written}"`) as string) : written;
 }
 
-/** The characters of a string's raw content, escapes decoded. */
-function decodeCharacters(raw: string): DecodedCharacter[] {
-  const characters: DecodedCharacter[] = [];
-  for (let offset = 0; offset < raw.length;) {
-    const character = characterAt(raw, offset);
-    characters.push(character);
-    offset += character.written.length;
-  }
-  return characters;
+/** Whether XML can hold a character. */
+function isAllowedInXML(character: string): boolean {
+  return isChar(character.codePointAt(0) as number, false);
 }
 
 /**
@@ -122,31 +82,21 @@ function decodeCharacters(raw: string): DecodedCharacter[] {
  * the controls with one-letter escapes as those, and the other controls and any character XML
  * cannot hold as `\uXXXX`; every other character, escaped or not, as itself.
  */
-export const keepEscapes: StringDecoder = (raw) => {
-  if (!SPECIAL.test(raw) && !DECODED.test(raw)) return raw;
-  let text = '';
-  for (const { codePoint } of decodeCharacters(raw)) {
-    const character = String.fromCodePoint(codePoint);
-    const escapes = SPECIAL.test(character) || !isChar(codePoint, false);
-    text += escapes ? escapeCharacter(character) : character;
-  }
-  return text;
-};
+export const escapingDecoder: StringDecoder = (raw) =>
+  raw.replaceAll(ESCAPE_OR_SPECIAL, (written) => {
+    const character = unescapeCharacter(written);
+    return BACKSLASH_OR_CONTROL.test(character) || !isAllowedInXML(character) ? escapeCharacter(character) : character;
+  });
 
 /**
  * The decoder for `escape: false`: escapes are decoded, and a character XML cannot hold, escaped
  * or not, is replaced by what `fallback` gives for its escape, or by U+FFFD.
  */
-export function decodeEscapes(fallback: ((written: string) => string) | undefined): StringDecoder {
-  return (raw) => {
-    if (!DECODED.test(raw)) return raw;
-    let text = '';
-    for (const { codePoint, written } of decodeCharacters(raw)) {
-      const character = String.fromCodePoint(codePoint);
-      if (isChar(codePoint, false)) text += character;
-      else if (fallback === undefined) text += '\uFFFD';
-      else text += fallback(written.startsWith('\\') ? written : escapeCharacter(character));
-    }
-    return text;
-  };
+export function decodeEscapes(fallback: (written: string) => string = () => '\uFFFD'): StringDecoder {
+  return (raw) =>
+    raw.replaceAll(ESCAPE_OR_SPECIAL, (written) => {
+      const character = unescapeCharacter(written);
+      if (isAllowedInXML(character)) return character;
+      return fallback(isEscape(written) ? written : escapeCharacter(character));
+    });
 }

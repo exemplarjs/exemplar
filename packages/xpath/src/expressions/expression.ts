@@ -1,18 +1,26 @@
-import type { XdmAtomicValue, XdmItem, XdmValue } from '@exemplarjs/xdm';
+import { NodeKind, type XdmAtomicValue, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
 import { toDouble } from '@exemplarjs/xdm/internal';
 import type { QName } from '@exemplarjs/xml';
 import type { Awaitable } from '@/runtime/awaitable';
 import { effectiveBooleanValue } from '@/runtime/boolean-value';
 import type { DynamicContext, FocusReads } from '@/runtime/dynamic-context';
-import { ArrayStream, type ItemStream } from '@/runtime/item-streams';
-import { stringValueOf } from '@/runtime/plain-values';
-import { exactInteger } from '@/runtime/plain-values';
+import { countItems, type ItemStream } from '@/runtime/item-streams';
+import { streamOf } from '@/runtime/node-streams';
+import { exactInteger, stringValueOf, stringValuesOf } from '@/runtime/plain-values';
 import type { StaticType } from '@/types/static-type';
+
+const { ATTRIBUTE } = NodeKind;
 
 /** A variable bound by `for`, `let` or a quantifier: the expression it takes its items or its value from, and its slot. */
 export interface Binding {
   readonly expression: Expression;
   readonly slot: number;
+}
+
+/** Where an expression's items can be written as they are made, as the output of an instruction takes them. */
+export interface ItemSink {
+  /** Adds the items of a value. */
+  append(value: XdmValue): void;
 }
 
 /** What expressions read of the focus between them, with what is read besides; undefined stands for an expression that is absent. */
@@ -22,8 +30,13 @@ export function readsOfAll(expressions: readonly (Expression | undefined)[], bes
   return reads;
 }
 
+/** What bindings' expressions and a body read of the focus between them. */
+export function readsOfBindings(bindings: readonly Binding[], body: Expression): FocusReads {
+  return readsOfAll([...bindings.map((binding) => binding.expression), body]);
+}
+
 /**
- * A compiled expression: what the `Builder` makes of a syntax node, one subclass for each kind of
+ * A compiled expression: what `build` makes of a syntax node, one subclass for each kind of
  * expression. It holds what the compiler knows of the expression, and a method for each form its
  * result can be asked for in.
  *
@@ -48,9 +61,11 @@ export abstract class Expression {
   readonly reads: FocusReads;
   /**
    * Whether it may wait for a resource, and so is asked by `evaluateAsync` in an evaluation that
-   * waits. The `Builder` sets it, once it has built the expression and its parts.
+   * waits. `build` sets it, once it has built the expression and its parts.
    */
   isAsync = false;
+  /** Where it starts in the text it was built from, at which a run-time error raised in it is located. */
+  start: number | undefined = undefined;
 
   constructor(type: StaticType, reads: FocusReads) {
     this.type = type;
@@ -62,12 +77,17 @@ export abstract class Expression {
 
   /** The items one at a time, as far as the caller reads. */
   iterate(context: DynamicContext): ItemStream {
-    return new ArrayStream(this.evaluate(context));
+    return streamOf(this.evaluate(context));
   }
 
   /** The first item, which is the only one for an expression of at most one; undefined for none. */
   evaluateItem(context: DynamicContext): XdmItem | undefined {
-    return this.evaluate(context)[0];
+    return this.evaluate(context).at(0);
+  }
+
+  /** The item at a position counted from 1; undefined for none. */
+  itemAt(context: DynamicContext, position: number): XdmItem | undefined {
+    return this.evaluate(context).at(position - 1);
   }
 
   /** The effective boolean value. */
@@ -88,14 +108,15 @@ export abstract class Expression {
 
   /** The string value of every item, not boxed. */
   evaluateAsStrings(context: DynamicContext): string[] {
-    return this.evaluate(context).map((item) => stringValueOf(item));
+    return stringValuesOf(this.evaluate(context));
   }
 
   /** Every item as a plain number, for integers that numbers hold exactly; undefined when an item is not one. */
   evaluateAsIntegers(context: DynamicContext): number[] | undefined {
+    const value = this.evaluate(context);
     const integers: number[] = [];
-    for (const item of this.evaluate(context)) {
-      const integer = exactInteger(item);
+    for (let position = 0; position < value.length; position++) {
+      const integer = exactInteger(value.at(position) as XdmItem);
       if (integer === undefined) return undefined;
       integers.push(integer);
     }
@@ -105,6 +126,16 @@ export abstract class Expression {
   /** The value, or a promise of it while a resource it needs has yet to arrive. */
   evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
     return this.evaluate(context);
+  }
+
+  /** Whether `writeTo` writes items to the sink as they are made, rather than adding the value. */
+  get pushesItems(): boolean {
+    return false;
+  }
+
+  /** Adds the items to a sink; one that constructs nodes may write them there as it makes them. */
+  writeTo(context: DynamicContext, sink: ItemSink): void {
+    sink.append(this.evaluate(context));
   }
 
   /** The first item as a plain number, when it is an integer that a number holds exactly; undefined otherwise or for none. */
@@ -130,5 +161,88 @@ export abstract class Expression {
    */
   nameTest(_context: DynamicContext): ((name: QName) => boolean) | undefined {
     return undefined;
+  }
+}
+
+/** An expression of one operand, which reads what the operand reads, as `a cast as T` and `-a` do. */
+export abstract class SingleOperandExpression extends Expression {
+  protected readonly operand: Expression;
+
+  constructor(type: StaticType, operand: Expression) {
+    super(type, operand.reads);
+    this.operand = operand;
+  }
+}
+
+/** An expression of two operands, as `a + b` and `a eq b` are. */
+export abstract class BinaryExpression extends Expression {
+  protected readonly left: Expression;
+  protected readonly right: Expression;
+
+  /** An expression of `type` that reads what either operand reads, unless told otherwise. */
+  constructor(type: StaticType, left: Expression, right: Expression, reads = left.reads | right.reads) {
+    super(type, reads);
+    this.left = left;
+    this.right = right;
+  }
+}
+
+/** An expression whose items are read as a stream, as a step's and a path's are, so that they are counted with none made. */
+export abstract class StreamedExpression extends Expression {
+  override count(context: DynamicContext): number {
+    return countItems(this.iterate(context));
+  }
+
+  /** The item at a position counted from 1, reading the items no further; undefined for none. */
+  override itemAt(context: DynamicContext, position: number): XdmItem | undefined {
+    const items = this.iterate(context);
+    return countItems(items, position - 1) < position - 1 ? undefined : items.next();
+  }
+}
+
+/** An expression whose every form is that of another expression it picks as it runs, as `if` picks a branch. */
+export abstract class DelegatingExpression extends Expression {
+  /** The expression to ask in a context, once whatever it needs first is done. */
+  protected abstract delegateFor(context: DynamicContext): Expression;
+
+  evaluate(context: DynamicContext): XdmValue {
+    return this.delegateFor(context).evaluate(context);
+  }
+
+  override iterate(context: DynamicContext): ItemStream {
+    return this.delegateFor(context).iterate(context);
+  }
+
+  override evaluateItem(context: DynamicContext): XdmItem | undefined {
+    return this.delegateFor(context).evaluateItem(context);
+  }
+
+  override itemAt(context: DynamicContext, position: number): XdmItem | undefined {
+    return this.delegateFor(context).itemAt(context, position);
+  }
+
+  override effectiveBooleanValue(context: DynamicContext): boolean {
+    return this.delegateFor(context).effectiveBooleanValue(context);
+  }
+
+  override count(context: DynamicContext): number {
+    return this.delegateFor(context).count(context);
+  }
+
+  override evaluateAsString(context: DynamicContext): string | undefined {
+    return this.delegateFor(context).evaluateAsString(context);
+  }
+
+  /**
+   * So where all it gives is nodes of one kind but attributes. Asking what it may pick instead could lead through
+   * every function of a stylesheet.
+   */
+  override get pushesItems(): boolean {
+    const { nodeKind } = this.type;
+    return nodeKind !== undefined && nodeKind !== ATTRIBUTE;
+  }
+
+  override writeTo(context: DynamicContext, sink: ItemSink): void {
+    this.delegateFor(context).writeTo(context, sink);
   }
 }

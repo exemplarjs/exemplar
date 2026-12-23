@@ -1,6 +1,7 @@
 import { HEX_DIGITS_PER_BYTE } from '@/util/bytes';
 import { Char, isSurrogate } from '@/util/chars';
 import { upperHex } from '@/util/numbers';
+import { absoluteURI, SCHEME, splitAt } from '@/util/uri-resolution';
 
 /** The percent-escape of each ASCII character. */
 const ASCII_ESCAPES = Array.from({ length: Char.NON_ASCII }, (_, code) => `%${upperHex(code, HEX_DIGITS_PER_BYTE)}`);
@@ -40,17 +41,45 @@ export function escapeURI(uri: string): string {
 
 /** Whether a URI reference is absolute, starting with a scheme such as `http:`. */
 export function hasScheme(uri: string): boolean {
-  return /^[A-Za-z][\d+.A-Za-z-]*:/.test(uri);
+  return SCHEME.test(uri);
 }
 
-/** Resolves a URI against a base URI; undefined when there is no URI, or it can't be made absolute. */
+/** The schemes the URL parser treats as special, whose URIs never have an opaque path. */
+const SPECIAL_SCHEMES: ReadonlySet<string> = new Set(['file', 'ftp', 'http', 'https', 'ws', 'wss']);
+
+/** A scheme and its colon with no `/` after it, as a URI with an opaque path starts. */
+const OPAQUE_PATH_START = /^([A-Za-z][A-Za-z0-9+.-]*):(?!\/)/;
+
+/** Whether a URI has an opaque path, such as `urn:x`: a scheme that is not special, and no `/` after its colon. */
+function hasOpaquePath(uri: string): boolean {
+  const scheme = OPAQUE_PATH_START.exec(uri)?.[1];
+  return scheme !== undefined && !SPECIAL_SCHEMES.has(scheme.toLowerCase());
+}
+
+/**
+ * Resolves a URI against a base URI; undefined when there is no URI, or it can't be made absolute. A relative URI
+ * against a base with an opaque path is resolved as RFC 3986 §5.2 gives, which the URL parser does not do.
+ */
 export function resolveURI(uri: string | undefined, baseURI: string | undefined): string | undefined {
   if (uri === undefined) return undefined;
+  if (baseURI !== undefined && !hasScheme(uri) && hasOpaquePath(baseURI)) {
+    // Against the base without its fragment (RFC 3986 §5.1), escaped as the URL parser escapes.
+    const resolved = absoluteURI(uri, splitFragment(baseURI)[0]);
+    return resolved === undefined ? undefined : escapeURI(resolved);
+  }
   try {
     return new URL(uri, baseURI).href;
   } catch {
     return undefined;
   }
+}
+
+/** A hierarchical base that any relative reference resolves against, for checking a reference on its own. */
+const HIERARCHICAL_BASE_URI = 'https://example.invalid/';
+
+/** Whether text is a URI reference, absolute or relative, that the URL parser can read. */
+export function isURIReference(text: string): boolean {
+  return resolveURI(text, HIERARCHICAL_BASE_URI) !== undefined;
 }
 
 /**
@@ -69,6 +98,21 @@ export function resolveTargetURI(reference: string, baseURI: string | undefined)
 /** The target URI of a reference once escaped as XML Base says, or the reference as written when it has none. */
 export function resolveEscapedTargetURI(reference: string, baseURI: string | undefined): string {
   return escapeAndResolveURI(reference, baseURI) ?? reference;
+}
+
+/** A URI reference split at its first `#`: what comes before, and its fragment identifier, undefined when it has none. */
+export function splitFragment(uri: string): [string, string | undefined] {
+  return splitAt(uri, '#');
+}
+
+/** The ID a bare-name fragment identifier names, its percent-escapes decoded (RFC 3986 §2.1); undefined for a broken escape. */
+export function fragmentId(fragment: string): string | undefined {
+  if (!fragment.includes('%')) return fragment;
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return undefined;
+  }
 }
 
 /** The scheme of an absolute URI, lower-cased, such as `https`, as access lists name it; `''` for a URI without one. */

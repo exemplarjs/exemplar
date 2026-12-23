@@ -70,7 +70,7 @@ function serializeText(value: string, attribute: boolean, seed: number): string 
   return out;
 }
 
-/** Writes a modelled node as XML. */
+/** Writes a modeled node as XML. */
 function serialize(n: Node, seed: number): string {
   switch (n.kind) {
     case 'element': {

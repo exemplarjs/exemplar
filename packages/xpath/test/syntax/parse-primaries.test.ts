@@ -23,8 +23,10 @@ describe('literals', () => {
 });
 
 describe('parentheses', () => {
-  it('give one expression in parentheses as that expression', () => {
+  it('give one expression in parentheses as that expression, marked as in parentheses', () => {
     expect(shape(parseXPath('((1))'))).toEqual(shape(parseXPath('1')));
+    expect(parseXPath('((1))').inParentheses).toBe(true);
+    expect(parseXPath('1').inParentheses).toBeUndefined();
   });
 
   it('give `()` and `(a, b)` as sequences spanning the parentheses', () => {
@@ -38,7 +40,7 @@ describe('function calls and references', () => {
   it('read calls with arguments and placeholders', () => {
     expect(explicit('f()')).toBe('f()');
     expect(explicit('fn:concat(?, "a", ?)')).toBe('fn:concat(?, "a", ?)');
-    expect(explicit('f(?a)')).toBe('f(?("a"))');
+    expect(explicit('f(?a)')).toBe('f(.?("a"))');
     expect(explicit('Q{u}f(1)')).toBe('Q{u}f(1)');
   });
 
@@ -117,10 +119,10 @@ describe('postfix expressions', () => {
     expect(explicit('$f(1)[2]?a?1?(3)?*')).toBe('$f(1)[2]?("a")?(1)?(3)?*');
   });
 
-  it('read unary lookups', () => {
-    expect(explicit('?a')).toBe('?("a")');
-    expect(explicit('?*')).toBe('?*');
-    expect(explicit('?()')).toBe('?(())');
+  it('read unary lookups as lookups in the context item', () => {
+    expect(explicit('?a')).toBe('.?("a")');
+    expect(explicit('?*')).toBe('.?*');
+    expect(explicit('?()')).toBe('.?(())');
     expect(parseErrorOf('$m?p:a')?.message).toBe(
       'XPST0003: Expected a key after "?", but found "p:a" at line 1, column 4'
     );

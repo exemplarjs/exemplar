@@ -96,6 +96,12 @@ describe('compareCalendars', () => {
       codeOf(() => compareCalendars(calendar('2024', 'gYear'), calendar('2024-01', 'gYearMonth'), false, UTC))
     ).toBe('XPTY0004');
   });
+
+  it('says values of different types cannot be compared, even when an order was asked for', () => {
+    expect(() =>
+      compareCalendars(calendar('2024-01-01', 'date'), calendar('2024-01-01T00:00:00', 'dateTime'), true, UTC)
+    ).toThrow(/cannot be compared/);
+  });
 });
 
 describe('compareDurations', () => {
@@ -166,12 +172,4 @@ test.prop([instant, instant])('orders dates and times as JavaScript orders their
   expect(Math.sign(order)).toBe(Math.sign(a.milliseconds - b.milliseconds));
   const milliseconds = timelineSeconds(first, UTC).multiply(Decimal.of(1000n));
   expect(milliseconds.toString()).toBe(String(a.milliseconds));
-});
-
-describe('compareCalendars, found in review', () => {
-  it('says values of different types cannot be compared, even when an order was asked for', () => {
-    expect(() =>
-      compareCalendars(calendar('2024-01-01', 'date'), calendar('2024-01-01T00:00:00', 'dateTime'), true, UTC)
-    ).toThrow(/cannot be compared/);
-  });
 });

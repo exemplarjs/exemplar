@@ -329,6 +329,13 @@ describe('Document.adoptNode (DOM Level 3)', () => {
     expect(source.documentElement?.hasChildNodes()).toBe(false);
   });
 
+  it("adopts an element with more attributes than the engine's argument limit", () => {
+    const attributes = Array.from({ length: 200_000 }, (_, index) => `a${index}=""`).join(' ');
+    const e = build(`<e ${attributes}/>`, { limits: { attributesPerElement: 200_000 } }).documentElement as Element;
+    newDocument().adoptNode(e);
+    expect(e.attributes.length).toBe(200_000);
+  });
+
   it('drops defaulted attributes and gives the defaults of the document it joins', () => {
     const source = build('<!DOCTYPE e [<!ATTLIST e old CDATA "o">]><e/>');
     const target = build('<!DOCTYPE e [<!ATTLIST e new CDATA "n">]><e/>');

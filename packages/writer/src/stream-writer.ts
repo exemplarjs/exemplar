@@ -12,7 +12,7 @@ import {
 } from '@exemplarjs/xml/internal';
 import { ContextNode } from './context-node.ts';
 import { ElementLists } from './element-lists.ts';
-import type { Encoder } from './encoders.ts';
+import { type Encoder, encoderFor } from './encoders.ts';
 import { WriterError } from './error.ts';
 import {
   CDATA_BRACKETS_LENGTH,
@@ -23,11 +23,12 @@ import {
   escaper,
   mapCharacters,
   quotedLiteral,
+  xmlDeclaration,
 } from './escape.ts';
 import { qualifiedName } from './names.ts';
 import { NamespaceBindings } from './namespaces.ts';
 import { type WritableNode, writeNode } from './node.ts';
-import type { ResolvedOutputOptions } from './options.ts';
+import { type OutputOptions, type ResolvedOutputOptions, resolveOutputOptions } from './options.ts';
 import { Output } from './output.ts';
 import { type CopiedReader, copyReader, copyReaderAsync } from './reader-copy.ts';
 import type { ByteSink, Sink } from './sinks.ts';
@@ -40,6 +41,24 @@ type ElementKind = 'with content' | 'empty';
 
 /** The entities every document declares (§4.6). */
 const PREDEFINED_ENTITY_NAMES = new Set(['amp', 'lt', 'gt', 'apos', 'quot']);
+
+/** Turns a new writer into one for a serialization, assigned by the class as it loads. */
+let enableSerialization: (writer: StreamWriter) => void;
+
+/**
+ * Creates a writer for the XML output method of XSLT and XQuery Serialization. Its output may hold several elements
+ * and text at the top, so of the well-formedness checks only the one for characters is made; and DELETE, the C1
+ * controls and LS are written as references in XML 1.0 too (Serialization 3.1 §5).
+ */
+export function createSerializationWriter(
+  sink: Sink | ByteSink,
+  options: Omit<OutputOptions, 'checkWellFormedness'>
+): StreamWriter {
+  const resolved = resolveOutputOptions({ ...options, checkWellFormedness: false });
+  const writer = new StreamWriter(sink, resolved, encoderFor(resolved.encoding));
+  enableSerialization(writer);
+  return writer;
+}
 
 /**
  * A writer of XML, following StAX's `XMLStreamWriter`: each call writes the next piece of the
@@ -67,6 +86,8 @@ export class StreamWriter {
   readonly #options: ResolvedOutputOptions;
   readonly #encoder: Encoder;
   readonly #checksWellFormedness: boolean;
+  /** Whether the output is a serialization, as `createSerializationWriter` describes. */
+  #isSerialization = false;
   readonly #namespaceAware: boolean;
   /** Repairing mode, which only a namespace-aware writer has. */
   readonly #isRepairing: boolean;
@@ -100,6 +121,13 @@ export class StreamWriter {
   /** The names found to be XML names without colons, as a document repeats its names. */
   readonly #ncNameCache = new NameCache();
 
+  static {
+    enableSerialization = (writer) => {
+      writer.#isSerialization = true;
+      writer.#escaper = writer.#escaperFor(writer.#options.version);
+    };
+  }
+
   constructor(sink: Sink | ByteSink, options: ResolvedOutputOptions, encoder: Encoder) {
     this.#output = new Output(sink, encoder);
     this.#options = options;
@@ -119,7 +147,8 @@ export class StreamWriter {
       minimal: this.#escapesMinimally,
       version11: version === '1.1',
       unencodable: this.#encoder.unencodable,
-      checkCharacters: this.#checksWellFormedness,
+      escapeControls: this.#isSerialization,
+      checkCharacters: this.#checksWellFormedness || this.#isSerialization,
       characterMap: this.#options.characterMap,
       normalizationForm: this.#options.normalizationForm,
     });
@@ -148,9 +177,7 @@ export class StreamWriter {
     if (this.#output.isEncoded && canonicalEncoding(encoding) !== canonicalEncoding(this.#encoder.name)) {
       this.#fail(ErrorCode.WRITE_ENCODING, `The output is in ${this.#encoder.name}, so it cannot declare ${encoding}`);
     }
-    const yesOrNo = standalone ? 'yes' : 'no';
-    const declared = standalone === undefined ? '' : ` standalone="${yesOrNo}"`;
-    this.#writeMarkup(`<?xml version="${version}" encoding="${encoding}"${declared}?>`);
+    this.#writeMarkup(xmlDeclaration(version, encoding, standalone));
   }
 
   /** Closes every open element and hands the output to the sink. */
@@ -338,8 +365,8 @@ export class StreamWriter {
   }
 
   /** Throws unless a start tag is open for attributes and declarations. */
-  #requireOpenTag(what: string): void {
-    if (!this.#isTagOpen) this.#fail(ErrorCode.WRITE_STATE, `${what} go directly after a start tag`);
+  #requireOpenTag(construct: string): void {
+    if (!this.#isTagOpen) this.#fail(ErrorCode.WRITE_STATE, `${construct} go directly after a start tag`);
   }
 
   /** Whether a name is an XML name without colons, checked once for a name the document repeats. */
@@ -372,8 +399,8 @@ export class StreamWriter {
   }
 
   /** Throws when the output encoding cannot hold markup that cannot be written as references, such as a name. */
-  #checkEncodable(text: string, what: string): void {
-    if (this.#encoder.unencodable?.test(text) === true) checkLiteral(text, this.#escaper.options, what);
+  #checkEncodable(text: string, context: string): void {
+    if (this.#encoder.unencodable?.test(text) === true) checkLiteral(text, this.#escaper.options, context);
   }
 
   /** Throws when the open start tag already has an attribute of this expanded name. */

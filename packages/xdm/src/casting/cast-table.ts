@@ -1,11 +1,10 @@
 import { XPathErrorCode, XdmError, xdmError } from '@/errors';
 import { inIntegerRange } from '@/numeric/integer';
-import type { PrefixResolver } from '@/text/qname-value';
+import { DEFAULT_PREFIXES, type PrefixResolver } from '@/text/qname-value';
 import { applyWhitespace, isTextType, whitespaceOf } from '@/text/string-values';
 import { type AtomicType, isIntegerType, isNumericType, XS } from '@/types/built-in-types';
 import { type AtomicContent, uncheckedAtomicValue, type XdmAtomicValue } from '@/values/atomic-value';
-import { contentFromText, DEFAULT_PREFIXES } from './cast-from-string.ts';
-import { canonicalString } from './cast-to-string.ts';
+import { primitiveContentOf } from '@/values/primitive-content';
 import { castDateTime } from './date-time-casts.ts';
 import { castNumericContent } from './numeric-casts.ts';
 
@@ -51,7 +50,7 @@ function checked(content: AtomicContent, target: AtomicType, from: XdmAtomicValu
 
 /** Casts text, as from `xs:string` or `xs:untypedAtomic`, to a type: whitespace handled, then read as the type's lexical form. */
 function castText(text: string, from: XdmAtomicValue, target: AtomicType, resolve: PrefixResolver): XdmAtomicValue {
-  const content = contentFromText(applyWhitespace(text, whitespaceOf(target)), target, resolve);
+  const content = primitiveContentOf(target).parse(applyWhitespace(text, whitespaceOf(target)), target, resolve);
   if (content === undefined) {
     return xdmError(
       XPathErrorCode.INVALID_VALUE_FOR_CAST,
@@ -83,7 +82,7 @@ export function castAs(value: XdmAtomicValue, target: AtomicType, options: CastO
     return castText(value.value as string, value, target, resolve);
   }
   if (isTextType(target)) {
-    return castText(canonicalString(value), value, target, resolve);
+    return castText(value.stringValue, value, target, resolve);
   }
   if (isNumericOrBoolean(value.type) && isNumericOrBoolean(target)) {
     return checked(castNumericContent(value, target), target, value);

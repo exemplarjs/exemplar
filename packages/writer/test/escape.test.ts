@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { cdataSections, cdataSectionsAround, checkLiteral, type EscapeOptions, escaper, mapCharacters } from '@/escape';
+import {
+  cdataSections,
+  cdataSectionsAround,
+  checkLiteral,
+  encodingProblem,
+  type EscapeOptions,
+  escaper,
+  mapCharacters,
+} from '@/escape';
 
 /** Escape options: round-trip XML 1.0, checked, every character encodable, with any changes given. */
 function options(changes: Partial<EscapeOptions> = {}): EscapeOptions {
   return {
     minimal: false,
     version11: false,
+    escapeControls: false,
     unencodable: undefined,
     checkCharacters: true,
     normalizationForm: undefined,
@@ -82,6 +91,19 @@ describe('escaper, round-trip mode (the default)', () => {
 
   it('writes C1 controls, NEL and LS as they are in XML 1.0', () => {
     expect(text('\u0080\u0085\u2028')).toBe('\u0080\u0085\u2028');
+  });
+});
+
+describe('escaper, with the controls escaped', () => {
+  const { text, attribute } = escaper(options({ escapeControls: true }));
+
+  it('writes DELETE, the C1 controls, NEL and LS as references in XML 1.0, as Serialization 3.1 §5 asks', () => {
+    expect(text('\u007F\u0080\u0085\u009F\u2028')).toBe('&#127;&#128;&#133;&#159;&#8232;');
+    expect(attribute('\u0085\u2028')).toBe('&#133;&#8232;');
+  });
+
+  it('still refuses what XML 1.0 does not allow', () => {
+    expect(() => text('\u0001')).toThrow(expect.objectContaining({ code: 'WRITE_CHARACTER' }));
   });
 });
 
@@ -202,6 +224,19 @@ describe('checkLiteral', () => {
 
   it('names a character beyond the BMP by its code point', () => {
     expect(() => checkLiteral('😀', options({ unencodable: LATIN1 }), 'a name')).toThrow(/^U\+1F600 cannot/);
+  });
+});
+
+describe('encodingProblem', () => {
+  it('names the first character the encoding lacks, and where it was to be written', () => {
+    expect(encodingProblem('a\u20ACb', LATIN1, 'a comment')).toBe(
+      'U+20AC cannot be written in a comment in this encoding'
+    );
+  });
+
+  it('finds nothing wrong with text the encoding holds, or in an encoding that holds every character', () => {
+    expect(encodingProblem('caf\u00E9', LATIN1, 'a comment')).toBeUndefined();
+    expect(encodingProblem('\u20AC', undefined, 'a comment')).toBeUndefined();
   });
 });
 

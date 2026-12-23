@@ -5,7 +5,7 @@ import {
   type DecoderRegistry,
   detect,
   ErrorFactory,
-  holdsNonChar,
+  containsNonChar,
   startsWithBytes,
 } from '@exemplarjs/xml/internal';
 
@@ -62,13 +62,13 @@ export function includedText(
   registry: DecoderRegistry
 ): string {
   let text = source.text;
-  let keepsByteOrderMark = false;
+  let preservesByteOrderMark = false;
   if (text === undefined) {
     const bytes = source.bytes;
     if (bytes === undefined)
       throw ErrorFactory.create(TextInclusionError, 'The resource cannot be read as text here', 'resource');
     const named = source.encoding ?? encoding;
-    keepsByteOrderMark = named !== undefined && namesByteOrder(named);
+    preservesByteOrderMark = named !== undefined && namesByteOrder(named);
     const name = encodingOf(source, encoding, bytes);
     const factory = registry.get(canonicalEncoding(name));
     if (factory === undefined)
@@ -79,8 +79,8 @@ export function includedText(
       throw ErrorFactory.create(TextInclusionError, `The resource holds bytes that are not ${name}`, 'fatal');
     }
   }
-  if (text.startsWith('\uFEFF') && !keepsByteOrderMark) text = text.slice(1);
-  if (holdsNonChar(text, version11)) {
+  if (text.startsWith('\uFEFF') && !preservesByteOrderMark) text = text.slice(1);
+  if (containsNonChar(text, version11)) {
     throw ErrorFactory.create(TextInclusionError, 'The included text holds a character XML does not allow', 'fatal');
   }
   return text;

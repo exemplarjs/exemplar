@@ -47,11 +47,7 @@ describe('the built-in atomic types', () => {
   });
 
   it('tells integer and numeric types apart', () => {
-    expect([isIntegerType(XS.short), isIntegerType(XS.decimal), isIntegerType(XS.double)]).toEqual([
-      true,
-      false,
-      false,
-    ]);
+    expect([XS.short, XS.decimal, XS.double].map((type) => isIntegerType(type))).toEqual([true, false, false]);
     expect([isNumericType(XS.float), isNumericType(XS.long), isNumericType(XS.string)]).toEqual([true, true, false]);
   });
 

@@ -1,12 +1,5 @@
-import {
-  Decimal,
-  type Duration,
-  EMPTY_SEQUENCE,
-  XdmAtomicValue,
-  type XdmValue,
-  type XMLGregorianCalendar,
-} from '@exemplarjs/xdm';
-import { propagatingEmpty, integerResult } from '@/functions/core/values';
+import { Decimal, type Duration, EMPTY_SEQUENCE, type XdmValue, type XMLGregorianCalendar } from '@exemplarjs/xdm';
+import { decimalResult, integerResult, propagatingEmpty } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
 import { timezoneDuration } from './timezones.ts';
@@ -28,9 +21,8 @@ const CALENDAR_COMPONENTS: Readonly<Record<string, CalendarComponent>> = {
   minutes: field('minute'),
   seconds: [
     'xs:decimal',
-    (calendar) => [
-      XdmAtomicValue.decimal(Decimal.of(BigInt(calendar.second as number)).add(calendar.fractionalSecond as Decimal)),
-    ],
+    ({ second, fractionalSecond }) =>
+      decimalResult(Decimal.of(BigInt(second as number)).add(fractionalSecond as Decimal)),
   ],
   timezone: [
     'xs:dayTimeDuration',
@@ -48,29 +40,22 @@ const COMPONENTS_OF = {
 /** The integer components of a duration, each with the duration's sign. */
 const DURATION_COMPONENTS = ['years', 'months', 'days', 'hours', 'minutes'] as const;
 
-/** A function of an optional argument that is empty for an empty argument. */
-function ofOptional<T>(part: (content: T) => XdmValue): (args: readonly XdmValue[]) => XdmValue {
-  return propagatingEmpty((value) => part(value.value as T));
-}
-
 /** The functions that take dates, times and durations apart (F&O §8.2 and §9.5). */
 export const COMPONENT_FUNCTIONS: readonly FunctionDefinition[] = [
   ...DURATION_COMPONENTS.map((name) =>
     defineFunction(
       `fn:${name}-from-duration($arg as xs:duration?) as xs:integer?`,
-      ofOptional<Duration>((duration) => integerResult(duration.sign * duration[name]))
+      propagatingEmpty((duration: Duration) => integerResult(duration.sign * duration[name]))
     )
   ),
   defineFunction(
     'fn:seconds-from-duration($arg as xs:duration?) as xs:decimal?',
-    ofOptional<Duration>((duration) => [
-      XdmAtomicValue.decimal(duration.sign < 0 ? duration.seconds.negate() : duration.seconds),
-    ])
+    propagatingEmpty(({ sign, seconds }: Duration) => decimalResult(sign < 0 ? seconds.negate() : seconds))
   ),
   ...Object.entries(COMPONENTS_OF).flatMap(([type, names]) =>
     names.map((name) => {
       const [result, part] = CALENDAR_COMPONENTS[name] as CalendarComponent;
-      return defineFunction(`fn:${name}-from-${type}($arg as xs:${type}?) as ${result}?`, ofOptional(part));
+      return defineFunction(`fn:${name}-from-${type}($arg as xs:${type}?) as ${result}?`, propagatingEmpty(part));
     })
   ),
 ];

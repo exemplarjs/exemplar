@@ -13,19 +13,18 @@ export { IllegalStateError, InvalidArgumentError } from '@exemplarjs/xml';
 export { XdmDocumentBuilder } from './build/document-builder.ts';
 export { XdmBuildingHandler } from './build/sax-handler.ts';
 export { NO_NAME, NameTable, SEVERAL_CODES } from './names/name-table.ts';
-export { NameWildcard } from './names/name-wildcard.ts';
+export { type ExpandedName, NameWildcard } from './names/name-wildcard.ts';
 export { XdmNode } from './node/xdm-node.ts';
 export { compareOrder, includesNode, inDocumentOrder, mergeInDocumentOrder } from './node/order.ts';
 export { XdmArray } from './structures/xdm-array.ts';
 export { XdmFunction } from './structures/xdm-function.ts';
-export { type DuplicateKeys, type MapEntry, XdmMap } from './structures/xdm-map.ts';
+export { type DuplicateKeys, type MapEntry, type MapEntryInput, XdmMap } from './structures/xdm-map.ts';
 export { NodeKind, kindName } from './node-kind.ts';
 export { baseURI } from './tree/base-uri.ts';
 export { type NamespaceBinding, inScopeNamespaces, namespaceForPrefix } from './tree/namespaces.ts';
-export { AttributeFlag, NO_NODE, Tree, type TreeParts, type UnparsedEntity } from './tree/tree.ts';
+export { AttributeFlag, NO_NODE, Tree, type TreeData, type UnparsedEntity } from './tree/tree.ts';
 export { TreeBuilder, type TreeBuilderOptions } from './tree/tree-builder.ts';
 export { type CastOptions, castAs, isCastable } from './casting/cast-table.ts';
-export { DEFAULT_PREFIXES } from './casting/cast-from-string.ts';
 export {
   type ComparisonOperator,
   type ComparisonOptions,
@@ -41,7 +40,7 @@ export { Decimal, type RoundingMode } from './numeric/decimal.ts';
 export { doubleToString } from './numeric/double.ts';
 export { floatToString } from './numeric/float.ts';
 export { type ArithmeticOperator, numericArithmetic, numericNegate } from './numeric/numeric-arithmetic.ts';
-export { type PrefixResolver, parseQName } from './text/qname-value.ts';
+export { DEFAULT_PREFIXES, type PrefixResolver, parseQName } from './text/qname-value.ts';
 export {
   AtomicType,
   type Restriction,
@@ -67,13 +66,5 @@ export {
 } from './types/sequence-type.ts';
 export { itemMatches, matchesSequenceType } from './types/type-matching.ts';
 export { type AtomicContent, XdmAtomicValue } from './values/atomic-value.ts';
-export {
-  EMPTY_SEQUENCE,
-  type XdmItem,
-  type XdmValue,
-  isArray,
-  isAtomicValue,
-  isFunction,
-  isMap,
-  isNode,
-} from './values/item.ts';
+export { type XdmItem, isArray, isAtomicValue, isFunction, isMap, isNode } from './values/item.ts';
+export { EMPTY_SEQUENCE, XdmValue } from './values/xdm-value.ts';

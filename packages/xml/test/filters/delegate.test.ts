@@ -233,7 +233,7 @@ describe('StreamReaderDelegate (StAX StreamReaderDelegate)', () => {
     ]).toEqual(['11', '22', undefined, undefined]);
   });
 
-  it('forwards feeding and waiting to an asynchronous parent', async () => {
+  it('forwards feed() and fill() to an asynchronous parent', async () => {
     const reader = new StreamReaderDelegate(new XMLInputFactory().createAsyncStreamReader());
     const filled = reader.fill();
     reader.feed(new TextEncoder().encode('<a/>'));

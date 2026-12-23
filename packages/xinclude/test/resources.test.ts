@@ -159,9 +159,9 @@ describe('waitFor', () => {
   it('settles with a promised answer', async () => {
     const answer: ResolvedSource = { text: '<a/>' };
     const waiting = waitFor(BASE, Promise.resolve(answer), resume);
-    expect(waiting.hasSettled).toBe(false);
+    expect(waiting.isSettled).toBe(false);
     await waiting.promise;
-    expect(waiting).toMatchObject({ hasSettled: true, hasFailed: false, answer });
+    expect(waiting).toMatchObject({ isSettled: true, hasFailed: false, answer });
   });
 
   it('reads a stream whole into bytes, as the cursor reads one a resolver answers with', async () => {
@@ -174,7 +174,7 @@ describe('waitFor', () => {
     const failure = new Error('offline');
     const waiting = waitFor(BASE, Promise.reject(failure), resume);
     await waiting.promise;
-    expect(waiting).toMatchObject({ hasSettled: true, hasFailed: true, failure, answer: undefined });
+    expect(waiting).toMatchObject({ isSettled: true, hasFailed: true, failure, answer: undefined });
   });
 });
 

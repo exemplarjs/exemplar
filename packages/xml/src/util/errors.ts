@@ -10,12 +10,12 @@ export const ErrorFactory = {
   create<T extends ErrorClass>(type: T, ...args: ConstructorParameters<T>): InstanceType<T> {
     const limit = Error.stackTraceLimit;
     // Engines without the limit, and a frozen `Error`, keep capturing as they do.
-    const pauses = limit !== undefined && Object.isExtensible(Error);
-    if (pauses) Error.stackTraceLimit = 0;
+    const limitsCapture = limit !== undefined && Object.isExtensible(Error);
+    if (limitsCapture) Error.stackTraceLimit = 0;
     try {
       return new type(...(args as never[])) as InstanceType<T>;
     } finally {
-      if (pauses) Error.stackTraceLimit = limit;
+      if (limitsCapture) Error.stackTraceLimit = limit;
     }
   },
 

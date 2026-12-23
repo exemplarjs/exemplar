@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { NodeSequence } from '@exemplarjs/xdm/internal';
 import { XPathCompiler } from '@/index';
 import { errorCode, evaluate, LIBRARY, parse, strings } from '../../helpers/evaluate.ts';
+import { expectOutcomes } from '../../helpers/outcomes.ts';
 
 const COLLATION = '"http://www.w3.org/2005/xpath-functions/collation/codepoint"';
 
@@ -16,34 +18,33 @@ describe('sequence functions', () => {
   });
 
   it('take apart and rearrange sequences', () => {
-    expect(strings('head((1, 2)), tail((1, 2, 3)), reverse((1, 2)), unordered((1, 2))')).toEqual([
-      '1',
-      '2',
-      '3',
-      '2',
-      '1',
-      '1',
-      '2',
+    expectOutcomes([
+      ['head((1, 2))', 'xs:integer 1'],
+      ['tail((1, 2, 3))', 'xs:integer 2, xs:integer 3'],
+      ['reverse((1, 2))', 'xs:integer 2, xs:integer 1'],
+      ['unordered((1, 2))', 'xs:integer 1, xs:integer 2'],
+      ['insert-before((1, 2), 2, 9)', 'xs:integer 1, xs:integer 9, xs:integer 2'],
+      ['insert-before((1, 2), 0, 9)', 'xs:integer 9, xs:integer 1, xs:integer 2'],
+      ['insert-before((1, 2), 5, 9)', 'xs:integer 1, xs:integer 2, xs:integer 9'],
+      ['remove((1, 2, 3), 2)', 'xs:integer 1, xs:integer 3'],
+      ['remove((1, 2), 0)', 'xs:integer 1, xs:integer 2'],
+      ['remove((1, 2), 3)', 'xs:integer 1, xs:integer 2'],
     ]);
-    expect(strings('insert-before((1, 2), 2, 9), insert-before((1, 2), 0, 9), insert-before((1, 2), 5, 9)')).toEqual([
-      '1',
-      '9',
-      '2',
-      '9',
-      '1',
-      '2',
-      '1',
-      '2',
-      '9',
-    ]);
-    expect(strings('remove((1, 2, 3), 2), remove((1, 2), 0), remove((1, 2), 3)')).toEqual([
-      '1',
-      '3',
-      '1',
-      '2',
-      '1',
-      '2',
-    ]);
+  });
+
+  it('return a node sequence from remove, tail, subsequence and reverse of a node sequence', () => {
+    const doc = parse('<r><a/><b/><c/></r>');
+    const compiled = (expression: string) => new XPathCompiler().compile(expression).evaluate(doc);
+    expect(compiled('remove(//*, 2)')).toBeInstanceOf(NodeSequence);
+    expectOutcomes(
+      [
+        ['remove(//*, 2)', 'element r #1, element b #3, element c #4'],
+        ['tail(//*)', 'element a #2, element b #3, element c #4'],
+        ['subsequence(//*, 3, 2)', 'element b #3, element c #4'],
+        ['reverse(//*)', 'element c #4, element b #3, element a #2, element r #1'],
+      ],
+      { contextItem: doc }
+    );
   });
 
   it('take subsequences by rounded positions', () => {
@@ -175,5 +176,34 @@ describe('distinct-values over many values', () => {
 
   it('keeps one of each of thousands of strings and integers', () => {
     expect(strings('count(distinct-values((1 to 5000) ! (. mod 1000, string(. mod 300))))')).toEqual(['1300']);
+  });
+
+  it('keeps one of each instant among thousands of date-times in two timezones', () => {
+    const instant = "xs:dateTime('2024-01-01T00:00:00Z') + xs:dayTimeDuration('PT1H') * (. mod 300)";
+    const inTwoZones = `(1 to 3000) ! (if (. mod 2) then ${instant} else adjust-dateTime-to-timezone(${instant}, xs:dayTimeDuration('PT5H')))`;
+    expect(strings(`count(distinct-values(${inTwoZones}))`)).toEqual(['300']);
+  });
+
+  it('takes binary values of one type with equal octets, and QNames with one namespace and local name, as one value', () => {
+    expect(evaluate("distinct-values((xs:hexBinary('0a'), xs:base64Binary('Cg=='), xs:hexBinary('0A')))")).toEqual([
+      'xs:hexBinary 0A',
+      'xs:base64Binary Cg==',
+    ]);
+    expect(
+      strings("count(distinct-values((QName('urn:a', 'p:x'), QName('urn:a', 'q:x'), QName('urn:b', 'p:x'))))")
+    ).toEqual(['2']);
+  });
+
+  it('keeps one of each of thousands of binary values', () => {
+    expect(strings("count(distinct-values((1 to 3000) ! xs:hexBinary(format-integer(. mod 400, '0000'))))")).toEqual([
+      '400',
+    ]);
+  });
+
+  it('keeps the first of thousands of strings a UCA collation finds equal, in order', () => {
+    const uca = '"http://www.w3.org/2013/collation/UCA?strength=primary"';
+    expect(strings(`distinct-values(("b", "a", "A", "á", "B", "c"), ${uca})`)).toEqual(['b', 'a', 'c']);
+    const words = "(1 to 3000) ! ((if (. mod 2) then 'w' else 'W') || . mod 500)";
+    expect(strings(`count(distinct-values(${words}, ${uca}))`)).toEqual(['500']);
   });
 });

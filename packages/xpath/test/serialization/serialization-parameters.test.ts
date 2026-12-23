@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { XPathCompiler, XPathException } from '@/index';
 import { escapingMarkerOf, serializationParameters } from '@/serialization/serialization-parameters';
-import { parse } from '../helpers/evaluate.ts';
+import { errorCode, parse } from '../helpers/evaluate.ts';
 
 const OUTPUT = 'http://www.w3.org/2010/xslt-xquery-serialization';
 const compiler = new XPathCompiler();
@@ -27,17 +27,6 @@ function elementError(content: string, attributes = ''): string | undefined {
     return undefined;
   } catch (error) {
     return (error as XPathException).code;
-  }
-}
-
-/** The code of the error an expression raises. */
-function errorCode(expression: string): string | undefined {
-  try {
-    compiler.compile(expression).evaluate();
-    return undefined;
-  } catch (error) {
-    if (error instanceof XPathException) return error.code;
-    throw error;
   }
 }
 
@@ -187,13 +176,13 @@ describe('serialization parameters in an element', () => {
 });
 
 describe('escapingMarkerOf', () => {
-  it('reads the JAXP markers as disabling and enabling escaping, only when the parameters honour them', () => {
+  it('reads the JAXP markers as disabling and enabling escaping, only when the parameters honor them', () => {
     const [off, on, other] =
       parse('<r><?javax.xml.transform.disable-output-escaping?><?javax.xml.transform.enable-output-escaping?><?x?></r>')
         .children()[0]
         ?.children() ?? [];
-    const honoured = { ...serializationParameters(undefined), honoursEscapingMarkers: true };
-    expect([off, on, other].map((node) => node && escapingMarkerOf(node, honoured))).toEqual([
+    const withMarkers = { ...serializationParameters(undefined), usesEscapingMarkers: true };
+    expect([off, on, other].map((node) => node && escapingMarkerOf(node, withMarkers))).toEqual([
       'disable',
       'enable',
       undefined,

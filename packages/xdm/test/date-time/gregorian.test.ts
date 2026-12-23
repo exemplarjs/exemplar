@@ -1,38 +1,28 @@
 import { fc, test } from '@fast-check/vitest';
 import { codeOf } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
-import {
-  civilDate,
-  DAYS_PER_COMMON_YEAR,
-  dayNumber,
-  daysInMonth,
-  floorDivide,
-  isLeapYear,
-  isTimezone,
-  MAX_YEAR,
-} from '@/date-time/gregorian';
+import { civilDate, dayNumber, daysInMonth, floorDivide, isTimezone, MAX_YEAR } from '@/date-time/gregorian';
 
 const FEBRUARY = 2;
-const APRIL = 4;
 
 /** Milliseconds in a day, for checking day numbers against JavaScript's own calendar. */
 const MILLISECONDS_PER_DAY = 86_400_000;
 
-describe('isLeapYear', () => {
-  it('follows the Gregorian rule: every fourth year, but not centuries unless divisible by 400', () => {
-    expect([2024, 2023, 1900, 2000, 2100].map((year) => isLeapYear(year))).toEqual([true, false, false, true, false]);
-  });
-
-  it('counts year 0, which is 1 BCE, as a leap year, and handles years before it and bigints', () => {
-    expect([isLeapYear(0), isLeapYear(-1), isLeapYear(-4), isLeapYear(-100)]).toEqual([true, false, true, false]);
-    expect(isLeapYear(400n * 10n ** 20n)).toBe(true);
-  });
-});
-
 describe('daysInMonth', () => {
   it('gives each month its length, February by the year', () => {
-    expect([daysInMonth(2023, 1), daysInMonth(2023, APRIL), daysInMonth(2023, FEBRUARY)]).toEqual([31, 30, 28]);
-    expect([daysInMonth(2024, FEBRUARY), daysInMonth(2000n, FEBRUARY)]).toEqual([29, 29]);
+    const lengths = Array.from({ length: 12 }, (_, index) => daysInMonth(2023, index + 1));
+    expect(lengths).toEqual([31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]);
+    expect(daysInMonth(2024, FEBRUARY)).toBe(29);
+  });
+
+  it('follows the Gregorian rule: every fourth year, but not centuries unless divisible by 400', () => {
+    const lengths = [2024, 2023, 1900, 2000, 2100].map((year) => daysInMonth(year, FEBRUARY));
+    expect(lengths).toEqual([29, 28, 28, 29, 28]);
+  });
+
+  it('counts year 0, which is 1 BCE, as a leap year, and handles years before it and far beyond a Date', () => {
+    const lengths = [0, -1, -4, -100, 400_000_000].map((year) => daysInMonth(year, FEBRUARY));
+    expect(lengths).toEqual([29, 28, 29, 28, 29]);
   });
 
   it('gives February 29 days when there is no year, as for xs:gMonthDay', () => {
@@ -111,7 +101,7 @@ test.prop([anyDate])('civilDate gives back the date dayNumber was given', (date)
 });
 
 /** The days either side of 1970 within which every date's year is in range. */
-const DAYS_IN_RANGE = BigInt(MAX_YEAR) * DAYS_PER_COMMON_YEAR;
+const DAYS_IN_RANGE = BigInt(MAX_YEAR) * 365n;
 
 test.prop([fc.bigInt({ min: -DAYS_IN_RANGE, max: DAYS_IN_RANGE })])(
   'dayNumber gives back the day civilDate was given',

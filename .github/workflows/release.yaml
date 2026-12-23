@@ -8,7 +8,9 @@ on:
         type: boolean
         default: false
       skip-extended:
-        description: Skip the long property and fuzz runs, the differentials, the browser suite and QT3. Dry runs only.
+        description:
+          Skip the long property and fuzz runs, the differentials, the browser suite and the conformance report. Dry
+          runs only.
         type: boolean
         default: false
       skip-benchmarks:
@@ -68,7 +70,7 @@ jobs:
           EXEMPLAR_FUZZ_SCALE: '100'
         run: pnpm --filter @exemplarjs/xml exec vitest run test/integration/property.test.ts
 
-  # The differentials against libxml2, Xerces and javax.xml.catalog.
+  # The differentials against libxml2's Canonical XML and javax.xml.catalog.
   differentials:
     needs: guard
     if: ${{ !inputs.skip-extended }}
@@ -79,7 +81,6 @@ jobs:
           path: exemplar
       - uses: ./exemplar/.github/actions/setup-tests
         with:
-          java: true
           xmllint: true
       - name: Differentials
         working-directory: exemplar-tests
@@ -100,7 +101,7 @@ jobs:
         working-directory: exemplar-tests
         env:
           EXEMPLAR_FUZZ_SCALE: '100'
-        run: pnpm --filter @exemplarjs/conformance exec vitest run test/fuzz.test.ts
+        run: pnpm exec vitest run --project conformance tools/conformance/test/integration/xmlts/mutate.test.ts
       - name: Fuzz differential against libxml2
         working-directory: exemplar-tests
         run: pnpm fuzz --runs 100000
@@ -122,31 +123,53 @@ jobs:
       - working-directory: exemplar-tests
         run: pnpm conformance:browser
 
-  # QT3, the W3C's XPath 3.1 suite, whose data is pinned in exemplar-tests and cached between runs.
-  qt3:
+  # The W3C suites with every processor, the longest in jobs of their own; each keeps its results for the report.
+  conformance:
     needs: guard
     if: ${{ !inputs.skip-extended }}
+    strategy:
+      matrix:
+        suites: [xmlts dom xinclude xml-id, qt3, xslt30]
+    name: Conformance (${{ matrix.suites }})
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: exemplar
       - uses: ./exemplar/.github/actions/setup-tests
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: exemplar-tests/data/conformance/qt3
-          key: w3c-qt3-${{ hashFiles('exemplar-tests/tools/conformance/suites.json') }}
       - name: QT3's XPath 3.1 expressions, through exemplar's parser
+        if: ${{ matrix.suites == 'qt3' }}
         working-directory: exemplar-tests
         run: pnpm qt3:parse
-      - name: QT3 as an XPath 3.1 suite, against the XPath processors
+      - name: Every processor
         working-directory: exemplar-tests
-        run: pnpm qt3
+        run: pnpm conformance ${{ matrix.suites }} --all
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
         with:
-          name: qt3
-          path: exemplar-tests/tools/conformance/reports/qt3.*
+          name: conformance-results-${{ strategy.job-index }}
+          path: exemplar-tests/tools/conformance/reports/results/
+
+  # The conformance report, from every suite's results, as exemplar-docs publishes it.
+  conformance-report:
+    needs: conformance
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: exemplar
+      - uses: ./exemplar/.github/actions/setup-tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: conformance-results-*
+          merge-multiple: true
+          path: exemplar-tests/tools/conformance/reports/results/
+      - name: Write the report
+        working-directory: exemplar-tests
+        run: pnpm conformance --reuse --report
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-report
+          path: exemplar-tests/tools/conformance/reports/conformance/
 
   # The full benchmark matrix, on the fixed machine whose numbers exemplar publishes.
   benchmarks:
@@ -158,11 +181,6 @@ jobs:
         with:
           path: exemplar
       - uses: ./exemplar/.github/actions/setup-tests
-        with:
-          java: true
-      - name: Score every library, for the report's conformance columns
-        working-directory: exemplar-tests
-        run: pnpm --filter @exemplarjs/conformance exec node src/cli.ts
       # The bench script sets the heap limit and exposes the garbage collector.
       - name: Full benchmark matrix
         working-directory: exemplar-tests
@@ -172,14 +190,10 @@ jobs:
         with:
           name: bench-report
           path: exemplar-tests/tools/bench/reports/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: conformance-reports
-          path: exemplar-tests/tools/conformance/reports/
 
   # Publishes every public package at the version in the checkout, and tags it.
   publish:
-    needs: [checks, properties, differentials, fuzz, browsers, qt3, benchmarks]
+    needs: [checks, properties, differentials, fuzz, browsers, conformance-report, benchmarks]
     # Runs when nothing failed, so a skipped job does not stop a release; only main may run it.
     if: ${{ !inputs.dry-run && !failure() && !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
@@ -211,7 +225,7 @@ jobs:
 
   # A dry run's stand-in for publish, from any branch: it needs no approval and no credentials.
   publish-dry-run:
-    needs: [checks, properties, differentials, fuzz, browsers, qt3, benchmarks]
+    needs: [checks, properties, differentials, fuzz, browsers, conformance-report, benchmarks]
     if: ${{ inputs.dry-run && !failure() && !cancelled() }}
     runs-on: ubuntu-26.04
     outputs:
@@ -226,18 +240,19 @@ jobs:
       - name: Show what would be published
         run: pnpm publish --recursive --access public --no-git-checks --dry-run
 
-  # Adds this release's benchmark report to exemplar-docs as a pull request; a dry run stops at a local commit.
+  # Replaces exemplar-docs' reports with this release's in a pull request; a dry run stops at a local commit.
   docs-release:
-    needs: [publish, publish-dry-run, benchmarks]
-    if: ${{ !failure() && !cancelled() && !inputs.skip-benchmarks }}
+    needs: [publish, publish-dry-run, benchmarks, conformance-report]
+    if: ${{ !failure() && !cancelled() && !(inputs.skip-benchmarks && inputs.skip-extended) }}
     runs-on: ubuntu-26.04
-    # Holds the credentials of the GitHub App that may write to exemplar-docs.
-    environment: docs
+    # Holds the credentials of the GitHub App that may write to exemplar-docs, for main alone; a dry run needs none.
+    environment: ${{ !inputs.dry-run && 'docs' || '' }}
     env:
       VERSION: ${{ needs.publish.outputs.version || needs.publish-dry-run.outputs.version }}
     steps:
       - name: Create a token for exemplar-docs
         id: app
+        if: ${{ !inputs.dry-run }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.DOCS_APP_CLIENT_ID }}
@@ -247,31 +262,40 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.skip-benchmarks }}
         with:
           name: bench-report
-          path: report
+          path: reports/benchmarks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.skip-extended }}
+        with:
+          name: conformance-report
+          path: reports/conformance
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/exemplar-docs
-          token: ${{ steps.app.outputs.token }}
+          token: ${{ steps.app.outputs.token || github.token }}
           path: exemplar-docs
-      - name: Add the report
+      # Each report downloaded replaces the one in exemplar-docs; one a dry run skipped stays as it was.
+      - name: Replace the reports
         working-directory: exemplar-docs
         run: |
-          rm -rf "docs/public/benchmarks/$VERSION"
-          mkdir -p "docs/public/benchmarks/$VERSION"
-          cp -R "$GITHUB_WORKSPACE"/report/. "docs/public/benchmarks/$VERSION/"
-      - name: Commit the report
+          for report in "$GITHUB_WORKSPACE"/reports/*/; do
+            target="docs/public/$(basename "$report")"
+            rm -rf "$target" && mkdir -p "$target" && touch "$target/.gitkeep"
+            cp -R "$report". "$target/"
+          done
+      - name: Commit the reports
         working-directory: exemplar-docs
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          BOT: ${{ steps.app.outputs.app-slug || 'github-actions' }}[bot]
         run: |
           git config user.name "$BOT"
           git config user.email "$(gh api "/users/$BOT" --jq .id)+$BOT@users.noreply.github.com"
-          git switch -C "benchmarks/$VERSION"
-          git add docs/public/benchmarks
-          git diff --cached --quiet || git commit -m "docs: add the benchmark report for $VERSION"
+          git switch -C "reports/$VERSION"
+          git add docs/public/benchmarks docs/public/conformance
+          git diff --cached --quiet || git commit -m "docs: update the reports for $VERSION"
       - name: Show the commit
         if: ${{ inputs.dry-run }}
         working-directory: exemplar-docs
@@ -282,8 +306,8 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
-          git push --force origin "benchmarks/$VERSION"
-          gh pr view "benchmarks/$VERSION" > /dev/null 2>&1 || gh pr create \
-            --head "benchmarks/$VERSION" \
-            --title "docs: benchmark report for $VERSION" \
-            --body "The full benchmark matrix for exemplar $VERSION, from the release workflow."
+          git push --force origin "reports/$VERSION"
+          gh pr view "reports/$VERSION" > /dev/null 2>&1 || gh pr create \
+            --head "reports/$VERSION" \
+            --title "docs: reports for $VERSION" \
+            --body "The benchmark and conformance reports for exemplar $VERSION, from the release workflow."

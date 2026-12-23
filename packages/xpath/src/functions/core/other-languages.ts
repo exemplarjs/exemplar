@@ -17,7 +17,6 @@ function noXslt(): never {
 
 /** The functions that call on XQuery and XSLT (F&O §18.6 and §18.7), which raise their errors for a processor that is not available. */
 export const OTHER_LANGUAGE_FUNCTIONS: readonly FunctionDefinition[] = [
-  defineFunction('fn:load-xquery-module($module-uri as xs:string) as map(*)', noXQuery),
-  defineFunction('fn:load-xquery-module($module-uri as xs:string, $options as map(*)) as map(*)', noXQuery),
+  defineFunction('fn:load-xquery-module($module-uri as xs:string, $options? as map(*)) as map(*)', noXQuery),
   defineFunction('fn:transform($options as map(*)) as map(*)', noXslt),
 ];

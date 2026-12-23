@@ -37,12 +37,12 @@ describe('fn:error and fn:trace', () => {
   it('raise errors with a code, a description and a value', () => {
     expect(raised('error()')).toMatchObject({
       code: 'FOER0000',
-      message: 'FOER0000: An error was raised by fn:error()',
+      message: 'FOER0000: An error was raised by fn:error() at line 1, column 1',
     });
     expect(raised('error(xs:QName("err:XPTY0004"))').code).toBe('XPTY0004');
     expect(raised('error(QName("urn:mine", "m:oops"), "Oops")')).toMatchObject({
       code: 'Q{urn:mine}oops',
-      message: 'Q{urn:mine}oops: Oops',
+      message: 'Q{urn:mine}oops: Oops at line 1, column 1',
     });
     expect(raised('error((), "Oops", (1, 2))').value).toHaveLength(2);
   });

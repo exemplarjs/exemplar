@@ -98,7 +98,7 @@ function delegateCatalogs(entries: readonly Delegate[], id: string, reachedFrom:
 }
 
 /** Whether a catalog file was reached through a chain of nextCatalog and delegate entries that started at it. */
-function leadsBackToItself(link: CatalogLink): boolean {
+function isCircular(link: CatalogLink): boolean {
   for (let from = link.reachedFrom; from !== undefined; from = from.reachedFrom) if (from.uri === link.uri) return true;
   return false;
 }
@@ -284,7 +284,7 @@ export class CatalogResolver implements CatalogProcessor, EntityResolver, URIRes
 
   /** A catalog file, read once; undefined when it cannot be read or is no catalog (§8). One leading back to itself fails. */
   #catalogFile(link: CatalogLink): CatalogFile | undefined {
-    if (leadsBackToItself(link)) {
+    if (isCircular(link)) {
       throw ErrorFactory.create(
         ResolutionError,
         ErrorCode.CATALOG_CIRCULAR,

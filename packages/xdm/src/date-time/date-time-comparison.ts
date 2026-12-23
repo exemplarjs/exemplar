@@ -1,5 +1,5 @@
 import { notComparable } from '@/errors';
-import { compareBigints, Decimal } from '@/numeric/decimal';
+import { Decimal } from '@/numeric/decimal';
 import { type AtomicType, XS } from '@/types/built-in-types';
 import type { XMLGregorianCalendar } from './calendar.ts';
 import type { Duration } from './duration.ts';
@@ -68,12 +68,8 @@ export function compareCalendars(
  * `xs:dayTimeDuration` values, else XPTY0004.
  */
 export function compareDurations(a: Duration, b: Duration, ordered: boolean): number {
-  if (!ordered) {
-    const equal = a.totalMonths === b.totalMonths && a.totalSeconds.compare(b.totalSeconds) === 0;
-    return equal ? 0 : 1;
-  }
-  if (a.kind === 'yearMonthDuration' && b.kind === 'yearMonthDuration')
-    return compareBigints(BigInt(a.totalMonths), BigInt(b.totalMonths));
-  if (a.kind === 'dayTimeDuration' && b.kind === 'dayTimeDuration') return a.totalSeconds.compare(b.totalSeconds);
+  // A year-month duration has no seconds and a day-time one no months, so both parts order either.
+  if (!ordered || (a.kind === b.kind && a.kind !== 'duration'))
+    return a.totalMonths - b.totalMonths || a.totalSeconds.compare(b.totalSeconds);
   return notComparable(a.xmlSchemaType, b.xmlSchemaType, 'ordered');
 }

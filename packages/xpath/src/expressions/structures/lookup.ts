@@ -1,28 +1,26 @@
-import { isArray, isMap, type XdmAtomicValue, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
-import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
+import { EMPTY_SEQUENCE, isArray, isMap, type XdmAtomicValue, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
+import { appendItems, sameKeyOf, sequenceOf, SingletonSequence, valueForSameKey } from '@exemplarjs/xdm/internal';
+import { dynamicError, errorAt, XPathErrorCode } from '@/api/xpath-exception';
 import { Expression } from '@/expressions/expression';
+import { Literal } from '@/expressions/values/literal';
 import { atomize } from '@/runtime/atomization';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { callFunction } from '@/runtime/function-items';
-import { ANY_ITEMS } from '@/types/static-type';
-
-/** Adds the items of a value to the end of a list. */
-function append(results: XdmItem[], value: XdmValue): void {
-  for (const item of value) results.push(item);
-}
+import { StaticTypes } from '@/types/static-type';
 
 /** Adds every value of a map, or every member of an array, to a list. */
 function lookUpAll(item: XdmItem, results: XdmItem[]): void {
-  if (isMap(item)) for (const [, value] of item.entries()) append(results, value);
-  else if (isArray(item)) for (const member of item.members) append(results, member);
+  if (isMap(item)) for (const [, value] of item.entries()) appendItems(results, value);
+  else if (isArray(item)) for (const member of item.members) appendItems(results, member);
   else dynamicError(XPathErrorCode.TYPE_MISMATCH, 'A lookup must be made on maps and arrays');
 }
 
 /** Adds the value for each key in a map, or the member at each position of an array, to a list. */
 function lookUpKeys(item: XdmItem, keys: readonly XdmAtomicValue[], results: XdmItem[]): void {
-  if (isMap(item)) for (const key of keys) append(results, item.get(key) ?? []);
+  if (isMap(item)) for (const key of keys) appendItems(results, item.get(key) ?? EMPTY_SEQUENCE);
   // Calling an array never waits, so its result is a value, not a promise.
-  else if (isArray(item)) for (const key of keys) append(results, callFunction(item, [[key]]) as XdmValue);
+  else if (isArray(item))
+    for (const key of keys) appendItems(results, callFunction(item, [new SingletonSequence(key)]) as XdmValue);
   else dynamicError(XPathErrorCode.TYPE_MISMATCH, 'A lookup must be made on maps and arrays');
 }
 
@@ -34,23 +32,35 @@ function lookUpKeys(item: XdmItem, keys: readonly XdmAtomicValue[], results: Xdm
 export class Lookup extends Expression {
   readonly #base: Expression;
   readonly #key: Expression | undefined;
+  /** The same-key string of a key written as a literal, as `?name` is, made once; else undefined. */
+  readonly #sameKey: string | undefined;
 
   /** A lookup in what a base gives, by a key or, with none, of everything. */
   constructor(base: Expression, key: Expression | undefined) {
-    super(ANY_ITEMS, base.reads | (key?.reads ?? 0));
+    super(StaticTypes.ANY_ITEMS, base.reads | (key?.reads ?? 0));
     this.#base = base;
     this.#key = key;
+    this.#sameKey = key instanceof Literal ? sameKeyOf(key.value) : undefined;
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    const items = this.#base.evaluate(context);
-    const results: XdmItem[] = [];
-    if (this.#key === undefined) {
-      for (const item of items) lookUpAll(item, results);
-      return results;
+    try {
+      const items = this.#base.evaluate(context);
+      // One map and a literal key, as `$map?name` has: its value as it is.
+      if (this.#sameKey !== undefined && items.length === 1) {
+        const only = items.at(0) as XdmItem;
+        if (isMap(only)) return valueForSameKey(only, this.#sameKey) ?? EMPTY_SEQUENCE;
+      }
+      const keys = this.#key === undefined ? undefined : atomize(this.#key.evaluate(context));
+      const results: XdmItem[] = [];
+      for (let position = 0; position < items.length; position++) {
+        const item = items.at(position) as XdmItem;
+        if (keys === undefined) lookUpAll(item, results);
+        else lookUpKeys(item, keys, results);
+      }
+      return sequenceOf(results);
+    } catch (error) {
+      throw errorAt(error, this.start);
     }
-    const keys = atomize(this.#key.evaluate(context));
-    for (const item of items) lookUpKeys(item, keys, results);
-    return results;
   }
 }

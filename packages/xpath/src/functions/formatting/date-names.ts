@@ -2,7 +2,7 @@ import { LruCache } from '@exemplarjs/xml/internal';
 import { characters } from '@/functions/core/values';
 import { ABBREVIATION_LENGTH, ENGLISH_MONTHS, ENGLISH_WEEKDAYS } from '@/functions/date-time/english-names';
 import type { CompilerStateKey } from '@/static/compiler-state';
-import type { WidthModifier } from './date-picture.ts';
+import type { NameCase, WidthModifier } from './date-picture.ts';
 
 /**
  * The names `format-date` and its kin write for `[MNn]`, `[FNn]`, `[P]`, `[E]` and `[C]`: English
@@ -14,29 +14,27 @@ import type { WidthModifier } from './date-picture.ts';
  * writeName({ kind: 'month', index: 9 }, 'Nn', undefined, { minimum: 3, maximum: 3 }); // 'Sep'
  */
 
-/** The names that have tables: months 1 to 12, weekdays 1 (Monday) to 7, and the halves of the day, 1 (am) and 2 (pm). */
-type NameKind = 'month' | 'weekday' | 'dayPeriod';
+/** The names that have tables: months 1 to 12, weekdays 1 (Monday) to 7, the halves of the day, 1 (am) and 2 (pm), and the eras, 1 (BC) and 2 (AD). */
+export type NameKind = 'month' | 'weekday' | 'dayPeriod' | 'era';
 
-/** A name to write: a kind and its number, or text such as an era or calendar name. */
+/** A name to write: a kind and its number, or text such as a calendar name. */
 export type NamedValue =
   | { readonly kind: NameKind; readonly index: number }
   | { readonly kind: 'text'; readonly text: string };
-
-/** How a name is capitalized: `n` lower case, `N` upper case, `Nn` title case. */
-export type NameCase = 'n' | 'N' | 'Nn';
 
 /** The English names, from which other languages' are never taken. */
 const ENGLISH_NAMES: Readonly<Record<NameKind, readonly string[]>> = {
   month: ENGLISH_MONTHS,
   weekday: ENGLISH_WEEKDAYS,
   dayPeriod: ['am', 'pm'],
+  era: ['BC', 'AD'],
 };
 
 /** The year of the dates `Intl` names are read from: it began on a Monday, so its first seven days are Monday to Sunday. */
 const NAME_YEAR = 2001;
 
-/** How many locales' formats of one kind a compiler caches. */
-const LOCALE_CAPACITY = 100;
+/** How many formats a compiler caches: one for each locale and kind of name. */
+const FORMAT_CAPACITY = 200;
 
 /**
  * The month and weekday names of the languages `Intl` supports, read from the parts of a formatted
@@ -44,16 +42,13 @@ const LOCALE_CAPACITY = 100;
  * as the compiler is.
  */
 export class IntlNames {
-  /** The formats for each kind of name, by locale. */
-  readonly #formats = {
-    month: new LruCache<string, Intl.DateTimeFormat>(LOCALE_CAPACITY),
-    weekday: new LruCache<string, Intl.DateTimeFormat>(LOCALE_CAPACITY),
-  };
+  /** The formats, by the kind of name and the locale. */
+  readonly #formats = new LruCache<string, Intl.DateTimeFormat>(FORMAT_CAPACITY);
 
   /** The name of a month, from 1, or of a weekday, from 1 for Monday, in a locale. */
   name(kind: 'month' | 'weekday', index: number, locale: string): string {
-    const format = this.#formats[kind].computeIfAbsent(
-      locale,
+    const format = this.#formats.computeIfAbsent(
+      `${kind} ${locale}`,
       () => new Intl.DateTimeFormat(locale, { [kind]: 'long', timeZone: 'UTC' })
     );
     const date = kind === 'month' ? Date.UTC(NAME_YEAR, index - 1, 1) : Date.UTC(NAME_YEAR, 0, index);
@@ -70,12 +65,16 @@ export type NameLanguage = { readonly locale: undefined } | { readonly locale: s
 /** English, which needs no names from `Intl`. */
 export const ENGLISH: NameLanguage = { locale: undefined };
 
+/** Whether names of a kind have other languages and abbreviations. */
+function isMonthOrWeekday(kind: NamedValue['kind']): kind is 'month' | 'weekday' {
+  return kind === 'month' || kind === 'weekday';
+}
+
 /** A name in full: from `Intl` for a month or weekday in another language, else English. */
 function fullName(value: NamedValue, language: NameLanguage): string {
   if (value.kind === 'text') return value.text;
-  if (language.locale !== undefined && value.kind !== 'dayPeriod') {
+  if (language.locale !== undefined && isMonthOrWeekday(value.kind))
     return language.intlNames.name(value.kind, value.index, language.locale);
-  }
   return ENGLISH_NAMES[value.kind][value.index - 1] as string;
 }
 
@@ -92,8 +91,7 @@ function inNameCase(name: string, nameCase: NameCase, locale: string | undefined
 function shortened(name: string, value: NamedValue, locale: string | undefined, maximum: number): string {
   const chars = characters(name);
   if (chars.length <= maximum) return name;
-  const english = locale === undefined && (value.kind === 'month' || value.kind === 'weekday');
-  const abbreviates = english && maximum >= ABBREVIATION_LENGTH;
+  const abbreviates = locale === undefined && isMonthOrWeekday(value.kind) && maximum >= ABBREVIATION_LENGTH;
   const length = abbreviates ? ABBREVIATION_LENGTH : maximum;
   return chars.slice(0, length).join('');
 }
