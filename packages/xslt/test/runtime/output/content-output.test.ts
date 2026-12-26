@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { TreeBuilder, XdmNode } from '@exemplarjs/xdm';
 import { XML_NAMESPACE } from '@exemplarjs/xml';
-import { codeOf, transform } from '../../helpers/transform.ts';
+import { XsltCompiler } from '@/index';
+import { codeOf, stylesheet, transform } from '../../helpers/transform.ts';
 
 describe('namespace fixup', () => {
   it("gives an element's name a new prefix when a namespace node rebinds the prefix it inherits", () => {
@@ -294,5 +296,86 @@ describe('processing instructions named as JAXP markers', () => {
     const declarations = `<xsl:template match="/"><xsl:variable name="tree"><xsl:processing-instruction name="javax.xml.transform.disable-output-escaping"/></xsl:variable>
       <xsl:value-of select="name($tree/processing-instruction())"/></xsl:template>`;
     expect(transform(declarations)).toBe('javax.xml.transform.disable-output-escaping');
+  });
+});
+
+describe('the namespaces of an element copied inside the copy of another (XSLT §11.9.1)', () => {
+  const COPY = '<xsl:mode on-no-match="shallow-copy"/>';
+  const COPIES = ['<xsl:copy/>', '<xsl:copy-of select="."/>', '<xsl:sequence select="."/>'];
+  const SOURCE = '<a xmlns="urn:d" xmlns:p="urn:p"><b><c/></b><b xmlns:p="urn:q"><p:c/></b><b xmlns=""><c/></b></a>';
+  /** Writes the prefixes in scope for each element of the tree the other rules make. */
+  const PREFIXES = `<xsl:template match="/"><xsl:variable name="t"><xsl:apply-templates/></xsl:variable>
+    <xsl:value-of select="$t//*/string-join(sort(in-scope-prefixes(.)), ',')" separator="|"/></xsl:template>`;
+
+  it('are declared where the source declares them, and only there', () => {
+    expect(transform(COPY, SOURCE)).toBe(SOURCE);
+    expect(transform(COPY + PREFIXES, SOURCE)).toBe(',p,xml|,p,xml|,p,xml|,p,xml|,p,xml|p,xml|p,xml');
+  });
+
+  it.each(COPIES)('are declared once by %s, and again inside an element that rebinds a prefix', (copy) => {
+    const declarations = `${COPY}<xsl:template match="c"><p:x xmlns:p="urn:x">${copy}</p:x><x>${copy}</x>${copy}</xsl:template>`;
+    expect(transform(declarations, '<a xmlns:p="urn:p"><c/></a>')).toBe(
+      '<a xmlns:p="urn:p"><p:x xmlns:p="urn:x"><c xmlns:p="urn:p"/></p:x><x><c/></x><c/></a>'
+    );
+  });
+
+  it('are declared again in what follows the copy, a document among it', () => {
+    const declarations = `<xsl:template match="/"><r>
+      <xsl:for-each select="a/b"><xsl:copy/><xsl:document><xsl:copy/></xsl:document></xsl:for-each></r></xsl:template>`;
+    expect(transform(declarations, '<a xmlns:p="urn:p"><b/></a>')).toBe(
+      '<r><b xmlns:p="urn:p"/><b xmlns:p="urn:p"/></r>'
+    );
+  });
+
+  it('are declared again in an element after a copy that holds a document', () => {
+    const declarations = `<xsl:template match="b"><xsl:copy><xsl:document><xsl:copy/></xsl:document></xsl:copy>
+      <r><xsl:copy/></r></xsl:template>`;
+    expect(transform(declarations, '<a xmlns:p="urn:p"><b/></a>')).toBe(
+      '<b xmlns:p="urn:p"><b/></b><r><b xmlns:p="urn:p"/></r>'
+    );
+  });
+
+  it('are declared on the children of a copy they do not inherit from', () => {
+    const copy = `<xsl:template match="*"><xsl:copy inherit-namespaces="no"><xsl:apply-templates/></xsl:copy></xsl:template>`;
+    expect(transform(copy + PREFIXES, '<a xmlns:p="urn:p"><b><c/></b></a>')).toBe('p,xml|p,xml|p,xml');
+  });
+
+  it('raise XTDE0430 for a namespace node that binds one of their prefixes to another namespace', () => {
+    const rule = (content: string): string =>
+      `${COPY}<xsl:template match="b"><xsl:copy>${content}</xsl:copy></xsl:template>`;
+    const source = '<a xmlns:p="urn:p"><b/></a>';
+    const rebinding = '<xsl:namespace name="p">urn:x</xsl:namespace>';
+    expect(codeOf(() => transform(rule(rebinding), source))).toBe('XTDE0430');
+    expect(transform(rule('<xsl:namespace name="p">urn:p</xsl:namespace>'), source)).toBe(source);
+    const tried = `<xsl:variable name="n" as="node()">${rebinding}</xsl:variable><xsl:try select="$n"><xsl:catch select="$err:code"/></xsl:try>`;
+    expect(transform(rule(tried), source)).toBe('<a xmlns:p="urn:p"><b>err:XTDE0430</b></a>');
+  });
+
+  it.each(COPIES)('give way in %s to the name of an element, where a tree built by hand has them disagree', (copy) => {
+    const builder = new TreeBuilder();
+    builder.startElement(builder.names.code('a', 'urn:d'));
+    builder.namespace('', 'urn:d');
+    builder.namespace('p', 'urn:p');
+    builder.startElement(builder.names.code('p:b', 'urn:q'));
+    builder.endElement();
+    builder.startElement(builder.names.code('b', ''));
+    builder.endElement();
+    builder.endElement();
+    const executable = new XsltCompiler().compile(
+      stylesheet(`${COPY}<xsl:template match="*:b">${copy}</xsl:template>`)
+    );
+    const source = XdmNode.of(builder.finish(), 0);
+    expect(executable.transform(source)).toBe(
+      '<a xmlns="urn:d" xmlns:p="urn:p"><p:b xmlns:p="urn:q"/><b xmlns=""/></a>'
+    );
+    // Serializing leaves out a second declaration of a prefix, which the tree would hold.
+    expect(executable.transformToDocument(source).tree.namespaceURIs).toEqual(['urn:d', 'urn:p', 'urn:q', '']);
+  });
+
+  it('keep the prefix an attribute gives up to a later one of its name', () => {
+    const attributes = `<xsl:attribute name="p:a" namespace="urn:p">1</xsl:attribute><xsl:attribute name="q:a" namespace="urn:p">2</xsl:attribute>`;
+    const declarations = `${COPY}<xsl:template match="b"><xsl:copy>${attributes}</xsl:copy></xsl:template>`;
+    const source = '<b xmlns:p="urn:p" xmlns:q="urn:p"/>';
+    expect(transform(declarations, source)).toBe('<b xmlns:p="urn:p" xmlns:q="urn:p" q:a="2"/>');
   });
 });

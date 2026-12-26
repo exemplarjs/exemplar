@@ -1,4 +1,5 @@
 import {
+  inScopeNamespaces,
   isArray,
   isAtomicValue,
   isNode,
@@ -9,7 +10,7 @@ import {
   type XdmNode,
   type XdmValue,
 } from '@exemplarjs/xdm';
-import { copyDeclarations, copyInScopeNamespaces, TreeWalker } from '@exemplarjs/xdm/internal';
+import { copyDeclarations, TreeWalker } from '@exemplarjs/xdm/internal';
 import { localPartOf, prefixOf, XML_NAMESPACE } from '@exemplarjs/xml/internal';
 import { DISABLE_ESCAPING, ENABLE_ESCAPING, stringValueOf } from '@exemplarjs/xpath/internal';
 import { dynamicError, failPostProcessing } from '@/errors';
@@ -77,6 +78,8 @@ export abstract class ContentOutput extends Output {
   #startMark = 0;
   /** The prefixes of the namespace nodes added to the open element, which no other namespace node can rebind. */
   readonly #namespaceNodePrefixes: string[] = [];
+  /** The namespaces each open element was copied with, by its depth, until it ends; undefined for no copy or a document. */
+  readonly #copiedNamespaces: (readonly NamespaceBinding[] | undefined)[] = [];
   /** The namespace nodes met in the value one `checkAppend` checks, by prefix; made when it meets one. */
   #checkedNamespaces: Map<string, string> | undefined;
 
@@ -147,10 +150,27 @@ export abstract class ContentOutput extends Output {
     scope.namespace(prefix, namespaceURI);
   }
 
+  copyNamespaces(namespaces: readonly NamespaceBinding[]): void {
+    const scope = this.#scope;
+    const copied = this.#copiedNamespaces;
+    // Most copies have the namespaces of the copy around them, in scope already unless the name has just hidden one
+    // or an open element keeps its own from its children.
+    const isInScope =
+      namespaces === copied[scope.depth - 1] && scope.prefixes.length === this.#startMark && !scope.hasDetachedElements;
+    if (!isInScope) {
+      // The element's name has declared its own prefix.
+      for (const { prefix, uri } of namespaces)
+        if (prefix !== this.#startPrefix && prefix !== 'xml') scope.namespace(prefix, uri);
+    }
+    copied[scope.depth] = namespaces;
+  }
+
   endElement(): void {
     this.#closeStartTag();
     this.emitEndElement();
-    this.#scope.leave();
+    const scope = this.#scope;
+    if (this.#copiedNamespaces.length > scope.depth) this.#copiedNamespaces[scope.depth] = undefined;
+    scope.leave();
   }
 
   attribute(qualifiedName: string, namespaceURI: string, value: string): void {
@@ -184,7 +204,7 @@ export abstract class ContentOutput extends Output {
 
   /** Removes the open element's own binding of a prefix that no name and no namespace node of it uses any more. */
   #unbindUnused(prefix: string): void {
-    if (!this.#hasNameWithPrefix(prefix) && !this.#namespaceNodePrefixes.includes(prefix))
+    if (!this.#hasNameWithPrefix(prefix) && this.#namespaceNodeURI(prefix) === undefined)
       this.#scope.unbind(prefix, this.#startMark);
   }
 
@@ -209,7 +229,7 @@ export abstract class ContentOutput extends Output {
     const scope = this.#scope;
     const inScopeURI = scope.lookup(prefix);
     if (inScopeURI !== namespaceURI) this.#rebind(prefix, namespaceURI, inScopeURI);
-    if (prefix !== 'xml') scope.namespace(prefix, namespaceURI);
+    scope.namespace(prefix, namespaceURI);
     this.#namespaceNodePrefixes.push(prefix);
     this.#state = OPEN;
   }
@@ -217,7 +237,7 @@ export abstract class ContentOutput extends Output {
   /** Makes way for a namespace node binding a prefix that is in scope for another namespace, or none. */
   #rebind(prefix: string, namespaceURI: string, inScopeURI: string | undefined): void {
     // A namespace node's prefix stays bound to its namespace, so only another namespace node can conflict.
-    this.#checkNamespace(prefix, namespaceURI, this.#namespaceNodePrefixes.includes(prefix) ? inScopeURI : undefined);
+    this.#checkNamespace(prefix, namespaceURI, this.#namespaceNodeURI(prefix));
     const scope = this.#scope;
     const bindingIndex = scope.prefixes.indexOf(prefix, this.#startMark);
     // The names that use the prefix give it up for the namespace node. Where they use a binding made outside the
@@ -238,9 +258,10 @@ export abstract class ContentOutput extends Output {
       dynamicError('XTDE0430', `The prefix ${prefix} is already bound to ${boundURI} on this element`);
   }
 
-  /** The namespace a namespace node added to the open element binds a prefix to, if one does. */
+  /** The namespace a namespace node of the open element, added to it or copied with it, binds a prefix to, if one does. */
   #namespaceNodeURI(prefix: string): string | undefined {
-    return this.#namespaceNodePrefixes.includes(prefix) ? this.#scope.lookup(prefix) : undefined;
+    if (this.#namespaceNodePrefixes.includes(prefix)) return this.#scope.lookup(prefix);
+    return this.#copiedNamespaces[this.#scope.depth]?.find((binding) => binding.prefix === prefix)?.uri;
   }
 
   /** Whether the open element's name, or a name of an attribute held for it, has a prefix. */
@@ -492,7 +513,7 @@ export abstract class ContentOutput extends Output {
     if (this.#copiesWithoutNamespaces) {
       // Only the namespaces of the names are declared, as each name is written, and none passes to the children.
       this.detachNamespaces();
-    } else if (isSubtreeRoot) copyInScopeNamespaces(tree, element, scope);
+    } else if (isSubtreeRoot) this.copyNamespaces(inScopeNamespaces(tree, element));
     else copyDeclarations(tree, element, scope);
     const limit = tree.attributeLimit(element);
     for (let attribute = tree.firstAttribute(element); attribute < limit; attribute++) {

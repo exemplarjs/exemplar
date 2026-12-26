@@ -1,4 +1,11 @@
-import { type NameTable, NodeKind, type Tree, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
+import {
+  type NamespaceBinding,
+  type NameTable,
+  NodeKind,
+  type Tree,
+  type XdmNode,
+  type XdmValue,
+} from '@exemplarjs/xdm';
 
 /** How `xsl:copy-of` copies. */
 export interface CopyOptions {
@@ -59,6 +66,8 @@ export abstract class Output {
   abstract endDocument(): void;
   /** Starts an element by its qualified name and namespace URI. */
   abstract startElement(qualifiedName: string, namespaceURI: string): void;
+  /** Adds the namespaces of the element that the one just started is a copy of. */
+  abstract copyNamespaces(namespaces: readonly NamespaceBinding[]): void;
   /** Ends the element started last. */
   abstract endElement(): void;
   /** Adds an attribute: to the element just started, or as an item where there is none. */
@@ -105,7 +114,7 @@ export abstract class Output {
       return;
     }
     this.startElement(String(node.nodeName), node.namespaceURI);
-    if (copiesNamespaces) for (const { prefix, uri } of node.inScopeNamespaces()) this.namespace(prefix, uri);
+    if (copiesNamespaces) this.copyNamespaces(node.inScopeNamespaces());
   }
 }
 

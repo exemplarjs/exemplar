@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { marks } from '../helpers/patterns.ts';
-import { transform } from '../helpers/transform.ts';
+import { createCollectingListener, transform } from '../helpers/transform.ts';
 
 const SOURCE = '<doc><a><b/><b x="1"/></a><a><b/><b/></a></doc>';
 
@@ -128,6 +128,18 @@ describe('attributes and namespace nodes on the self and descendant-or-self axes
   ])('are not descendants of their element: %s', (pattern, expected) => {
     expect(matchesOfNodes(pattern)).toBe(expected);
   });
+});
+
+describe('element tests on the attribute and namespace axes, which no node passes', () => {
+  it.each(['attribute::element(a)[@x = 1]', 'namespace::element()[@x = 1]'])(
+    'asks nothing of elements for %s',
+    (pattern) => {
+      const { listener, warnings } = createCollectingListener();
+      const declarations = `<xsl:mode on-no-match="shallow-copy"/><xsl:template match="${pattern}"/>`;
+      expect(transform(declarations, '<a x="q"/>', { listener })).toBe('<a x="q"/>');
+      expect(warnings).toEqual([]);
+    }
+  );
 });
 
 describe('nodes with no parent, as a first step matches them (XSLT §5.5.3)', () => {

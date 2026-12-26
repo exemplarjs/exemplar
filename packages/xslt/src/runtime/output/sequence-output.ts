@@ -1,4 +1,4 @@
-import { isNode, NodeKind, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
+import { isNode, type NamespaceBinding, NodeKind, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import {
   appendItems,
   createNamespaceNode,
@@ -113,6 +113,10 @@ export class SequenceOutput extends Output {
 
   startElement(qualifiedName: string, namespaceURI: string): void {
     this.#enter().startElement(qualifiedName, namespaceURI);
+  }
+
+  copyNamespaces(namespaces: readonly NamespaceBinding[]): void {
+    (this.#currentTree as TreeOutput).copyNamespaces(namespaces);
   }
 
   endElement(): void {

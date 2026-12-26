@@ -366,7 +366,8 @@ items of sequences.
 
 `ContentOutput`, the base of all but `SequenceOutput`, applies XSLT's rules for content: adjacent atomic values become
 text separated by spaces, nodes are copied, a later attribute replaces an earlier one of the same name, and elements and
-attributes get the namespace declarations their names need.
+attributes get the namespace declarations their names need. An element copied as a child of another copy with the same
+list of namespaces usually has them in scope already, and then they are not added one by one.
 
 ### Keys and accumulators
 
@@ -406,9 +407,10 @@ cannot wait:
 - **One path for both kinds of run.** `run` gives `Awaitable<void>`: nothing, or a promise while something is pending. A
   run that waits and one that does not run the same code. Where a value is needed at once, as in a pattern or a key, a
   promise raises `PROMISE_NOT_AWAITED`.
-- **A long run yields.** The asynchronous methods count down **ticks** at each item of a loop and each template call.
-  When they run out, the run reads the clock, and once its **yield interval** has passed it lets the event loop run.
-  Output that a value is waiting for, such as a variable's content, never yields. The synchronous methods never yield.
+- **A long run yields.** The asynchronous methods count down **ticks** at each item of a loop and each
+  `xsl:call-template`. When they run out, the run reads the clock, and once its **yield interval** has passed it lets
+  the event loop run. Output that a value is waiting for, such as a variable's content, never yields. The synchronous
+  methods never yield.
 
 ## Functions
 
@@ -496,12 +498,14 @@ Each of these is tested or checked. Any change has to keep them.
 - **One class for each kind, chosen once.** An instruction never asks, as it runs, which variant it is.
 - **Owners catch inline where recursion runs.** On the synchronous paths recursion runs through, a child's errors are
   located in the owner's own method, since a helper costs a frame on every level, not speed. `runInstruction` serves the
-  rest: continuations after a wait, and instructions recursion seldom runs through, such as `xsl:try` or `xsl:merge`.
+  rest: a template rule's body, continuations after a wait, and instructions recursion seldom runs through, such as
+  `xsl:try` or `xsl:merge`.
 - **A call leaves few frames open.** Recursion depth is bounded by the bytes of the frames left open while a template
   runs, not by how many methods run, so a call's parameters and context are made by methods that return first.
   `xsl:call-template` leaves only its own `run` open. `xsl:apply-templates` leaves its `run`, the `applyTemplates` loop,
-  `applyRule` and, for a rule with parameters, `TemplateBodyInstruction`, as running rules from the loop or binding in
-  `applyRule` was slower. `xsl:next-match` and `xsl:apply-imports` still go through the base class's `run` and `call`.
+  `runInstruction` for the rule's body and, for a rule with parameters, `TemplateBodyInstruction`, as running the body
+  in the loop or binding outside that instruction was slower. A built-in rule runs straight from the loop.
+  `xsl:next-match` and `xsl:apply-imports` still go through the base class's `run` and `call`.
 - **Hot methods stay small and public.** Rare cases go in methods of their own, `#` methods are kept off the classes
   that run most, and imported enum members are copied into module constants.
 - **A hot call site should see one kind of callee.** Where many cases share one shape, one class serves them through a
