@@ -36,8 +36,8 @@ export class ScopeStack {
     this.#bases = [base];
   }
 
-  /** Enters the element a start tag opens, recording what is in scope there. */
-  enter(tag: StreamReader | AsyncStreamReader): void {
+  /** Enters the element a start tag opens, recording what is in scope there; `defaultBase` stands for an xml:base it lacks. */
+  enter(tag: StreamReader | AsyncStreamReader, defaultBase?: string): void {
     const depth = ++this.depth;
     let base: string | undefined;
     let lang: string | undefined;
@@ -48,7 +48,7 @@ export class ScopeStack {
       if (name === 'base') base = tag.attributeValue(i);
       else if (name === 'lang') lang = tag.attributeValue(i);
     }
-    this.#bases[depth] = baseOf(base, this.#bases[depth - 1] as string);
+    this.#bases[depth] = baseOf(base ?? defaultBase, this.#bases[depth - 1] as string);
     this.#langs[depth] = lang ?? this.#langs[depth - 1];
     this.#namespaces[depth] = namespacesInScope(this.#namespaces[depth - 1] as Namespaces, tag);
   }

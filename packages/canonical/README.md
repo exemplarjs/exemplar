@@ -92,6 +92,9 @@ if (signedInfo) {
 Each takes `comments: true` or `false`. Pass a `factory` to read the DTD and external entities through your resolvers
 and catalog.
 
+Every form includes the DTD's attribute defaults, so a reader with `applyAttributeDefaults: false` is refused. A DOM
+node is canonicalized as it stands: a tree built with that option off has no defaults to write.
+
 ## See also
 
 - [`@exemplarjs/xml`](https://www.npmjs.com/package/@exemplarjs/xml): The reader: pull cursor, event objects, async

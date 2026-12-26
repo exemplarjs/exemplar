@@ -1,4 +1,4 @@
-import type { AsyncStreamReader, StreamReader } from '@exemplarjs/xml';
+import { ATTRIBUTE_DEFAULT, type StreamReader } from '@exemplarjs/xml/internal';
 import type { Headers } from './resources.ts';
 
 /** What an xi:include's attributes ask for, with `parse` and `href` defaulted. */
@@ -17,9 +17,9 @@ const PRINTABLE_ASCII = /^[ -~]*$/;
 /** A `%` that does not begin an escape of two hex digits. */
 const STRAY_PERCENT = /%(?![\dA-Fa-f]{2})/;
 
-/** Reads an xi:include's attributes from its start tag. */
-export function includeAttributesOf(tag: StreamReader | AsyncStreamReader): IncludeAttributes {
-  const attribute = (name: string): string | undefined => tag.attribute(name);
+/** Reads an xi:include's attributes from its start tag, with the DTD's defaults even when the reader leaves them out. */
+export function includeAttributesOf(tag: StreamReader): IncludeAttributes {
+  const attribute = (name: string): string | undefined => tag.attribute(name) ?? tag[ATTRIBUTE_DEFAULT](name);
   return {
     parse: attribute('parse') ?? 'xml',
     href: attribute('href') ?? '',

@@ -34,6 +34,7 @@ describe('resolveOptions', () => {
       reportEntityBoundaries: false,
       copyStrings: false,
       replaceEntityReferences: true,
+      applyAttributeDefaults: true,
       supportExternalEntities: true,
       accessExternalDTD: [],
       accessExternalEntities: [],
@@ -58,6 +59,7 @@ describe('resolveOptions', () => {
     ['reportEntityBoundaries', true],
     ['copyStrings', true],
     ['replaceEntityReferences', false],
+    ['applyAttributeDefaults', false],
     ['supportExternalEntities', false],
   ] as const)('keeps %s when it is given', (name, value) => {
     expect(resolveOptions({ [name]: value })[name]).toBe(value);

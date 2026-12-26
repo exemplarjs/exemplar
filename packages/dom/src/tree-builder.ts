@@ -3,6 +3,7 @@ import type { AttributeDeclaration, EntityDeclaration, NotationDeclaration } fro
 import {
   cursorOf,
   declarationName,
+  declaredPrefixOf,
   DTD_ITEMS,
   type EntityListener,
   ErrorFactory,
@@ -69,6 +70,8 @@ export interface TreeOptions extends ContentOptions {
   readonly namespaceAware: boolean;
   /** Keep entity references as nodes holding their expansion, rather than putting the expansion in their place. */
   readonly entityReferences: boolean;
+  /** Keep the DTD's attribute defaults, which removing an attribute brings back; its namespace declarations are kept anyway. */
+  readonly attributeDefaults: boolean;
   /** Add `xmlns` attributes for the namespaces each element declares, as the reader does not report them as attributes. */
   readonly declaresNamespaces: boolean;
 }
@@ -233,6 +236,7 @@ export class TreeBuilder implements EntityListener {
     const declared = entry(this.#declared, declaration.element);
     declared.set(declaration.name, declaration);
     if (declaration.value === undefined) return;
+    if (!this.#options.attributeDefaults && declaredPrefixOf(declaration.name) === undefined) return;
     const defaults = entry(this.document._defaults, declaration.element);
     const type = declaration.type === 'ENUMERATION' ? 'NMTOKEN' : declaration.type;
     defaults.set(declaration.name, { value: declaration.value, id: declaration.type === 'ID', type });

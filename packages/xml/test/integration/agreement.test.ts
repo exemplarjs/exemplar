@@ -211,6 +211,7 @@ describe('every event, with its details and its location, is the same at every c
     { coalescing: true },
     { reportEntityBoundaries: true },
     { replaceEntityReferences: false },
+    { applyAttributeDefaults: false },
     { namespaceAware: false },
     { reportPrologWhitespace: true },
     { coalescing: true, reportEntityBoundaries: true },

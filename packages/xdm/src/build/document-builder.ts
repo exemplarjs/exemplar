@@ -49,6 +49,12 @@ const READER_OVERRIDES = {
   copyStrings: false,
 };
 
+/** What an XdmDocumentBuilder adds to its factory's options. */
+export interface XdmBuilderOptions {
+  /** Keep whitespace in elements the DTD gives element content, as text nodes; the data model leaves it out. Off by default. */
+  readonly keepIgnorableWhitespace?: boolean;
+}
+
 /**
  * Builds XDM trees with a factory's options, giving each document as an `XdmNode`.
  *
@@ -72,14 +78,19 @@ const READER_OVERRIDES = {
  */
 export class XdmDocumentBuilder {
   readonly factory: XMLInputFactory;
+  readonly options: XdmBuilderOptions;
+  /** Whether whitespace in element content makes text nodes. */
+  readonly #keepsSpace: boolean;
   /** The name table the next tree adds its names to. */
   #names = new NameTable();
 
   /** A builder that reads with a factory, which must be namespace-aware, as a tree's names are. */
-  constructor(factory: XMLInputFactory = new XMLInputFactory()) {
+  constructor(factory: XMLInputFactory = new XMLInputFactory(), options: XdmBuilderOptions = {}) {
     if (!factory.options.namespaceAware)
       throw ErrorFactory.create(InvalidArgumentError, 'XdmDocumentBuilder needs a factory with namespaceAware: true');
     this.factory = factory;
+    this.options = options;
+    this.#keepsSpace = options.keepIgnorableWhitespace ?? false;
   }
 
   /** Parses a document into a tree, or builds one from a reader from where it stands; returns its document node. */
@@ -119,7 +130,7 @@ export class XdmDocumentBuilder {
    * filters passes on; its `document` is the tree's document node once `endDocument` is called.
    */
   createSAXHandler(): XdmBuildingHandler {
-    return new XdmBuildingHandler(() => this.#treeBuilder(undefined));
+    return new XdmBuildingHandler(() => this.#treeBuilder(undefined), this.#keepsSpace);
   }
 
   /**
@@ -159,7 +170,7 @@ export class XdmDocumentBuilder {
   #parseReader(reader: StreamReader): XdmNode {
     const input = new ReaderInput(reader, { consumer: 'XdmDocumentBuilder.parse', mode: 'sync', needs: READER_NEEDS });
     const [tree, uri] = this.#readerTree(reader);
-    input.read(new CursorLoader(reader, tree));
+    input.read(new CursorLoader(reader, tree, this.#keepsSpace));
     return readerDocument(tree, input, uri);
   }
 
@@ -171,7 +182,7 @@ export class XdmDocumentBuilder {
       needs: READER_NEEDS,
     });
     const [tree, uri] = this.#readerTree(reader);
-    await input.readAsync(new CursorLoader(reader, tree));
+    await input.readAsync(new CursorLoader(reader, tree, this.#keepsSpace));
     return readerDocument(tree, input, uri);
   }
 
@@ -189,7 +200,7 @@ export class XdmDocumentBuilder {
     builder.startDocument(sourceField(source, 'systemId'));
     const baseURI = sourceField(source, 'baseURI');
     if (baseURI !== null) builder.setBaseURI(ROOT_NODE, baseURI);
-    return new CursorLoader(reader, builder);
+    return new CursorLoader(reader, builder, this.#keepsSpace);
   }
 
   /** A tree builder sized for the nodes expected, if known, sharing the builder's name table. */

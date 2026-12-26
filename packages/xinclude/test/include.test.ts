@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { XMLInputFactory } from '@exemplarjs/xml';
+import { CREATE_READER } from '@exemplarjs/xml/internal';
 import {
   attributeProblem,
   headersOf,
@@ -25,7 +26,7 @@ function include(attributes: Partial<IncludeAttributes>): IncludeAttributes {
 
 describe('includeAttributesOf', () => {
   it('reads the attributes, defaulting parse to xml and href to empty', () => {
-    const reader = new XMLInputFactory().createStreamReader('<include xpointer="p" accept-language="en"/>');
+    const reader = new XMLInputFactory()[CREATE_READER]('<include xpointer="p" accept-language="en"/>', {}, false);
     reader.next();
     expect(includeAttributesOf(reader)).toEqual(include({ href: '', xpointer: 'p', acceptLanguage: 'en' }));
   });

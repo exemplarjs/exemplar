@@ -14,6 +14,8 @@ const SUBSET_DOCUMENT =
   '<a xmlns:p="urn:p" xml:lang="en" xml:base="http://e.org/x/"><b xml:space="preserve" xmlns="urn:d">' +
   '<p:c xml:base="y/">t</p:c></b><d/></a>';
 const ALL: CanonicalMethod[] = ['c14n', 'c14n11', 'exc-c14n'];
+const SUITE_FORMS = ['suite-first', 'suite-second'] as const;
+const METHODS: CanonicalMethod[] = [...ALL, ...SUITE_FORMS];
 
 describe('canonicalize: the canonical form of a document (C14N 1.0 §1.1, C14N 1.1 §1.1)', () => {
   it.each(ALL)('%s encodes the document in UTF-8, as a string or as bytes', (method) => {
@@ -186,6 +188,18 @@ describe('canonicalize: input', () => {
     expect(canonicalize(new StreamReaderDelegate(reader))).toBe('<a b="1"></a>');
   });
 
+  it.each(METHODS)(
+    '%s applies attribute defaults whatever the factory says, and refuses a reader that leaves them out',
+    (method) => {
+      const factory = new XMLInputFactory({ applyAttributeDefaults: false });
+      const xml = '<!DOCTYPE a [<!ATTLIST a b CDATA "1">]><a/>';
+      expect(canonicalize(xml, { factory, method })).toBe('<a b="1"></a>');
+      expect(() => canonicalize(factory.createStreamReader(xml), { method })).toThrow(
+        'canonicalize needs a reader with applyAttributeDefaults: true'
+      );
+    }
+  );
+
   it('fails with C14N_UNREAD through a delegate on a DTD its reader could not read', () => {
     const reader = new XMLInputFactory().createStreamReader('<!DOCTYPE a SYSTEM "a.dtd"><a/>');
     expect(failure(new StreamReaderDelegate(reader))).toBe(ErrorCode.C14N_UNREAD);
@@ -240,7 +254,7 @@ describe('canonicalize: input', () => {
   });
 
   it('refuses the suite forms of a DOM node with an InvalidArgumentError', () => {
-    for (const method of ['suite-first', 'suite-second'] as const) {
+    for (const method of SUITE_FORMS) {
       expect(() => canonicalize(tree('<a/>'), { method })).toThrow(InvalidArgumentError);
     }
   });
@@ -288,7 +302,6 @@ describe('canonicalize: what it refuses', () => {
 
 describe('canonicalizeAsync: the same forms, of input that arrives over time', () => {
   const XML = '<?xml version="1.0"?><!--c--><a xmlns:p="urn:p" p:z="1" b="2"><p:c>t &amp; u</p:c><d/></a>\n';
-  const METHODS: CanonicalMethod[] = ['c14n', 'c14n11', 'exc-c14n', 'suite-first', 'suite-second'];
 
   /** A document as a stream of small chunks. */
   async function* trickle(xml: string): AsyncGenerator<Uint8Array> {

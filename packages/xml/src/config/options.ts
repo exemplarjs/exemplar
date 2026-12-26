@@ -104,6 +104,11 @@ export interface InputOptions {
   readonly copyStrings?: boolean;
   /** Expand entity references; when false, report each as an ENTITY_REFERENCE event. On by default. */
   readonly replaceEntityReferences?: boolean;
+  /**
+   * Report the attributes the DTD gives by default; when false, only those in the start tag. The DTD's
+   * namespace declarations, and its defaults for an `xi:include`, apply either way. On by default.
+   */
+  readonly applyAttributeDefaults?: boolean;
   /** Read external parsed entities, as the access list allows. On by default. */
   readonly supportExternalEntities?: boolean;
   /** The protocols an external DTD may be read with, such as `['file']`, or `'all'`. None by default. */
@@ -140,6 +145,7 @@ export interface ResolvedOptions {
   readonly reportEntityBoundaries: boolean;
   readonly copyStrings: boolean;
   readonly replaceEntityReferences: boolean;
+  readonly applyAttributeDefaults: boolean;
   readonly supportExternalEntities: boolean;
   readonly accessExternalDTD: AccessList;
   readonly accessExternalEntities: AccessList;
@@ -167,6 +173,7 @@ export function resolveOptions(options: InputOptions): ResolvedOptions {
     reportEntityBoundaries: options.reportEntityBoundaries ?? false,
     copyStrings: options.copyStrings ?? false,
     replaceEntityReferences: options.replaceEntityReferences ?? true,
+    applyAttributeDefaults: options.applyAttributeDefaults ?? true,
     supportExternalEntities: options.supportExternalEntities ?? true,
     accessExternalDTD: options.accessExternalDTD ?? [],
     accessExternalEntities: options.accessExternalEntities ?? [],

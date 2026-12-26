@@ -15,9 +15,13 @@ describe('VC: Standalone Document Declaration (§2.9)', () => {
     expect(validity(standalone('yes', '<a><b d="y"/></a>'), options)).toEqual([]);
   });
 
-  it('reports an attribute defaulted from an external declaration', () => {
-    expect(validity(standalone('yes', '<a><b/></a>'), options)).toEqual([ErrorCode.VC_STANDALONE]);
-  });
+  it.each([true, false])(
+    'reports an attribute defaulted from an external declaration, applied or not (%s)',
+    (applied) => {
+      const xml = standalone('yes', '<a><b/></a>');
+      expect(validity(xml, { ...options, applyAttributeDefaults: applied })).toEqual([ErrorCode.VC_STANDALONE]);
+    }
+  );
 
   it('reports a tokenized value that normalization under an external declaration changes', () => {
     expect(validity(standalone('yes', '<a><b d="y" t=" p  q "/></a>'), options)).toEqual([ErrorCode.VC_STANDALONE]);

@@ -29,6 +29,8 @@ export const INCLUDED_DECLARATIONS: unique symbol = Symbol('includedDeclarations
 export const READER_OPTIONS: unique symbol = Symbol('readerOptions');
 /** The namespace bindings in scope at the current element. */
 export const NAMESPACES_IN_SCOPE: unique symbol = Symbol('namespacesInScope');
+/** The value the DTD gives by default to an attribute the start tag leaves out, whether or not the cursor reports it. */
+export const ATTRIBUTE_DEFAULT: unique symbol = Symbol('attributeDefault');
 /** The `xml:` attributes of the current element's ancestors. */
 export const ANCESTOR_XML_ATTRIBUTES: unique symbol = Symbol('ancestorXmlAttributes');
 

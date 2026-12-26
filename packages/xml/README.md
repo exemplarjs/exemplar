@@ -122,6 +122,10 @@ for (let type = book.next(); type !== EventType.END_DOCUMENT; type = book.next()
 `fileResolver({ root })` from `@exemplarjs/xml/resolvers/file` reads files below a root on Node and Bun, and
 `fetchResolver()` from `@exemplarjs/xml/resolvers` reads over HTTP in async readers.
 
+With `applyAttributeDefaults: false`, a reader reports only the attributes written in the document, though the DTD's
+namespace declarations still apply. Defaults that carry meaning are left out too, such as `xml:space`, `xml:lang` and
+`xml:base`, and the `class` attributes that DITA stylesheets match.
+
 ### Filters
 
 `createFilteredReader` from `@exemplarjs/xml/filters` passes on only the events a function accepts. It runs inside the

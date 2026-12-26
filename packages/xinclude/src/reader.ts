@@ -13,6 +13,7 @@ import {
 import {
   abandon,
   ADD_FILTER,
+  ATTRIBUTE_DEFAULT,
   type AsyncOpenedSource,
   type DecoderRegistry,
   type EntityListener,
@@ -239,7 +240,7 @@ export class XIncludeReader extends SplicingReader {
       return SKIP;
     }
     if (event !== START_ELEMENT) return SKIP;
-    this.#scopes.enter(this);
+    this.#enterScope();
     const depth = this.#scopes.depth;
     if (!selection.select(this, depth)) return SKIP;
     this.#origin = this.#scopes.scopeAt(depth - 1);
@@ -249,7 +250,7 @@ export class XIncludeReader extends SplicingReader {
   /** An event of the document's own. */
   #ownEvent(event: EventType): number {
     if (event === START_ELEMENT) {
-      this.#scopes.enter(this);
+      this.#enterScope();
       return this.#ownStartTag();
     }
     const openInclude = this.#openIncludes.at(-1);
@@ -271,6 +272,12 @@ export class XIncludeReader extends SplicingReader {
   #textOutsideRoot(text: string): number {
     if (!isAllWhitespace(text)) this.#failTextAtRoot();
     return this.#options.reportPrologWhitespace ? SPACE : SKIP;
+  }
+
+  /** Records the scope of an own start tag; an xi:include has the DTD's default xml:base even when the reader leaves it out. */
+  #enterScope(): void {
+    const isInclude = this.ownNamespaceURI() === XINCLUDE_NAMESPACE && this.ownLocalName() === 'include';
+    this.#scopes.enter(this, isInclude ? this[ATTRIBUTE_DEFAULT]('xml:base') : undefined);
   }
 
   /** An own start tag, once its scope is recorded. */

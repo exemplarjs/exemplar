@@ -42,6 +42,8 @@ interface ScopedBinding extends NamespaceBinding {
  */
 export class XdmBuildingHandler {
   readonly #newTree: () => TreeBuilder;
+  /** Whether whitespace in element content makes text nodes. */
+  readonly #keepsSpace: boolean;
   #tree: TreeBuilder | undefined;
   /** Where the events are, for the errors the checks throw. */
   readonly #where = (): Location => locationOf(this.#locator);
@@ -58,8 +60,9 @@ export class XdmBuildingHandler {
   #entities = new OpenEntities();
 
   /** A handler whose trees come from `newTree`, which the builder gives. @internal */
-  constructor(newTree: () => TreeBuilder) {
+  constructor(newTree: () => TreeBuilder, keepsSpace: boolean) {
     this.#newTree = newTree;
+    this.#keepsSpace = keepsSpace;
   }
 
   /** The document node of the tree built, once `endDocument` has been called. */
@@ -135,8 +138,10 @@ export class XdmBuildingHandler {
     else this.#requireTree().text(text);
   }
 
-  /** Whitespace in element content, which makes no text node as XDM builds a tree from an infoset. */
-  ignorableWhitespace(_text: string): void {}
+  /** Whitespace in element content, which makes a text node only if the builder keeps it. */
+  ignorableWhitespace(text: string): void {
+    if (this.#keepsSpace && this.#structure.depth > 0) this.#requireTree().text(text);
+  }
 
   comment(text: string): void {
     if (!this.#inDTD) this.#requireTree().comment(text);

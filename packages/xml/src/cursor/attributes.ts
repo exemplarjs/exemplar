@@ -32,12 +32,17 @@ export class AttributeList {
   readonly localNames: string[] = [];
   /** Each attribute's namespace URI, `''` for none; set by `resolveNamespaces`. */
   readonly uris: string[] = [];
-  /** The indexes of the attributes the accessors report: all but `xmlns` declarations unless `namespacePrefixes` is on. */
+  /** The indexes of the attributes the accessors report; see `AttributeCollector`. */
   readonly visible: number[] = [];
   /** How many attributes the list holds now. */
   count = 0;
   /** How many of them the accessors report. */
   visibleCount = 0;
+  readonly #reportsDefaults: boolean;
+
+  constructor(reportsDefaults: boolean) {
+    this.#reportsDefaults = reportsDefaults;
+  }
 
   /** Empties the list for the next start tag. */
   clear(): void {
@@ -58,16 +63,29 @@ export class AttributeList {
     this.uris[i] = '';
   }
 
+  /** The index of the attribute with a qualified name, or -1. */
+  indexOf(name: string): number {
+    const attributeIndex = this.names.indexOf(name);
+    // A name past the count is an earlier start tag's.
+    return attributeIndex < this.count ? attributeIndex : -1;
+  }
+
   /** Whether the attribute at `attributeIndex` declares a namespace: `xmlns` or `xmlns:p`. */
   isDeclaration(attributeIndex: number): boolean {
     const name = this.names[attributeIndex] as string;
     return name === 'xmlns' || name.startsWith('xmlns:');
   }
 
-  /** Lists every attribute as visible, for a reader that is not namespace-aware. */
-  showAll(): void {
-    for (let i = 0; i < this.count; i++) this.visible[i] = i;
-    this.visibleCount = this.count;
+  /** Whether the attribute at `attributeIndex` is a default the reader does not report, though a validator sees it. */
+  isLeftOut(attributeIndex: number): boolean {
+    return !this.#reportsDefaults && !this.isSpecified[attributeIndex] && !this.isDeclaration(attributeIndex);
+  }
+
+  /** Lists the attributes to report, for a reader that is not namespace-aware. */
+  showReported(): void {
+    let visibleCount = 0;
+    for (let i = 0; i < this.count; i++) if (!this.isLeftOut(i)) this.visible[visibleCount++] = i;
+    this.visibleCount = visibleCount;
   }
 
   /** Applies the namespace declarations among the attributes of the start tag `tokenizer` holds, recording each in `scopes`. */
@@ -103,6 +121,7 @@ export class AttributeList {
         if (showDeclarations) this.visible[visibleCount++] = i;
         continue;
       }
+      if (this.isLeftOut(i)) continue;
       this.#resolvePrefixOf(i, bindings, tokenizer);
       const key = `${this.uris[i]}\u0000${this.localNames[i]}`;
       if (seen.has(key)) {

@@ -33,9 +33,9 @@ const { NEED_INPUT } = events.EventType;
 
 /** What a DocumentBuilder adds to its factory's options, named as JAXP's `DocumentBuilderFactory` names them. */
 export interface BuilderOptions {
-  /** Leave comments out of the tree. */
+  /** Leave comments out of the tree. Off by default. */
   readonly ignoringComments?: boolean;
-  /** Leave out whitespace in elements the DTD gives element content. */
+  /** Leave out whitespace in elements the DTD gives element content. Off by default. */
   readonly ignoringElementContentWhitespace?: boolean;
   /**
    * What `getAttribute` gives for an attribute an element lacks: `'null'`, as browsers do, by
@@ -168,6 +168,7 @@ export class DocumentBuilder {
       ...this.#ignoring,
       namespaceAware: options.namespaceAware,
       coalescing: options.coalescing,
+      attributeDefaults: options.applyAttributeDefaults,
       entityReferences: false,
       declaresNamespaces: options.namespaceAware && !options.namespacePrefixes,
     });
@@ -185,6 +186,7 @@ export class DocumentBuilder {
       ...this.#ignoring,
       namespaceAware: options.namespaceAware,
       coalescing: options.coalescing,
+      attributeDefaults: options.applyAttributeDefaults,
       entityReferences: !options.replaceEntityReferences,
       declaresNamespaces: false,
     });

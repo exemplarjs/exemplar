@@ -26,6 +26,7 @@ import { EventType } from './event-type.ts';
 import {
   ADD_FILTER,
   ANCESTOR_XML_ATTRIBUTES,
+  ATTRIBUTE_DEFAULT,
   DTD_COMPLETE,
   DTD_ITEMS,
   type EntityListener,
@@ -266,6 +267,11 @@ export class StreamReader {
     return this.#options;
   }
 
+  /** The value the DTD gives by default to the attribute with a qualified name that the start tag leaves out, reported or not. @internal */
+  [ATTRIBUTE_DEFAULT](name: string): string | undefined {
+    return this.#attributes.defaultOf(name);
+  }
+
   /** The `xml:` attributes of the current element's ancestors, outermost first, as qualified name and value. @internal */
   [ANCESTOR_XML_ATTRIBUTES](): readonly [string, string][] {
     return this.#attributes.xmlAttributesAbove(this[CURRENT_ELEMENT_DEPTH]());
@@ -417,14 +423,17 @@ export class StreamReader {
     return this[AS_RETURNED](this.#scopes.declaredPrefix(this[CURRENT_SCOPE_DEPTH](), index, this.#core.tokenizer));
   }
 
-  /** How many attributes the current start tag has, without `xmlns` attributes unless `namespacePrefixes` is on. */
+  /**
+   * How many attributes the current start tag has, without `xmlns` attributes unless `namespacePrefixes` is on, nor
+   * the DTD's defaults when `applyAttributeDefaults` is off.
+   */
   attributeCount(): number {
     return this.#core.event === START_ELEMENT ? this.#attributes.count(this.#core.tokenizer) : 0;
   }
 
   /**
    * The index in the start tag of the attribute the caller numbers `attributeIndex`, which differs when
-   * `xmlns` attributes are hidden. Throws a RangeError unless `attributeIndex` is an integer below attributeCount().
+   * any are hidden. Throws a RangeError unless `attributeIndex` is an integer below attributeCount().
    */
   private [TAG_ATTRIBUTE_INDEX](attributeIndex: number): number {
     if (this.#core.event !== START_ELEMENT || !isIndex(attributeIndex)) return outOfRange('Attribute', attributeIndex);

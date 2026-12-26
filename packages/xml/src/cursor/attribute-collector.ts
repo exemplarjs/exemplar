@@ -42,7 +42,8 @@ type Report = (code: ErrorCode, message: string, index: number) => void;
  *
  * Two numberings appear. A tag index counts the attributes as the start tag writes them, followed
  * by any defaults. The reader's callers count only the attributes they are shown: `xmlns`
- * declarations are hidden unless `namespacePrefixes` is on. `tagIndexOf` turns the second into the first.
+ * declarations are hidden unless `namespacePrefixes` is on, and defaults when
+ * `applyAttributeDefaults` is off. `tagIndexOf` turns the second into the first.
  */
 export class AttributeCollector {
   readonly #options: ResolvedOptions;
@@ -89,7 +90,7 @@ export class AttributeCollector {
 
   /** The attributes as strings, made when first needed. */
   get list(): AttributeList {
-    this.#attributeList ??= new AttributeList();
+    this.#attributeList ??= new AttributeList(this.#options.applyAttributeDefaults);
     return this.#attributeList;
   }
 
@@ -283,7 +284,7 @@ export class AttributeCollector {
     }
     if (declared) this.#addDefaultAttributes(declared);
     if (!this.#options.namespaceAware) {
-      list.showAll();
+      list.showReported();
       return;
     }
     this.#readXmlId(tokenizer, declared);
@@ -306,8 +307,8 @@ export class AttributeCollector {
   /** Makes the `xml:id` attribute an ID, normalized as one, and reports what breaks the xml:id rules (xml:id §4). */
   #readXmlId(tokenizer: Tokenizer, declared: ReadonlyMap<string, AttributeDeclaration> | undefined): void {
     const list = this.list;
-    const xmlIdIndex = list.names.indexOf('xml:id');
-    if (xmlIdIndex === -1 || xmlIdIndex >= list.count) return;
+    const xmlIdIndex = list.indexOf('xml:id');
+    if (xmlIdIndex === -1 || list.isLeftOut(xmlIdIndex)) return;
     list.values[xmlIdIndex] = this.#checkXmlId(
       tokenizer,
       normalizeTokens(list.values[xmlIdIndex] as string),
@@ -348,7 +349,15 @@ export class AttributeCollector {
     }
   }
 
-  /** How many attributes the accessors report: all but `xmlns` attributes, unless `namespacePrefixes` is on. */
+  /** The value the DTD gives by default to the attribute with a qualified name, when the start tag leaves it out. */
+  defaultOf(name: string): string | undefined {
+    if (!this.listed) return undefined;
+    const list = this.list;
+    const attributeIndex = list.indexOf(name);
+    return attributeIndex === -1 || list.isSpecified[attributeIndex] ? undefined : list.values[attributeIndex];
+  }
+
+  /** How many attributes the accessors report. */
   count(tokenizer: Tokenizer): number {
     if (this.listed) return this.list.visibleCount;
     return this.#declarationsHidden ? this.#visibleCount : tokenizer.attributeCount;
