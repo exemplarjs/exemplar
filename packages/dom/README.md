@@ -72,8 +72,10 @@ doc.documentElement?.setAttribute('checked', 'yes');
 ```
 
 `await builder.parseAsync(stream)` builds from a stream. The builder adds JAXP's `ignoringComments` and
-`ignoringElementContentWhitespace`, and with the factory's `replaceEntityReferences: false` entity references stay in
-the tree as read-only nodes holding their expansion.
+`ignoringElementContentWhitespace`, both off by default. With the factory's `replaceEntityReferences: false`, entity
+references stay in the tree as read-only nodes holding their expansion. With its `applyAttributeDefaults: false`, the
+tree has none of the DTD's attribute defaults but namespace declarations, and removing an attribute does not bring its
+default back.
 
 ### Code written for browsers
 

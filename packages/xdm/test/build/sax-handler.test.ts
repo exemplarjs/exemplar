@@ -180,8 +180,9 @@ describe('XdmBuildingHandler', () => {
     ).toMatchObject({ code: 'WF_EMPTY_DOCUMENT', line: 2, column: 5, ...where });
   });
 
-  it('passes over whitespace outside the root', () => {
-    const handler = builder.createSAXHandler();
+  it.each([false, true])('passes over whitespace outside the root, keeping it inside or not (%s)', (keeping) => {
+    const options = { keepIgnorableWhitespace: keeping };
+    const handler = new XdmDocumentBuilder(undefined, options).createSAXHandler();
     handler.startDocument();
     handler.ignorableWhitespace('\n');
     handler.startElement('', 'a', 'a', NONE);

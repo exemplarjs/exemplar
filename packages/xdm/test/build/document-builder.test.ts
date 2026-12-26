@@ -69,6 +69,23 @@ describe('XdmDocumentBuilder', () => {
     expect(document.stringValue).toBe('');
   });
 
+  it('keeps ignorable whitespace when asked, but none outside the document element', async () => {
+    const factory = new XMLInputFactory({ reportPrologWhitespace: true });
+    const builder = new XdmDocumentBuilder(factory, { keepIgnorableWhitespace: true });
+    const xml = '<!DOCTYPE a [<!ELEMENT a (b*)><!ELEMENT b EMPTY>]>\n<a>\n <b/> <b/></a>\n';
+    const documents = [
+      builder.parse(xml),
+      await builder.parseAsync(xml),
+      builder.parse(factory.createStreamReader(xml)),
+      await builder.parseAsync(factory.createAsyncStreamReader(xml)),
+      builder.build(factory.createEventReader(xml)),
+    ];
+    for (const document of documents) {
+      expect(labels(document.children())).toEqual(['element a']);
+      expect(labels(at(document, 0).children())).toEqual(['text(\n )', 'element b', 'text( )', 'element b']);
+    }
+  });
+
   it('builds a whole document from a reader at its start, through its filters and delegates', () => {
     const factory = new XMLInputFactory();
     const reader = createFilteredReader(

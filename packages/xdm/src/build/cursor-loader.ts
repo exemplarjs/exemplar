@@ -34,15 +34,18 @@ export function flagsOf(type: string): number {
 export class CursorLoader implements EntityListener {
   readonly reader: StreamReader;
   readonly #builder: TreeBuilder;
+  /** Whether whitespace in element content makes text nodes. */
+  readonly #keepsSpace: boolean;
   /** The entities being expanded. */
   readonly #entities = new OpenEntities();
   /** The namespace URI last seen, as the reader gave it, and the name table's copy of it. */
   #lastURI = '';
   #lastCopy = '';
 
-  constructor(reader: StreamReader, builder: TreeBuilder) {
+  constructor(reader: StreamReader, builder: TreeBuilder, keepsSpace: boolean) {
     this.reader = reader;
     this.#builder = builder;
+    this.#keepsSpace = keepsSpace;
     cursorOf(reader)[LISTEN_ENTITIES](this);
   }
 
@@ -62,8 +65,8 @@ export class CursorLoader implements EntityListener {
         this.#builder.text(this.reader.text());
         break;
       }
-      // Whitespace in element content makes no text node as XDM builds a tree from an infoset.
       case SPACE: {
+        if (this.#keepsSpace) this.#builder.text(this.reader.text());
         break;
       }
       default: {

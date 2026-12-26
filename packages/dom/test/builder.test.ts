@@ -432,6 +432,15 @@ describe('DocumentBuilder.parse: attribute declarations', () => {
     expect(document.createElement('r').getAttribute('a')).toBe('first');
   });
 
+  it('keeps only the namespace declarations among the defaults with applyAttributeDefaults off', () => {
+    const xml = '<!DOCTYPE r [<!ATTLIST r a CDATA "1" b CDATA "2" xmlns:p CDATA #FIXED "urn:p">]><r a="v"/>';
+    const document = build(xml, { applyAttributeDefaults: false });
+    const root = document.documentElement as Element;
+    root.removeAttribute('a');
+    for (const element of [root, document.createElement('r')])
+      expect(['a', 'b', 'xmlns:p'].filter((name) => element.hasAttribute(name))).toEqual(['xmlns:p']);
+  });
+
   it('keeps no default for an attribute declared with none', () => {
     const document = build('<!DOCTYPE r [<!ATTLIST r a CDATA #IMPLIED>]><r a="v"/>');
     document.documentElement?.removeAttribute('a');

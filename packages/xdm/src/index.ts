@@ -10,7 +10,7 @@ export {
   nodesAfter,
 } from './axes/axis.ts';
 export { IllegalStateError, InvalidArgumentError } from '@exemplarjs/xml';
-export { XdmDocumentBuilder } from './build/document-builder.ts';
+export { type XdmBuilderOptions, XdmDocumentBuilder } from './build/document-builder.ts';
 export { XdmBuildingHandler } from './build/sax-handler.ts';
 export { NO_NAME, NameTable, SEVERAL_CODES } from './names/name-table.ts';
 export { type ExpandedName, NameWildcard } from './names/name-wildcard.ts';

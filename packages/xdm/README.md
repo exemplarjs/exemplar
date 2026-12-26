@@ -82,6 +82,10 @@ doc.elementById('b1')?.nodeName?.localName; // 'book'
 catalogs and XInclude all do; documents are always read with namespaces and with entity references expanded, as the data
 model asks.
 
+Whitespace in an element that the DTD says holds only elements makes no text node, as the data model asks. To keep it,
+pass `{ keepIgnorableWhitespace: true }` after the factory. `DocumentBuilder` in `@exemplarjs/dom` keeps it by default,
+as DOM does.
+
 ### Walk it
 
 Every axis of XPath is there, in its order: document order for the forward axes, nearest first for the reverse ones. A

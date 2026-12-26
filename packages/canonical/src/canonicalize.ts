@@ -167,14 +167,16 @@ function formOf(
 /** Whether a form's input is all there, or arrives over time. */
 type ReadingMode = 'sync' | 'async';
 
+/** The reader options the suite's forms need of a reader they are given. */
+const SUITE_NEEDS = { applyAttributeDefaults: true };
+
 /** The reader options the Canonical XML forms need of a reader they are given. */
-const CANONICAL_NEEDS = { namespaceAware: true, replaceEntityReferences: true };
+const CANONICAL_NEEDS = { ...SUITE_NEEDS, namespaceAware: true, replaceEntityReferences: true };
 
 /** The cursor options canonicalization reads with. */
 const READER_OVERRIDES = {
-  namespaceAware: true,
+  ...CANONICAL_NEEDS,
   namespacePrefixes: false,
-  replaceEntityReferences: true,
   supportExternalEntities: true,
   coalescing: false,
   reportEntityBoundaries: false,
@@ -361,7 +363,7 @@ class SuiteForm {
 
   constructor(reader: StreamReader, isSecondForm: boolean, mode: ReadingMode) {
     this.#reader = reader;
-    this.#input = new ReaderInput(reader, { consumer: 'canonicalize', mode });
+    this.#input = new ReaderInput(reader, { consumer: 'canonicalize', mode, needs: SUITE_NEEDS });
     this.#isSecondForm = isSecondForm;
     this.#version11 = reader.version() === '1.1';
   }

@@ -2,7 +2,7 @@ import { factory, failure, type Files, included, MAIN, read, XI } from '@test/he
 import { describe, expect, it } from 'vitest';
 import { SAXParser } from '@exemplarjs/sax';
 import { errorOf } from '@exemplarjs/test-support';
-import { EventType, InvalidArgumentError, XMLError, XMLInputFactory } from '@exemplarjs/xml';
+import { EventType, type InputOptions, InvalidArgumentError, XMLError, XMLInputFactory } from '@exemplarjs/xml';
 import { xincludeProcessor } from '@/index';
 
 const FILES: Files = {
@@ -21,8 +21,8 @@ const FILES: Files = {
 };
 
 /** The document read from MAIN, without the fix-ups, so that only what is included shows. */
-function plain(main: string, files: Files = FILES): string {
-  return read(files, main, { settings: { fixupBaseURIs: false, fixupLanguage: false } });
+function plain(main: string, files: Files = FILES, options: InputOptions = {}): string {
+  return read(files, main, { settings: { fixupBaseURIs: false, fixupLanguage: false }, options });
 }
 
 describe('xi:include with parse="xml" (XInclude §4.2)', () => {
@@ -317,6 +317,40 @@ describe('xi:include attribute errors (XInclude §3.1)', () => {
     const error = errorOf(XMLError, () => read(FILES, `<r ${XI}>\n<xi:include href="a#b"/></r>`));
     expect([error.line, error.column]).toEqual([2, 1]);
   });
+});
+
+describe('xi:include attributes the DTD gives by default (XInclude §3.1)', () => {
+  /** What a main document gives whose DTD declares the attributes of its one xi:include, whose own are `written`. */
+  const withDefaults = (declared: string, written: string, options: InputOptions): string => {
+    const dtd = `<!DOCTYPE r [<!ATTLIST xi:include ${declared}>]>`;
+    return plain(`${dtd}<r ${XI}><xi:include ${written}/></r>`, FILES, options);
+  };
+
+  it.each([{}, { applyAttributeDefaults: false }])('apply though the reader may leave defaults out: %o', (options) => {
+    const text = `<r ${XI}>Some &lt;text> &amp; more</r>`;
+    expect(withDefaults('parse CDATA "text"', 'href="note.txt"', options)).toBe(text);
+    expect(withDefaults('parse CDATA "text" href CDATA "note.txt"', '', options)).toBe(text);
+    expect(withDefaults('parse CDATA "text"', 'href="plain.xml" parse="xml"', options)).toBe(
+      `<r ${XI}><plain></plain></r>`
+    );
+  });
+
+  it.each([{}, { applyAttributeDefaults: false }])(
+    'include xml:base, which href is resolved against: %o',
+    (options) => {
+      const files = { ...FILES, 'file:///doc/sub/plain.xml': '<sub/>' };
+      const dtd = '<!DOCTYPE r [<!ATTLIST xi:include xml:base CDATA "sub/">]>';
+      const including = (written: string) => plain(`${dtd}<r ${XI}><xi:include ${written}/></r>`, files, options);
+      expect(including('href="plain.xml"')).toBe(`<r ${XI}><sub></sub></r>`);
+      expect(including('href="plain.xml" xml:base="file:///base/"')).toBe(`<r ${XI}><from-base></from-base></r>`);
+      const nested =
+        '<xi:include href="none.xml"><xi:fallback><xi:include href="../plain.xml"/></xi:fallback></xi:include>';
+      const both = `<!DOCTYPE r [<!ATTLIST xi:include xml:base CDATA "sub/">]><r ${XI}>${nested}</r>`;
+      expect(plain(both, { ...FILES, 'file:///doc/sub/plain.xml': '<sub/>' }, options)).toBe(
+        `<r ${XI}><sub></sub></r>`
+      );
+    }
+  );
 });
 
 describe('inclusion loops (XInclude §4.2.7)', () => {

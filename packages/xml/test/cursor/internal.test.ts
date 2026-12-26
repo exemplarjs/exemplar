@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ADD_FILTER,
   ANCESTOR_XML_ATTRIBUTES,
+  ATTRIBUTE_DEFAULT,
   CREATE_READER,
   DTD_COMPLETE,
   DTD_ITEMS,
@@ -34,6 +35,7 @@ describe('the cursor hooks', () => {
     const hooks = [
       ADD_FILTER,
       ANCESTOR_XML_ATTRIBUTES,
+      ATTRIBUTE_DEFAULT,
       CREATE_READER,
       DTD_COMPLETE,
       DTD_ITEMS,

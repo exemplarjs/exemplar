@@ -6,6 +6,7 @@ describe('@exemplarjs/xml/internal', () => {
     expect(Object.keys(internal).toSorted()).toEqual([
       'ADD_FILTER',
       'ANCESTOR_XML_ATTRIBUTES',
+      'ATTRIBUTE_DEFAULT',
       'BYTE_BITS',
       'BYTE_MASK',
       'BYTE_ORDER_MARK',

@@ -1,5 +1,7 @@
-import { errorOf, parseEveryWay } from '@test/helpers/parse';
+import { cursor, errorOf, parseEveryWay } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
+import { ATTRIBUTE_DEFAULT } from '@/cursor/internal';
+import { EventType } from '@/index';
 
 describe('attributes (§3.1)', () => {
   it('rejects an attribute that appears twice (WFC: Unique Att Spec)', () => {
@@ -48,5 +50,17 @@ describe('namespace errors in a start tag (Namespaces §3, §6.3)', () => {
   it('reports a namespace error in a defaulted attribute at the start tag', () => {
     const dtd = '<!DOCTYPE a [<!ATTLIST a q:b CDATA "x">]>';
     expect(errorOf(`${dtd}<a c="1"/>`)).toMatchObject({ code: 'NS_UNBOUND_PREFIX', column: dtd.length + 1 });
+  });
+});
+
+describe('the default of an attribute the start tag leaves out', () => {
+  it.each([true, false])('is given whether the reader reports defaults or not (%s)', (applyAttributeDefaults) => {
+    const xml = '<!DOCTYPE a [<!ATTLIST a x CDATA "1" y CDATA "2">]><a y="3"><b/></a>';
+    const reader = cursor(xml, { applyAttributeDefaults });
+    const defaults = () => ['x', 'y', 'z'].map((name) => reader[ATTRIBUTE_DEFAULT](name));
+    while (reader.next() !== EventType.START_ELEMENT);
+    expect(defaults()).toEqual(['1', undefined, undefined]);
+    reader.next();
+    expect([reader.name(), ...defaults()]).toEqual(['b', undefined, undefined, undefined]);
   });
 });
