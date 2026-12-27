@@ -1,168 +1,152 @@
 import { ErrorFactory, IllegalStateError } from '@/util/errors';
-import { EventType, isCharacterData } from './event-type.ts';
+import * as EventCode from './event-codes.ts';
+import { EventType, isCharacterData, isSkippable } from './event-type.ts';
 
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  END_DOCUMENT,
-  CDATA,
-  NEED_INPUT,
-} = EventType;
+/**
+ * What a cursor and a delegate over one have in common: the methods that read several events, or look
+ * through the attributes. They go through the reader's own `next()` and accessors, so a delegate's
+ * overrides of those apply here too.
+ */
+export abstract class NavigableReader {
+  abstract next(): EventType;
 
-/** The part of a reader the navigation helpers use. */
-interface Navigable {
-  next(): EventType;
+  abstract eventType(): EventType;
 
-  eventType(): EventType;
+  abstract fill(): Promise<void>;
 
-  fill(): Promise<void>;
+  abstract text(): string;
 
-  text(): string;
+  abstract isWhitespace(): boolean;
 
-  isWhitespace(): boolean;
-}
+  abstract attributeCount(): number;
 
-/** Skips whitespace, comments and PIs to the next start or end tag. */
-export function nextTag(reader: Navigable): EventType {
-  for (;;) {
-    const event = reader.next();
-    if (event === START_ELEMENT || event === END_ELEMENT) return event;
-    passOver(reader, event, 'nextTag');
+  abstract attributeLocalName(index: number): string;
+
+  abstract attributeNamespace(index: number): string;
+
+  abstract attributeValue(index: number): string;
+
+  /** The value of the attribute with a local name and namespace URI, `''` for none; undefined when there is none. */
+  attribute(localName: string, namespaceURI = ''): string | undefined {
+    for (let i = 0; i < this.attributeCount(); i++) {
+      if (this.attributeLocalName(i) === localName && this.attributeNamespace(i) === namespaceURI) {
+        return this.attributeValue(i);
+      }
+    }
+    return undefined;
+  }
+
+  /** Skips whitespace, comments and PIs to the next start or end tag. */
+  nextTag(): EventType {
+    for (;;) {
+      const event = this.next();
+      if (event === EventCode.START_ELEMENT || event === EventCode.END_ELEMENT) return event;
+      if (event === EventCode.NEED_INPUT) throw needsInputError('nextTag');
+      checkSkippable(this, event);
+    }
+  }
+
+  /** Like `nextTag()`, awaiting input when an asynchronous reader needs it. */
+  async nextTagAsync(): Promise<EventType> {
+    for (;;) {
+      const event = this.next();
+      if (event === EventCode.START_ELEMENT || event === EventCode.END_ELEMENT) return event;
+      // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
+      if (event === EventCode.NEED_INPUT) await this.fill();
+      else checkSkippable(this, event);
+    }
+  }
+
+  /** Reads a text-only element's text and stops at its end tag. */
+  elementText(): string {
+    checkAtStartTag(this, 'elementText');
+    let text = '';
+    for (;;) {
+      const event = this.next();
+      if (event === EventCode.END_ELEMENT) return text;
+      if (event === EventCode.NEED_INPUT) throw needsInputError('elementText');
+      text += eventText(this, event, 'elementText');
+    }
+  }
+
+  /** Like `elementText()`, awaiting input when an asynchronous reader needs it. */
+  async elementTextAsync(): Promise<string> {
+    checkAtStartTag(this, 'elementTextAsync');
+    let text = '';
+    for (;;) {
+      const event = this.next();
+      if (event === EventCode.END_ELEMENT) return text;
+      // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
+      if (event === EventCode.NEED_INPUT) await this.fill();
+      else text += eventText(this, event, 'elementTextAsync');
+    }
+  }
+
+  /** At a start tag, skips the element and everything in it, stopping at its end tag. */
+  skipElement(): void {
+    checkAtStartTag(this, 'skipElement');
+    for (let depth = 1; depth > 0;) {
+      const event = this.next();
+      if (event === EventCode.NEED_INPUT) throw needsInputError('skipElement');
+      depth += depthChange(event);
+    }
+  }
+
+  /** Like `skipElement()`, awaiting input when an asynchronous reader needs it. */
+  async skipElementAsync(): Promise<void> {
+    checkAtStartTag(this, 'skipElementAsync');
+    for (let depth = 1; depth > 0;) {
+      const event = this.next();
+      // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
+      if (event === EventCode.NEED_INPUT) await this.fill();
+      else depth += depthChange(event);
+    }
+  }
+
+  /** Calls `handle` for each event to the end of the document, awaiting input as it is needed. */
+  async forEachEvent(
+    handle: (type: Exclude<EventType, typeof EventType.NEED_INPUT>, reader: this) => void
+  ): Promise<void> {
+    for (let type = this.next(); ; type = this.next()) {
+      if (type === EventCode.NEED_INPUT) {
+        await this.fill();
+        continue;
+      }
+      handle(type, this);
+      if (type === EventCode.END_DOCUMENT) return;
+    }
   }
 }
 
-/** Like `nextTag()`, awaiting input when an asynchronous reader needs it. */
-export async function nextTagAsync(reader: Navigable): Promise<EventType> {
-  for (;;) {
-    const event = reader.next();
-    if (event === START_ELEMENT || event === END_ELEMENT) return event;
-    // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-    if (event === NEED_INPUT) await reader.fill();
-    else passOver(reader, event, 'nextTag');
-  }
+/** Throws unless a reader is at a start tag, where `method` must be called. */
+function checkAtStartTag(reader: NavigableReader, method: string): void {
+  if (reader.eventType() !== EventCode.START_ELEMENT)
+    throw ErrorFactory.create(IllegalStateError, `${method}() needs a START_ELEMENT`);
 }
 
-/** Checks that `nextTag()` may skip an event: whitespace, in a CDATA section too, a comment, a PI, or an async reader's START_DOCUMENT. */
-function passOver(reader: Navigable, event: EventType, method: string): void {
-  if (event === NEED_INPUT) throw cannotWait(method);
-  const skippable =
-    event === START_DOCUMENT ||
-    event === COMMENT ||
-    event === PROCESSING_INSTRUCTION ||
-    event === SPACE ||
-    ((event === CHARACTERS || event === CDATA) && reader.isWhitespace());
+/** Checks that `nextTag()` may skip an event: whitespace, a comment, a PI, or an async reader's START_DOCUMENT. */
+function checkSkippable(reader: NavigableReader, event: EventType): void {
+  const skippable = isSkippable(event) || (isCharacterData(event) && reader.isWhitespace());
   if (!skippable) throw ErrorFactory.create(IllegalStateError, 'Expected a start or end tag');
-}
-
-/** Reads a text-only element's text and stops at its end tag. */
-export function elementText(reader: Navigable): string {
-  if (reader.eventType() !== START_ELEMENT)
-    throw ErrorFactory.create(IllegalStateError, 'elementText() needs a START_ELEMENT');
-  let text = '';
-  for (;;) {
-    const event = reader.next();
-    if (event === END_ELEMENT) return text;
-    if (event === NEED_INPUT) throw cannotWait('elementText');
-    text += eventText(reader, event, 'elementText');
-  }
-}
-
-/** Like `elementText()`, awaiting input when an asynchronous reader needs it. */
-export async function elementTextAsync(reader: Navigable): Promise<string> {
-  if (reader.eventType() !== START_ELEMENT)
-    throw ErrorFactory.create(IllegalStateError, 'elementTextAsync() needs a START_ELEMENT');
-  let text = '';
-  for (;;) {
-    const event = reader.next();
-    if (event === END_ELEMENT) return text;
-    // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-    if (event === NEED_INPUT) await reader.fill();
-    else text += eventText(reader, event, 'elementTextAsync');
-  }
-}
-
-/** Skips the element whose start tag the reader is at, stopping at its end tag. */
-export function skipElement(reader: Navigable): void {
-  if (reader.eventType() !== START_ELEMENT)
-    throw ErrorFactory.create(IllegalStateError, 'skipElement() needs a START_ELEMENT');
-  for (let depth = 1; depth > 0;) {
-    const event = reader.next();
-    if (event === NEED_INPUT) throw cannotWait('skipElement');
-    depth += depthChange(event);
-  }
-}
-
-/** Like `skipElement()`, awaiting input when an asynchronous reader needs it. */
-export async function skipElementAsync(reader: Navigable): Promise<void> {
-  if (reader.eventType() !== START_ELEMENT)
-    throw ErrorFactory.create(IllegalStateError, 'skipElementAsync() needs a START_ELEMENT');
-  for (let depth = 1; depth > 0;) {
-    const event = reader.next();
-    // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-    if (event === NEED_INPUT) await reader.fill();
-    else depth += depthChange(event);
-  }
 }
 
 /** How an event changes the number of open elements. */
 function depthChange(event: EventType): number {
-  if (event === START_ELEMENT) return 1;
-  return event === END_ELEMENT ? -1 : 0;
+  if (event === EventCode.START_ELEMENT) return 1;
+  return event === EventCode.END_ELEMENT ? -1 : 0;
 }
 
 /** The text an event inside a text-only element adds; a child element fails, naming the `method` that met it. */
-function eventText(reader: Navigable, event: EventType, method: string): string {
-  if (event === START_ELEMENT) throw ErrorFactory.create(IllegalStateError, `${method}() found a child element`);
-  if (isCharacterData(event)) return reader.text();
-  return '';
+function eventText(reader: NavigableReader, event: EventType, method: string): string {
+  if (event === EventCode.START_ELEMENT)
+    throw ErrorFactory.create(IllegalStateError, `${method}() found a child element`);
+  return isCharacterData(event) ? reader.text() : '';
 }
 
-/** The error a synchronous helper throws when the reader has to wait for input. */
-function cannotWait(method: string): Error {
+/** The error a synchronous helper throws when the reader needs more input. */
+function needsInputError(method: string): Error {
   return ErrorFactory.create(
     IllegalStateError,
     `${method}() cannot wait for input; use ${method}Async() with an asynchronous reader`
   );
-}
-
-/** Calls `handle` for each event to the end of the document, awaiting input as it is needed. */
-export async function forEachEvent<R extends Navigable>(
-  reader: R,
-  handle: (type: Exclude<EventType, typeof EventType.NEED_INPUT>, reader: R) => void
-): Promise<void> {
-  for (let type = reader.next(); ; type = reader.next()) {
-    if (type === NEED_INPUT) {
-      await reader.fill();
-      continue;
-    }
-    handle(type, reader);
-    if (type === END_DOCUMENT) return;
-  }
-}
-
-/** The part of a reader that finds an attribute by name. */
-interface WithAttributes {
-  attributeCount(): number;
-
-  attributeLocalName(index: number): string;
-
-  attributeNamespace(index: number): string;
-
-  attributeValue(index: number): string;
-}
-
-/** The value of the attribute with a local name and namespace URI, read through the reader's own accessors. */
-export function attributeNamed(reader: WithAttributes, localName: string, namespaceURI: string): string | undefined {
-  for (let i = 0; i < reader.attributeCount(); i++) {
-    if (reader.attributeLocalName(i) === localName && reader.attributeNamespace(i) === namespaceURI) {
-      return reader.attributeValue(i);
-    }
-  }
-  return undefined;
 }

@@ -1,9 +1,6 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import type { Document } from './document.ts';
 import { Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { ENTITY_REFERENCE_NODE } = NodeType;
 
 /** A reference to an entity; its children are the entity's, and read-only. */
 export class EntityReference extends Node {
@@ -16,7 +13,7 @@ export class EntityReference extends Node {
   }
 
   get nodeType(): number {
-    return ENTITY_REFERENCE_NODE;
+    return NodeCode.ENTITY_REFERENCE_NODE;
   }
 
   get nodeName(): string {

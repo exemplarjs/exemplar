@@ -34,8 +34,6 @@ export class DeclarationStore {
   readonly attributes = new Map<string, Map<string, AttributeDeclaration>>();
   /** The notation declarations, by name. */
   readonly notations = new Map<string, NotationDeclaration>();
-  /** The processing instructions in the DTD, in the order they were read. */
-  readonly processingInstructions: { readonly target: string; readonly data: string }[] = [];
   /** Everything SAX reports from the DTD, in order. */
   readonly items: DtdItem[] = [];
   /** Whether the document has a DOCTYPE at all. */
@@ -47,7 +45,7 @@ export class DeclarationStore {
   /** Whether some declarations were not read: an external subset or a parameter entity that was not. */
   hasUnreadDeclarations = false;
   /** Whether a skipped parameter entity has stopped entity and attribute-list declarations from being applied (§5.1). */
-  stoppedApplying = false;
+  ignoresDeclarations = false;
   /** Whether the document says `standalone="yes"`. */
   isStandalone = false;
 
@@ -64,12 +62,12 @@ export class DeclarationStore {
 
   /** Adds an attribute declaration unless the element already declares that attribute; returns whether it was new. */
   declareAttribute(attribute: AttributeDeclaration): boolean {
-    let list = this.attributes.get(attribute.element);
-    if (!list) {
-      list = new Map();
-      this.attributes.set(attribute.element, list);
+    let declarations = this.attributes.get(attribute.element);
+    if (!declarations) {
+      declarations = new Map();
+      this.attributes.set(attribute.element, declarations);
     }
-    return this.#addIfNew(list, attribute.name, attribute, { kind: 'attribute', declaration: attribute });
+    return this.#addIfNew(declarations, attribute.name, attribute, { kind: 'attribute', declaration: attribute });
   }
 
   /** Adds an element declaration unless one of that name was already read; returns whether it was new. */
@@ -88,12 +86,6 @@ export class DeclarationStore {
     map.set(name, declaration);
     this.items.push(item);
     return true;
-  }
-
-  /** Adds a processing instruction read in the DTD. */
-  addProcessingInstruction(target: string, data: string): void {
-    this.processingInstructions.push({ target, data });
-    this.items.push({ kind: 'pi', target, data });
   }
 
   /** A general entity as the reference at hand may use it: under `standalone="yes"`, external declarations do not count. */

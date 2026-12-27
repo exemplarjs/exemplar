@@ -1,6 +1,6 @@
 import { ErrorCode } from '@/errors/codes';
 import { ErrorFactory } from '@/util/errors';
-import { protocolOf } from '@/util/uri';
+import { protocolOf, resolveURI } from '@/util/uri';
 
 /** What a resolver is asked for, as SAX's `EntityResolver2.resolveEntity` is. */
 export interface ResolveRequest {
@@ -106,4 +106,14 @@ export function resolverMissingError(uri: string): ResolutionError {
 /** Throws a refusal when a request carries an access list that does not allow a URI. */
 export function checkAccess(request: { readonly access?: AccessList }, uri: string): void {
   if (request.access !== undefined && !accessAllows(request.access, uri)) throw accessRefusedError(uri);
+}
+
+/** A resolver that answers every request with what `read` makes of the URI it resolves to. */
+export function createResolver(
+  read: (request: Omit<ResolveRequest, 'name'>, uri: string | undefined) => Resolution
+): EntityResolver & URIResolver {
+  return {
+    resolveEntity: (request) => read(request, resolveURI(request.systemId, request.baseURI)),
+    resolve: (href, base, request = {}) => read(request, resolveURI(href, base)),
+  };
 }

@@ -96,12 +96,12 @@ describe('StreamReaderDelegate (StAX StreamReaderDelegate)', () => {
     reader.nextTag();
     reader.skipElement();
     expect([reader.eventType(), reader.localName()]).toEqual([EventType.END_ELEMENT, 'b']);
-    const waiting = new StreamReaderDelegate(
+    const asyncReader = new StreamReaderDelegate(
       factory.createAsyncStreamReader(new TextEncoder().encode('<a><b><c/></b><d/></a>'))
     );
-    await waiting.nextTagAsync();
-    await waiting.skipElementAsync();
-    expect([waiting.eventType(), waiting.localName()]).toEqual([EventType.END_ELEMENT, 'a']);
+    await asyncReader.nextTagAsync();
+    await asyncReader.skipElementAsync();
+    expect([asyncReader.eventType(), asyncReader.localName()]).toEqual([EventType.END_ELEMENT, 'a']);
   });
 
   it('moves between tags, reads element text and visits every event of an asynchronous parent', async () => {

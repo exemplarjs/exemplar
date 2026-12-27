@@ -1,4 +1,4 @@
-import { canonical, errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { canonical, errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { createFilteredReader } from '@/filters/index';
 import { type AsyncStreamReader, EventType, type InputOptions, XMLInputFactory } from '@/index';
@@ -11,21 +11,21 @@ function dtd(entities: Record<string, string>): string {
 
 describe('entities in content (§4.4)', () => {
   it('expands an internal entity of plain text', () => {
-    expect(parseEveryWay(`${dtd({ e: 'some text' })}<a>[&e;]</a>`)).toBe('<a>[some text]</a>');
+    expect(parseAllModes(`${dtd({ e: 'some text' })}<a>[&e;]</a>`)).toBe('<a>[some text]</a>');
   });
 
   it('expands an internal entity holding markup, nested entities included', () => {
     const xml = `${dtd({ e: "<b x='1'>&f;</b>", f: 'inner' })}<a>&e;&e;</a>`;
-    expect(parseEveryWay(xml)).toBe('<a><b x="1">inner</b><b x="1">inner</b></a>');
+    expect(parseAllModes(xml)).toBe('<a><b x="1">inner</b><b x="1">inner</b></a>');
   });
 
   it('keeps a CR from a character reference in the replacement text (§2.11)', () => {
-    expect(parseEveryWay(`${dtd({ e: 'x&#38;#13;y&#13;z' })}<a>&e;</a>`)).toBe('<a>x&#13;y&#13;z</a>');
+    expect(parseAllModes(`${dtd({ e: 'x&#38;#13;y&#13;z' })}<a>&e;</a>`)).toBe('<a>x&#13;y&#13;z</a>');
   });
 
   it('decodes references that the entity value left in (§4.5)', () => {
-    expect(parseEveryWay(`${dtd({ e: '&#38;#60;b/>' })}<a>&e;</a>`)).toBe('<a>&lt;b/&gt;</a>');
-    expect(parseEveryWay(`${dtd({ e: '&#60;b/>' })}<a>&e;</a>`)).toBe('<a><b></b></a>');
+    expect(parseAllModes(`${dtd({ e: '&#38;#60;b/>' })}<a>&e;</a>`)).toBe('<a>&lt;b/&gt;</a>');
+    expect(parseAllModes(`${dtd({ e: '&#60;b/>' })}<a>&e;</a>`)).toBe('<a><b></b></a>');
   });
 
   it('rejects an undeclared entity in a document whose DTD was read in full (WFC: Entity Declared)', () => {
@@ -62,11 +62,11 @@ describe('entities in content (§4.4)', () => {
 
   it('treats names like toString in attribute values as entities, not as properties', () => {
     expect(errorOf('<a b="&toString;"/>').code).toBe('WF_UNDECLARED_ENTITY');
-    expect(parseEveryWay(`${dtd({ toString: 'x' })}<a b="&toString;"/>`)).toBe('<a b="x"></a>');
+    expect(parseAllModes(`${dtd({ toString: 'x' })}<a b="&toString;"/>`)).toBe('<a b="x"></a>');
   });
 
   it('matches end tags on either side of an entity holding elements of the same name', () => {
-    expect(parseEveryWay(`${dtd({ e: '<a>x</a>' })}<a>&e;<b>&e;</b></a>`)).toBe('<a><a>x</a><b><a>x</a></b></a>');
+    expect(parseAllModes(`${dtd({ e: '<a>x</a>' })}<a>&e;<b>&e;</b></a>`)).toBe('<a><a>x</a><b><a>x</a></b></a>');
     expect(errorOf(`${dtd({ e: '<a>x</a>' })}<a>&e;</b>`).code).toBe('WF_END_TAG_MISMATCH');
   });
 
@@ -88,18 +88,18 @@ describe('entities in content (§4.4)', () => {
 
   it('uses entities known in advance when the DTD does not declare them', () => {
     const options = { entities: { nbsp: '\u00A0', copy: '©' } };
-    expect(parseEveryWay('<a>&nbsp;&copy;</a>', options)).toBe('<a>\u00A0©</a>');
-    expect(parseEveryWay(`${dtd({ copy: '(c)' })}<a>&copy;</a>`, options)).toBe('<a>(c)</a>');
+    expect(parseAllModes('<a>&nbsp;&copy;</a>', options)).toBe('<a>\u00A0©</a>');
+    expect(parseAllModes(`${dtd({ copy: '(c)' })}<a>&copy;</a>`, options)).toBe('<a>(c)</a>');
   });
 });
 
 describe('entities in attribute values (§3.3.3, §4.4.4)', () => {
   it('expands internal entities and normalizes their whitespace', () => {
-    expect(parseEveryWay(`${dtd({ e: 'a&#10;b c', f: '&e;!' })}<a x="&f;"/>`)).toBe('<a x="a b c!"></a>');
+    expect(parseAllModes(`${dtd({ e: 'a&#10;b c', f: '&e;!' })}<a x="&f;"/>`)).toBe('<a x="a b c!"></a>');
   });
 
   it('keeps whitespace written as character references in the replacement text', () => {
-    expect(parseEveryWay(`${dtd({ e: '&#38;#10;' })}<a x="[&e;]"/>`)).toBe('<a x="[&#10;]"></a>');
+    expect(parseAllModes(`${dtd({ e: '&#38;#10;' })}<a x="[&e;]"/>`)).toBe('<a x="[&#10;]"></a>');
   });
 
   it('rejects < in an entity used in an attribute value (WFC: No < in Attribute Values)', () => {
@@ -121,7 +121,7 @@ describe('entities in attribute values (§3.3.3, §4.4.4)', () => {
 });
 
 describe('entity limits (JDK names and defaults)', () => {
-  const laughs = (levels: number) => {
+  const billionLaughs = (levels: number) => {
     const declarations = [`<!ENTITY l0 "ha">`];
     for (let i = 1; i <= levels; i++) {
       const value = `&l${i - 1};`.repeat(10);
@@ -131,8 +131,8 @@ describe('entity limits (JDK names and defaults)', () => {
   };
 
   it('stops the billion laughs at entityExpansions', () => {
-    expect(errorOf(`${laughs(9)}<a>&l9;</a>`).code).toBe('LIMIT_ENTITY_EXPANSIONS');
-    expect(errorOf(`${laughs(9)}<a x="&l9;"/>`).code).toBe('LIMIT_ENTITY_EXPANSIONS');
+    expect(errorOf(`${billionLaughs(9)}<a>&l9;</a>`).code).toBe('LIMIT_ENTITY_EXPANSIONS');
+    expect(errorOf(`${billionLaughs(9)}<a x="&l9;"/>`).code).toBe('LIMIT_ENTITY_EXPANSIONS');
   });
 
   it('stops an entity longer than generalEntitySize', () => {
@@ -300,7 +300,7 @@ describe('the Entity Declared rules end to end (§4.1)', () => {
   });
 
   it('needs no declaration for the predefined entities, even with no DTD', () => {
-    expect(parseEveryWay('<a b="&lt;&gt;&amp;&apos;&quot;">&lt;&gt;&amp;&apos;&quot;</a>')).toBe(
+    expect(parseAllModes('<a b="&lt;&gt;&amp;&apos;&quot;">&lt;&gt;&amp;&apos;&quot;</a>')).toBe(
       '<a b="&lt;&gt;&amp;\'&quot;">&lt;&gt;&amp;\'&quot;</a>'
     );
   });
@@ -312,7 +312,7 @@ describe('the Entity Declared rules end to end (§4.1)', () => {
   it('accepts entity names made of any name characters', () => {
     const xml =
       '<!DOCTYPE a [<!ENTITY _u "1"><!ENTITY u_s "2"><!ENTITY d-a "3"><!ENTITY d.o "4"><!ENTITY é "5">]><a>&_u;&u_s;&d-a;&d.o;&é;</a>';
-    expect(parseEveryWay(xml)).toBe('<a>12345</a>');
+    expect(parseAllModes(xml)).toBe('<a>12345</a>');
   });
 
   it.each([
@@ -329,12 +329,12 @@ describe('the Entity Declared rules end to end (§4.1)', () => {
 describe('nested entities (§4.4.2, §4.5)', () => {
   it('expands entities that refer to entities, in content and in attribute values', () => {
     const xml = `${dtd({ a: '[&b;]', b: '(&c;)', c: 'x' })}<r v="&a;">&a;</r>`;
-    expect(parseEveryWay(xml)).toBe('<r v="[(x)]">[(x)]</r>');
+    expect(parseAllModes(xml)).toBe('<r v="[(x)]">[(x)]</r>');
   });
 
   it('decodes references left in replacement text once, at the reference (§4.6)', () => {
-    expect(parseEveryWay('<!DOCTYPE r [<!ENTITY e "&#38;#38;amp;">]><r>&e;</r>')).toBe('<r>&amp;amp;</r>');
-    expect(parseEveryWay('<!DOCTYPE r [<!ENTITY e "&#38;amp;">]><r>&e;</r>')).toBe('<r>&amp;</r>');
+    expect(parseAllModes('<!DOCTYPE r [<!ENTITY e "&#38;#38;amp;">]><r>&e;</r>')).toBe('<r>&amp;amp;</r>');
+    expect(parseAllModes('<!DOCTYPE r [<!ENTITY e "&#38;amp;">]><r>&e;</r>')).toBe('<r>&amp;</r>');
   });
 
   it('rejects recursion however deep (WFC: No Recursion)', () => {
@@ -347,28 +347,28 @@ describe('nested entities (§4.4.2, §4.5)', () => {
   });
 
   it('lets an entity be used again once its expansion has ended', () => {
-    expect(parseEveryWay(`${dtd({ a: '&b;&b;', b: 'x' })}<r>&a;&b;</r>`)).toBe('<r>xxx</r>');
+    expect(parseAllModes(`${dtd({ a: '&b;&b;', b: 'x' })}<r>&a;&b;</r>`)).toBe('<r>xxx</r>');
   });
 
   it('requires an entity holding markup to hold whole elements, at any depth (§4.3.2)', () => {
     expect(errorOf(`${dtd({ open: '<b>', close: '</b>' })}<a>&open;&close;</a>`).code).toBe('WF_ENTITY_CONTENT');
-    expect(parseEveryWay(`${dtd({ pair: '<b>&inner;</b>', inner: '<c/>' })}<a>&pair;</a>`)).toBe(
+    expect(parseAllModes(`${dtd({ pair: '<b>&inner;</b>', inner: '<c/>' })}<a>&pair;</a>`)).toBe(
       '<a><b><c></c></b></a>'
     );
   });
 
   it('allows the predefined entities in replacement text holding markup', () => {
-    expect(parseEveryWay(`${dtd({ e: '<b>&amp;lt;</b>' })}<a>&e;</a>`)).toBe('<a><b>&amp;lt;</b></a>');
+    expect(parseAllModes(`${dtd({ e: '<b>&amp;lt;</b>' })}<a>&e;</a>`)).toBe('<a><b>&amp;lt;</b></a>');
   });
 
   it('keeps characters beyond the BMP from replacement text', () => {
-    expect(parseEveryWay(`${dtd({ e: '𝄞&#x1F600;' })}<a v="&e;">&e;</a>`)).toBe('<a v="𝄞😀">𝄞😀</a>');
+    expect(parseAllModes(`${dtd({ e: '𝄞&#x1F600;' })}<a v="&e;">&e;</a>`)).toBe('<a v="𝄞😀">𝄞😀</a>');
   });
 });
 
 describe('external entities end to end (§4.2.2, §4.4.3)', () => {
   /** Options reading external general entities from a map of system id to text. */
-  const files = (texts: Record<string, string>, extra: InputOptions = {}): InputOptions => ({
+  const resolverOptions = (texts: Record<string, string>, extra: InputOptions = {}): InputOptions => ({
     accessExternalEntities: 'all',
     entityResolver: {
       resolveEntity: ({ systemId = '' }) =>
@@ -378,33 +378,33 @@ describe('external entities end to end (§4.2.2, §4.4.3)', () => {
   });
 
   it('expands an external entity holding markup, entity references and its own text declaration', () => {
-    const options = files({ 'x.xml': '<?xml encoding="UTF-8"?><b>&i;</b>&amp;' });
+    const options = resolverOptions({ 'x.xml': '<?xml encoding="UTF-8"?><b>&i;</b>&amp;' });
     const xml = '<!DOCTYPE a [<!ENTITY i "inner"><!ENTITY x SYSTEM "x.xml">]><a>&x;</a>';
-    expect(parseEveryWay(xml, options)).toBe('<a><b>inner</b>&amp;</a>');
+    expect(parseAllModes(xml, options)).toBe('<a><b>inner</b>&amp;</a>');
   });
 
   it('rejects an external entity in an attribute value even when it could be read (WFC: No External Entity References)', () => {
-    const options = files({ 'x.xml': 'text' });
+    const options = resolverOptions({ 'x.xml': 'text' });
     expect(errorOf('<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]><a v="&x;"/>', options).code).toBe(
       'WF_EXTERNAL_ENTITY_IN_ATTRIBUTE'
     );
   });
 
   it('rejects an external entity that refers to itself through another', () => {
-    const options = files({ 'x.xml': '&y;', 'y.xml': '&x;' });
+    const options = resolverOptions({ 'x.xml': '&y;', 'y.xml': '&x;' });
     const xml = '<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml"><!ENTITY y SYSTEM "y.xml">]><a>&x;</a>';
     expect(errorOf(xml, options)).toMatchObject({ code: 'WF_RECURSIVE_ENTITY', entities: ['x', 'y'] });
   });
 
   it('counts external expansions against the limits', () => {
-    const options = files({ 'x.xml': 'x' }, { limits: { entityExpansions: 2 } });
+    const options = resolverOptions({ 'x.xml': 'x' }, { limits: { entityExpansions: 2 } });
     expect(errorOf('<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]><a>&x;&x;&x;</a>', options).code).toBe(
       'LIMIT_ENTITY_EXPANSIONS'
     );
   });
 
   it('counts nesting inside an external entity against elementDepth', () => {
-    const options = files({ 'x.xml': `${'<b>'.repeat(100)}${'</b>'.repeat(100)}` });
+    const options = resolverOptions({ 'x.xml': `${'<b>'.repeat(100)}${'</b>'.repeat(100)}` });
     expect(errorOf('<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]><a>&x;</a>', options)).toMatchObject({
       code: 'LIMIT_ELEMENT_DEPTH',
       entities: ['x'],
@@ -413,14 +413,14 @@ describe('external entities end to end (§4.2.2, §4.4.3)', () => {
   });
 
   it('reports one that is not read as a skipped entity, and goes on', () => {
-    expect(parseEveryWay('<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]><a>1&x;2</a>')).toBe('<a>12</a>');
+    expect(parseAllModes('<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]><a>1&x;2</a>')).toBe('<a>12</a>');
   });
 });
 
 describe('parameter entities end to end (§4.4.8)', () => {
   it('builds declarations from parameter entities between them, nested', () => {
     const xml = `<!DOCTYPE a [<!ENTITY % decl "<!ENTITY e 'built'>"><!ENTITY % outer "&#37;decl;"> %outer;]><a>&e;</a>`;
-    expect(parseEveryWay(xml)).toBe('<a>built</a>');
+    expect(parseAllModes(xml)).toBe('<a>built</a>');
   });
 
   it('reads a parameter entity’s replacement text with a space either side, inside declarations (§4.4.8)', () => {
@@ -428,7 +428,7 @@ describe('parameter entities end to end (§4.4.8)', () => {
       accessExternalDTD: 'all',
       entityResolver: { resolveEntity: () => ({ systemId: 'urn:d', text: '<!ENTITY % n "e"><!ENTITY%n;"spaced">' }) },
     };
-    expect(parseEveryWay('<!DOCTYPE a SYSTEM "d"><a>&e;</a>', options)).toBe('<a>spaced</a>');
+    expect(parseAllModes('<!DOCTYPE a SYSTEM "d"><a>&e;</a>', options)).toBe('<a>spaced</a>');
   });
 
   it('stops a billion laughs of parameter entities at a limit', () => {
@@ -466,7 +466,7 @@ describe('limits beyond the defaults', () => {
     }
     const xml = `<!DOCTYPE a [${declarations}]><a>&l4;</a>`;
     expect(errorOf(xml).code).toBe('LIMIT_ENTITY_EXPANSIONS');
-    expect(parseEveryWay(xml, { limits: { entityExpansions: 20_000 } })).toBe(`<a>${'ha'.repeat(10_000)}</a>`);
+    expect(parseAllModes(xml, { limits: { entityExpansions: 20_000 } })).toBe(`<a>${'ha'.repeat(10_000)}</a>`);
   });
 
   it('stops a quadratic blowup: one large entity referred to many times', () => {
@@ -480,7 +480,7 @@ describe('limits beyond the defaults', () => {
   it('counts each event an entity produces against entityReferenceNodes, but not attribute values', () => {
     const options = { limits: { entityReferenceNodes: 5 } };
     expect(errorOf(`${dtd({ e: 'x' })}<a>${'&e;'.repeat(6)}</a>`, options).code).toBe('LIMIT_ENTITY_REPLACEMENT');
-    expect(parseEveryWay(`${dtd({ e: 'x' })}<a v="${'&e;'.repeat(10)}"/>`, options)).toBe(
+    expect(parseAllModes(`${dtd({ e: 'x' })}<a v="${'&e;'.repeat(10)}"/>`, options)).toBe(
       `<a v="${'x'.repeat(10)}"></a>`
     );
   });
@@ -494,7 +494,7 @@ describe('limits beyond the defaults', () => {
 
 describe('what the entity limits count, as in JDK 24', () => {
   /** Options that read external entities from texts by system id, with some limits replaced. */
-  function external(files: Record<string, string>, limits: NonNullable<InputOptions['limits']>): InputOptions {
+  function resolverOptions(files: Record<string, string>, limits: NonNullable<InputOptions['limits']>): InputOptions {
     return {
       accessExternalDTD: 'all',
       accessExternalEntities: 'all',
@@ -510,16 +510,16 @@ describe('what the entity limits count, as in JDK 24', () => {
 
   it('does not count an external parameter entity, such as a DTD module, toward the size limits', () => {
     const files = { 'm.ent': '<!-- a module longer than the limits -->' };
-    const options = external(files, { parameterEntitySize: 5, totalEntitySize: 5 });
-    expect(parseEveryWay('<!DOCTYPE d [<!ENTITY % m SYSTEM "m.ent">%m;]><d/>', options)).toBe('<d></d>');
+    const options = resolverOptions(files, { parameterEntitySize: 5, totalEntitySize: 5 });
+    expect(parseAllModes('<!DOCTYPE d [<!ENTITY % m SYSTEM "m.ent">%m;]><d/>', options)).toBe('<d></d>');
   });
 
   it('counts a parameter entity inside a declaration toward its own size, but not toward the total', () => {
     const attlists = ['e1', 'e2', 'e3'].map((e) => `<!ATTLIST ${e} %a;>`).join('');
     const files = { 'd.dtd': `<!ENTITY % a "x CDATA #IMPLIED">${attlists}` };
     const xml = '<!DOCTYPE d SYSTEM "d.dtd"><d/>';
-    expect(parseEveryWay(xml, external(files, { totalEntitySize: 20 }))).toBe('<d></d>');
-    expect(errorOf(xml, external(files, { parameterEntitySize: 10 })).code).toBe('LIMIT_PARAMETER_ENTITY_SIZE');
+    expect(parseAllModes(xml, resolverOptions(files, { totalEntitySize: 20 }))).toBe('<d></d>');
+    expect(errorOf(xml, resolverOptions(files, { parameterEntitySize: 10 })).code).toBe('LIMIT_PARAMETER_ENTITY_SIZE');
   });
 
   it('counts a parameter entity between declarations toward the total', () => {
@@ -531,16 +531,16 @@ describe('what the entity limits count, as in JDK 24', () => {
   it('counts an external general entity toward generalEntitySize, and each reference toward the total', () => {
     const files = { 'g.ent': 'y'.repeat(30) };
     const xml = '<!DOCTYPE d [<!ENTITY g SYSTEM "g.ent">]><d>&g;&g;</d>';
-    expect(errorOf(xml, external(files, { generalEntitySize: 20 })).code).toBe('LIMIT_GENERAL_ENTITY_SIZE');
-    expect(errorOf(xml, external(files, { totalEntitySize: 50 })).code).toBe('LIMIT_TOTAL_ENTITY_SIZE');
-    expect(parseEveryWay(xml, external(files, { totalEntitySize: 60 }))).toBe(`<d>${'y'.repeat(60)}</d>`);
+    expect(errorOf(xml, resolverOptions(files, { generalEntitySize: 20 })).code).toBe('LIMIT_GENERAL_ENTITY_SIZE');
+    expect(errorOf(xml, resolverOptions(files, { totalEntitySize: 50 })).code).toBe('LIMIT_TOTAL_ENTITY_SIZE');
+    expect(parseAllModes(xml, resolverOptions(files, { totalEntitySize: 60 }))).toBe(`<d>${'y'.repeat(60)}</d>`);
   });
 
   it('counts every expansion, external entities included, toward entityExpansions', () => {
     const files = { 'm.ent': '', 'g.ent': 'y' };
     const pe = `<!DOCTYPE d [<!ENTITY % m SYSTEM "m.ent">${'%m;'.repeat(3)}]><d/>`;
-    expect(errorOf(pe, external(files, { entityExpansions: 2 })).code).toBe('LIMIT_ENTITY_EXPANSIONS');
+    expect(errorOf(pe, resolverOptions(files, { entityExpansions: 2 })).code).toBe('LIMIT_ENTITY_EXPANSIONS');
     const ge = `<!DOCTYPE d [<!ENTITY g SYSTEM "g.ent">]><d>${'&g;'.repeat(3)}</d>`;
-    expect(errorOf(ge, external(files, { entityExpansions: 2 })).code).toBe('LIMIT_ENTITY_EXPANSIONS');
+    expect(errorOf(ge, resolverOptions(files, { entityExpansions: 2 })).code).toBe('LIMIT_ENTITY_EXPANSIONS');
   });
 });

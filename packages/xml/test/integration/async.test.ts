@@ -196,7 +196,7 @@ describe('the async cursor', () => {
 });
 
 /** Reads an async cursor over a source to its end; returns each event with its location, or the error last. */
-async function drive(source: Source, options: InputOptions = {}): Promise<string[]> {
+async function readEvents(source: Source, options: InputOptions = {}): Promise<string[]> {
   const r = new XMLInputFactory(options).createAsyncStreamReader(source);
   const out: string[] = [];
   try {
@@ -242,11 +242,11 @@ describe('the async cursor over streams', () => {
       stream('<a></a>', 2),
       { stream: stream('<a></a>', 3) },
     ];
-    for (const source of sources) expect(await drive(source)).toEqual(expected);
+    for (const source of sources) expect(await readEvents(source)).toEqual(expected);
   });
 
   it('gives events the system id of a source object with a stream', async () => {
-    expect(await drive({ systemId: 'urn:s', stream: bytesOf('<a>', '</a>') })).toEqual([
+    expect(await readEvents({ systemId: 'urn:s', stream: bytesOf('<a>', '</a>') })).toEqual([
       '7@1:1urn:s',
       '1a@1:1urn:s',
       '2@1:4urn:s',
@@ -254,38 +254,38 @@ describe('the async cursor over streams', () => {
   });
 
   it('skips empty chunks', async () => {
-    expect(await drive(bytesOf([], '<a>', [], [], '</a>', []))).toEqual(['7@1:1', '1a@1:1', '2@1:4']);
+    expect(await readEvents(bytesOf([], '<a>', [], [], '</a>', []))).toEqual(['7@1:1', '1a@1:1', '2@1:4']);
   });
 
   it('decodes with an encoding given from outside, and with a byte-order mark split over chunks', async () => {
     expect(
-      await drive({ encoding: 'ISO-8859-1', stream: bytesOf([0x3c, 0x61, 0x3e, 0xe9, 0x3c, 0x2f, 0x61, 0x3e]) })
+      await readEvents({ encoding: 'ISO-8859-1', stream: bytesOf([0x3c, 0x61, 0x3e, 0xe9, 0x3c, 0x2f, 0x61, 0x3e]) })
     ).toEqual(['7@1:1', '1a@1:1', '4é@1:4', '2@1:5']);
-    expect(await drive(bytesOf([0xef], [0xbb], [0xbf], '<a/>'))).toEqual(['7@1:1', '1a@1:1', '2@1:1']);
-    expect(await drive(bytesOf([], [0xef, 0xbb, 0xbf], '<a/>'))).toEqual(['7@1:1', '1a@1:1', '2@1:1']);
+    expect(await readEvents(bytesOf([0xef], [0xbb], [0xbf], '<a/>'))).toEqual(['7@1:1', '1a@1:1', '2@1:1']);
+    expect(await readEvents(bytesOf([], [0xef, 0xbb, 0xbf], '<a/>'))).toEqual(['7@1:1', '1a@1:1', '2@1:1']);
   });
 
   it('reads UTF-16 whose code units every chunk boundary splits', async () => {
     const bytes = utf16be('<?xml version="1.0" encoding="UTF-16"?><a>é𝄞</a>');
     const chunks = Array.from({ length: Math.ceil(bytes.length / 3) }, (_, i) => bytes.slice(i * 3, i * 3 + 3));
-    expect(await drive(bytesOf(...chunks))).toEqual(['7@1:1', '1a@1:40', '4é𝄞@1:43', '2@1:46']);
+    expect(await readEvents(bytesOf(...chunks))).toEqual(['7@1:1', '1a@1:40', '4é𝄞@1:43', '2@1:46']);
   });
 
-  it('reads UTF-8 characters split over chunks in every way', async () => {
+  it('reads UTF-8 characters split over chunks in all modes', async () => {
     const xml = '<d p="误😀">误😀</d>';
     const bytes = [...encoder.encode(xml)];
-    const expected = await drive(xml);
+    const expected = await readEvents(xml);
     for (let at = 1; at < bytes.length; at++) {
       const split = bytesOf(bytes.slice(0, at), bytes.slice(at));
-      expect(await drive(split)).toEqual(expected);
+      expect(await readEvents(split)).toEqual(expected);
     }
   });
 
   it('rejects input that ends in the middle of a character, or bytes that are not UTF-8', async () => {
     const truncated = [0xff, 0xfe, 0x3c, 0, 0x61, 0, 0x2f, 0, 0x3e];
-    expect(await drive(bytesOf(truncated))).toEqual(['7@1:1', 'ENCODING_INVALID_BYTES@1:4']);
-    expect(await drive(bytesOf([0xff]))).toEqual(['ENCODING_INVALID_BYTES@1:1']);
-    const cut = await drive(bytesOf('<d>', [0xe8], '</d>'));
+    expect(await readEvents(bytesOf(truncated))).toEqual(['7@1:1', 'ENCODING_INVALID_BYTES@1:4']);
+    expect(await readEvents(bytesOf([0xff]))).toEqual(['ENCODING_INVALID_BYTES@1:1']);
+    const cut = await readEvents(bytesOf('<d>', [0xe8], '</d>'));
     expect(cut.at(-1)).toBe('ENCODING_INVALID_BYTES@1:4');
   });
 
@@ -297,7 +297,7 @@ describe('the async cursor over streams', () => {
         else controller.error(new RangeError('broken'));
       },
     });
-    expect(await drive(failing)).toEqual(['7@1:1', '1a@1:1', 'thrown RangeError: broken']);
+    expect(await readEvents(failing)).toEqual(['7@1:1', '1a@1:1', 'thrown RangeError: broken']);
 
     /** A chunk, then a failure. */
     async function* breaking() {
@@ -305,11 +305,16 @@ describe('the async cursor over streams', () => {
       throw new RangeError('broken too');
     }
 
-    expect(await drive(breaking())).toEqual(['7@1:1', '1a@1:1', 'thrown RangeError: broken too']);
+    expect(await readEvents(breaking())).toEqual(['7@1:1', '1a@1:1', 'thrown RangeError: broken too']);
   });
 
   it('reports content after the root as soon as a chunk shows it', async () => {
-    expect(await drive(bytesOf('<r/> ', 'tail'))).toEqual(['7@1:1', '1r@1:1', '2@1:1', 'WF_CONTENT_OUTSIDE_ROOT@1:5']);
+    expect(await readEvents(bytesOf('<r/> ', 'tail'))).toEqual([
+      '7@1:1',
+      '1r@1:1',
+      '2@1:1',
+      'WF_CONTENT_OUTSIDE_ROOT@1:5',
+    ]);
   });
 
   it('reads a long name, text and CDATA section spread over many chunks', async () => {

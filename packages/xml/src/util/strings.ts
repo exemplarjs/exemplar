@@ -24,29 +24,29 @@ const COPY_GROUP_LENGTH = 65_536;
  * joining each group of them once and slicing the joined text back apart, which is cheaper than copying each.
  */
 export function copyStringsInGroups(strings: string[], from = 0, to = strings.length): void {
-  let group = from;
-  while (group < to) {
-    let end = group;
+  let groupStart = from;
+  while (groupStart < to) {
+    let end = groupStart;
     let length = 0;
-    while (end < to && end - group < COPY_GROUP_SIZE) {
+    while (end < to && end - groupStart < COPY_GROUP_SIZE) {
       const next = length + (strings[end] as string).length;
       if (next > COPY_GROUP_LENGTH) break;
       length = next;
       end++;
     }
     // A string alone, or too long for a group, is copied by itself: joining one string gives it back as it is.
-    if (end - group <= 1) {
-      strings[group] = copyString(strings[group] as string);
-      group++;
+    if (end - groupStart <= 1) {
+      strings[groupStart] = copyString(strings[groupStart] as string);
+      groupStart++;
       continue;
     }
-    const joined = strings.slice(group, end).join('');
+    const joined = strings.slice(groupStart, end).join('');
     let start = 0;
-    for (let i = group; i < end; i++) {
+    for (let i = groupStart; i < end; i++) {
       const next = start + (strings[i] as string).length;
       strings[i] = joined.slice(start, next);
       start = next;
     }
-    group = end;
+    groupStart = end;
   }
 }

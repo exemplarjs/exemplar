@@ -1,7 +1,8 @@
 // Imports no subclass of Node: one loaded first would extend Node before it exists.
 import { XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { fail, orNull } from '@/names';
-import { DocumentPosition, NodeType } from '@/node-type';
+import { DocumentPosition } from '@/node-type';
 import type { Document } from './document.ts';
 import type { Element } from './element.ts';
 import { hasFeature } from './features.ts';
@@ -21,20 +22,6 @@ import {
 } from './tree.ts';
 
 // Module-level constants, so V8 can inline them.
-const {
-  ELEMENT_NODE,
-  ATTRIBUTE_NODE,
-  TEXT_NODE,
-  CDATA_SECTION_NODE,
-  ENTITY_REFERENCE_NODE,
-  ENTITY_NODE,
-  PROCESSING_INSTRUCTION_NODE,
-  COMMENT_NODE,
-  DOCUMENT_NODE,
-  DOCUMENT_TYPE_NODE,
-  DOCUMENT_FRAGMENT_NODE,
-  NOTATION_NODE,
-} = NodeType;
 const {
   DOCUMENT_POSITION_DISCONNECTED,
   DOCUMENT_POSITION_PRECEDING,
@@ -98,28 +85,34 @@ function childRemoved(parent: Node, wasLast: boolean): void {
 /** The first element among a node and the siblings after it, or before it. */
 function elementFrom(start: Node | null, direction: 'forwards' | 'backwards'): Element | null {
   let node = start;
-  while (node !== null && node.nodeType !== ELEMENT_NODE) node = direction === 'forwards' ? node._next : node._prev;
+  while (node !== null && node.nodeType !== NodeCode.ELEMENT_NODE)
+    node = direction === 'forwards' ? node._next : node._prev;
   return node as Element | null;
 }
 
 /** The node types an element, entity, entity reference or document fragment may hold. */
 const CONTENT_TYPES: ReadonlySet<number> = new Set<number>([
-  ELEMENT_NODE,
-  TEXT_NODE,
-  CDATA_SECTION_NODE,
-  ENTITY_REFERENCE_NODE,
-  PROCESSING_INSTRUCTION_NODE,
-  COMMENT_NODE,
+  NodeCode.ELEMENT_NODE,
+  NodeCode.TEXT_NODE,
+  NodeCode.CDATA_SECTION_NODE,
+  NodeCode.ENTITY_REFERENCE_NODE,
+  NodeCode.PROCESSING_INSTRUCTION_NODE,
+  NodeCode.COMMENT_NODE,
 ]);
 
 /** Which node types each type of node may hold as children. */
 const ALLOWED_CHILD_TYPES: Readonly<Record<number, ReadonlySet<number>>> = {
-  [ELEMENT_NODE]: CONTENT_TYPES,
-  [ATTRIBUTE_NODE]: new Set<number>([TEXT_NODE, ENTITY_REFERENCE_NODE]),
-  [ENTITY_REFERENCE_NODE]: CONTENT_TYPES,
-  [ENTITY_NODE]: CONTENT_TYPES,
-  [DOCUMENT_NODE]: new Set<number>([ELEMENT_NODE, PROCESSING_INSTRUCTION_NODE, COMMENT_NODE, DOCUMENT_TYPE_NODE]),
-  [DOCUMENT_FRAGMENT_NODE]: CONTENT_TYPES,
+  [NodeCode.ELEMENT_NODE]: CONTENT_TYPES,
+  [NodeCode.ATTRIBUTE_NODE]: new Set<number>([NodeCode.TEXT_NODE, NodeCode.ENTITY_REFERENCE_NODE]),
+  [NodeCode.ENTITY_REFERENCE_NODE]: CONTENT_TYPES,
+  [NodeCode.ENTITY_NODE]: CONTENT_TYPES,
+  [NodeCode.DOCUMENT_NODE]: new Set<number>([
+    NodeCode.ELEMENT_NODE,
+    NodeCode.PROCESSING_INSTRUCTION_NODE,
+    NodeCode.COMMENT_NODE,
+    NodeCode.DOCUMENT_TYPE_NODE,
+  ]),
+  [NodeCode.DOCUMENT_FRAGMENT_NODE]: CONTENT_TYPES,
 };
 
 /**
@@ -133,18 +126,18 @@ const ALLOWED_CHILD_TYPES: Readonly<Record<number, ReadonlySet<number>>> = {
  */
 // No #private methods here or in subclasses on the hot path: a private brand stops V8 inlining their constructors.
 export abstract class Node {
-  static readonly ELEMENT_NODE = ELEMENT_NODE;
-  static readonly ATTRIBUTE_NODE = ATTRIBUTE_NODE;
-  static readonly TEXT_NODE = TEXT_NODE;
-  static readonly CDATA_SECTION_NODE = CDATA_SECTION_NODE;
-  static readonly ENTITY_REFERENCE_NODE = ENTITY_REFERENCE_NODE;
-  static readonly ENTITY_NODE = ENTITY_NODE;
-  static readonly PROCESSING_INSTRUCTION_NODE = PROCESSING_INSTRUCTION_NODE;
-  static readonly COMMENT_NODE = COMMENT_NODE;
-  static readonly DOCUMENT_NODE = DOCUMENT_NODE;
-  static readonly DOCUMENT_TYPE_NODE = DOCUMENT_TYPE_NODE;
-  static readonly DOCUMENT_FRAGMENT_NODE = DOCUMENT_FRAGMENT_NODE;
-  static readonly NOTATION_NODE = NOTATION_NODE;
+  static readonly ELEMENT_NODE = NodeCode.ELEMENT_NODE;
+  static readonly ATTRIBUTE_NODE = NodeCode.ATTRIBUTE_NODE;
+  static readonly TEXT_NODE = NodeCode.TEXT_NODE;
+  static readonly CDATA_SECTION_NODE = NodeCode.CDATA_SECTION_NODE;
+  static readonly ENTITY_REFERENCE_NODE = NodeCode.ENTITY_REFERENCE_NODE;
+  static readonly ENTITY_NODE = NodeCode.ENTITY_NODE;
+  static readonly PROCESSING_INSTRUCTION_NODE = NodeCode.PROCESSING_INSTRUCTION_NODE;
+  static readonly COMMENT_NODE = NodeCode.COMMENT_NODE;
+  static readonly DOCUMENT_NODE = NodeCode.DOCUMENT_NODE;
+  static readonly DOCUMENT_TYPE_NODE = NodeCode.DOCUMENT_TYPE_NODE;
+  static readonly DOCUMENT_FRAGMENT_NODE = NodeCode.DOCUMENT_FRAGMENT_NODE;
+  static readonly NOTATION_NODE = NodeCode.NOTATION_NODE;
   static readonly DOCUMENT_POSITION_DISCONNECTED = DOCUMENT_POSITION_DISCONNECTED;
   static readonly DOCUMENT_POSITION_PRECEDING = DOCUMENT_POSITION_PRECEDING;
   static readonly DOCUMENT_POSITION_FOLLOWING = DOCUMENT_POSITION_FOLLOWING;
@@ -206,7 +199,7 @@ export abstract class Node {
   }
 
   get parentElement(): Element | null {
-    return this._parent?.nodeType === ELEMENT_NODE ? (this._parent as Element) : null;
+    return this._parent?.nodeType === NodeCode.ELEMENT_NODE ? (this._parent as Element) : null;
   }
 
   get firstChild(): Node | null {
@@ -343,7 +336,7 @@ export abstract class Node {
 
   insertBefore<T extends Node>(newChild: T, refChild: Node | null): T {
     this._checkInsert(newChild, refChild);
-    if (newChild.nodeType === DOCUMENT_FRAGMENT_NODE) {
+    if (newChild.nodeType === NodeCode.DOCUMENT_FRAGMENT_NODE) {
       for (const child of newChild._children()) this._insert(child, refChild);
     } else if (newChild !== refChild) {
       this._insert(newChild, refChild);
@@ -386,13 +379,13 @@ export abstract class Node {
   _checkInsert(newChild: Node, refChild: Node | null, replacing?: Node): void {
     this._checkWritable();
     const document = documentOf(this);
-    const unowned = newChild.nodeType === DOCUMENT_TYPE_NODE && newChild._owner === null;
+    const unowned = newChild.nodeType === NodeCode.DOCUMENT_TYPE_NODE && newChild._owner === null;
     if (newChild._owner !== document && newChild !== document && !unowned) {
       fail('WrongDocumentError', 'The node belongs to another document');
     }
     if (newChild._parent?._readonly === true) fail('NoModificationAllowedError', 'The node cannot be moved');
     const kinds =
-      newChild.nodeType === DOCUMENT_FRAGMENT_NODE
+      newChild.nodeType === NodeCode.DOCUMENT_FRAGMENT_NODE
         ? [...newChild._children()].map((child) => child.nodeType)
         : [newChild.nodeType];
     const allowed = ALLOWED_CHILD_TYPES[this.nodeType];
@@ -400,7 +393,8 @@ export abstract class Node {
       fail('HierarchyRequestError', `A ${this.nodeName} cannot hold this node`);
     }
     if (within(this, newChild)) fail('HierarchyRequestError', 'A node cannot hold itself or its ancestor');
-    if (this.nodeType === DOCUMENT_NODE) (this as unknown as Document)._checkDocumentChild(newChild, kinds, replacing);
+    if (this.nodeType === NodeCode.DOCUMENT_NODE)
+      (this as unknown as Document)._checkDocumentChild(newChild, kinds, replacing);
     if (refChild !== null && refChild._parent !== this) fail('NotFoundError', 'The reference node is not a child');
   }
 

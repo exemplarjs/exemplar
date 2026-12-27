@@ -10,11 +10,11 @@ import {
 } from '@exemplarjs/xml';
 import { createFilteredReader } from '@exemplarjs/xml/filters';
 import {
-  abandon,
+  ignoreRejection,
   absoluteURI,
   ErrorFactory,
   fragmentId,
-  sourceObjectOf,
+  asSourceObject,
   splitFragment,
 } from '@exemplarjs/xml/internal';
 import { PromiseNotAwaitedError } from '@exemplarjs/xpath';
@@ -148,7 +148,7 @@ function createSourceReloader(resolver: URIResolver, href: string, base: string 
   return () => {
     const resolved = resolver.resolve(href, base);
     if (resolved instanceof Promise) {
-      abandon(resolved);
+      ignoreRejection(resolved);
       return;
     }
     const source = sourceOf(resolved);
@@ -158,7 +158,7 @@ function createSourceReloader(resolver: URIResolver, href: string, base: string 
 
 /** A source with the fragment its system ID ends with taken off, and that fragment, if it has one. */
 function withoutFragment(source: Source): [Source, string | undefined] {
-  const sourceObject = sourceObjectOf(source);
+  const sourceObject = asSourceObject(source);
   const [systemId, fragment] = splitFragment(sourceObject?.systemId ?? '');
   return fragment === undefined ? [source, undefined] : [{ ...sourceObject, systemId }, fragment];
 }
@@ -191,7 +191,7 @@ export class StylesheetLoader {
     fragment?: string,
     resolve?: () => Source | undefined
   ): Awaitable<LoadedModule> {
-    const sourceObject = sourceObjectOf(source);
+    const sourceObject = asSourceObject(source);
     const [moduleSource, systemIdFragment] = withoutFragment(source);
     // A module read from text or bytes can be read again; one from a stream cannot.
     const isRepeatable =

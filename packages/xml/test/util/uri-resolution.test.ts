@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseURI, resolveReference } from '@/util/uri-resolution';
-
-/** A reference resolved against a base, both given as text. */
-function resolve(reference: string, base: string): string {
-  return resolveReference(
-    parseURI(reference) as NonNullable<ReturnType<typeof parseURI>>,
-    parseURI(base) as NonNullable<ReturnType<typeof parseURI>>
-  );
-}
+import { absoluteURI, parseURI } from '@/util/uri-resolution';
 
 describe('URI resolution', () => {
   it('splits URI references into their components', () => {
@@ -58,19 +50,19 @@ describe('URI resolution', () => {
       ['g.', 'http://a/b/c/g.'],
       ['g;x=1/../y', 'http://a/b/c/y'],
     ];
-    for (const [reference, resolved] of examples) expect(resolve(reference, base)).toBe(resolved);
+    for (const [reference, resolved] of examples) expect(absoluteURI(reference, base)).toBe(resolved);
   });
 
   it('merges with a base that has an authority and no path', () => {
-    expect(resolve('g', 'http://a')).toBe('http://a/g');
+    expect(absoluteURI('g', 'http://a')).toBe('http://a/g');
   });
 
-  it('removes leading dot segments and lone dots from a reference with a scheme of its own', () => {
-    expect([
-      resolve('foo:../a', 'http://a/b'),
-      resolve('foo:./b', 'http://a/b'),
-      resolve('foo:.', 'http://a/b'),
-      resolve('foo:..', 'http://a/b'),
-    ]).toEqual(['foo:a', 'foo:b', 'foo:', 'foo:']);
+  it('removes leading dot segments and lone dots from a path without a slash', () => {
+    expect(['../a', './b', '.', '..'].map((reference) => absoluteURI(reference, 'urn:x'))).toEqual([
+      'urn:a',
+      'urn:b',
+      'urn:',
+      'urn:',
+    ]);
   });
 });

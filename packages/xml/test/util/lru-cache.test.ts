@@ -2,32 +2,32 @@ import { describe, expect, it } from 'vitest';
 import { LruCache } from '@/util/lru-cache';
 
 /** A cache of text lengths, with each text it computed for, in order. */
-function lengths(capacity: number): { computed: string[]; of: (text: string) => number } {
+function createLengthCache(capacity: number): { computed: string[]; lengthOf: (text: string) => number } {
   const cache = new LruCache<string, number>(capacity);
   const computed: string[] = [];
-  const of = (text: string): number =>
+  const lengthOf = (text: string): number =>
     cache.computeIfAbsent(text, (key) => {
       computed.push(key);
       return key.length;
     });
-  return { computed, of };
+  return { computed, lengthOf };
 }
 
 describe('LruCache', () => {
   it('computes a value once for a key used again', () => {
-    const { computed, of } = lengths(2);
-    expect([of('abc'), of('abc'), of('de'), of('abc')]).toEqual([3, 3, 2, 3]);
+    const { computed, lengthOf } = createLengthCache(2);
+    expect([lengthOf('abc'), lengthOf('abc'), lengthOf('de'), lengthOf('abc')]).toEqual([3, 3, 2, 3]);
     expect(computed).toEqual(['abc', 'de']);
   });
 
   it('drops the entry used longest ago when it is full, not the one added first', () => {
-    const { computed, of } = lengths(2);
-    of('a');
-    of('b');
-    of('a');
-    of('c');
-    of('a');
-    of('b');
+    const { computed, lengthOf } = createLengthCache(2);
+    lengthOf('a');
+    lengthOf('b');
+    lengthOf('a');
+    lengthOf('c');
+    lengthOf('a');
+    lengthOf('b');
     expect(computed).toEqual(['a', 'b', 'c', 'b']);
   });
 
@@ -37,22 +37,22 @@ describe('LruCache', () => {
       ['b', 'a'],
       ['c', 'a'],
     ] as const) {
-      const { computed, of } = lengths(3);
-      for (const text of ['a', 'b', 'c', used, 'd']) of(text);
+      const { computed, lengthOf } = createLengthCache(3);
+      for (const text of ['a', 'b', 'c', used, 'd']) lengthOf(text);
       // Every entry but the dropped one is still held.
-      for (const text of ['a', 'b', 'c', 'd'].filter((each) => each !== dropped)) of(text);
+      for (const text of ['a', 'b', 'c', 'd'].filter((each) => each !== dropped)) lengthOf(text);
       expect(computed).toEqual(['a', 'b', 'c', 'd']);
-      of(dropped);
+      lengthOf(dropped);
       expect(computed).toEqual(['a', 'b', 'c', 'd', dropped]);
     }
   });
 
   it('drops entries in the order of use, one for each new key', () => {
-    const { computed, of } = lengths(3);
-    for (const text of ['a', 'b', 'c', 'a', 'd', 'e', 'a']) of(text);
+    const { computed, lengthOf } = createLengthCache(3);
+    for (const text of ['a', 'b', 'c', 'a', 'd', 'e', 'a']) lengthOf(text);
     expect(computed).toEqual(['a', 'b', 'c', 'd', 'e']);
     // Held, the least recently used first: d, e, a.
-    for (const text of ['f', 'e', 'a', 'd']) of(text);
+    for (const text of ['f', 'e', 'a', 'd']) lengthOf(text);
     expect(computed).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'd']);
   });
 

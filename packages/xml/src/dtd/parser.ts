@@ -5,16 +5,14 @@ import { type DtdContext, DtdInput, type Frame, type Literal } from '@/dtd/input
 import type { DeclarationStore } from '@/dtd/store';
 import { expandAttributeValue, normalizeTokens } from '@/entities/attribute-value';
 import { ErrorCode } from '@/errors/codes';
-import { PI_CLOSE_LENGTH, PI_OPEN_LENGTH } from '@/tokenizer/syntax';
-import { Char, isPubidText } from '@/util/chars';
+import { PI_CLOSE_LENGTH } from '@/tokenizer/syntax';
+import { Char, isPubidText, isQuote } from '@/util/chars';
+import { omitUndefined } from '@/util/objects';
 import { PREDEFINED_ENTITIES } from '@/util/references';
-import { isWhitespaceChar, normalizePublicId } from '@/util/whitespace';
-
-// Module-level constants, so V8 can inline them.
-const { APOSTROPHE, DOUBLE_QUOTE, GREATER_THAN, LEFT_BRACKET, LEFT_PAREN, PERCENT, RIGHT_PAREN, VERTICAL_BAR } = Char;
+import { normalizePublicId } from '@/util/whitespace';
 
 /** The keywords that name an attribute type (§3.3.1); NOTATION and enumerations are read apart. */
-const ATTRIBUTE_TYPE_KEYWORDS = new Set([
+const ATTRIBUTE_TYPE_KEYWORDS: readonly AttributeType[] = [
   'CDATA',
   'ID',
   'IDREF',
@@ -23,7 +21,7 @@ const ATTRIBUTE_TYPE_KEYWORDS = new Set([
   'ENTITIES',
   'NMTOKEN',
   'NMTOKENS',
-]);
+];
 
 /**
  * Parses a DTD's markup declarations into a `DeclarationStore` (§2.8, §3.2–§3.4, §4.2, §4.7): element
@@ -38,8 +36,6 @@ export class DtdParser {
   readonly #store: DeclarationStore;
   readonly #context: DtdContext;
   readonly #input: DtdInput;
-  /** The frame the last conditional section closed in. */
-  #lastSectionClosedIn: Frame | undefined;
 
   constructor(store: DeclarationStore, context: DtdContext) {
     this.#store = store;
@@ -50,98 +46,83 @@ export class DtdParser {
   /** Reads a whole subset: the internal subset in place, or the external subset's text. */
   parse(frame: Frame): void {
     this.#input.push(frame);
-    this.#readDeclarations(false);
+    this.#readDeclarations();
   }
 
   // Between declarations
 
-  /** Reads declarations to the end of the frame, or of a conditional section. */
-  #readDeclarations(inConditionalSection: boolean): void {
-    let depth = this.#input.depth;
+  /** Reads declarations to the end of the subset, or to the `]]>` of the conditional section that began in `sectionFrame`. */
+  #readDeclarations(sectionFrame?: Frame): void {
+    const input = this.#input;
     for (;;) {
-      this.#input.skipSeparators(depth);
-      if (this.#input.depth === depth && this.#input.currentChar() === -1) {
-        // A section may end outside the entity it began in.
-        if (inConditionalSection && depth > 1 && this.#input.currentFrame().entityName !== undefined) {
-          this.#input.pop();
-          depth--;
-          continue;
-        }
-        if (inConditionalSection)
-          this.#input.fail(ErrorCode.WF_CONDITIONAL_SECTION, 'Unterminated conditional section');
-        this.#input.pop();
+      input.skipSeparators();
+      if (input.currentChar() === -1) {
+        if (sectionFrame !== undefined)
+          input.fail(ErrorCode.WF_CONDITIONAL_SECTION, 'Unterminated conditional section');
+        input.pop();
         return;
-      }
-      if (inConditionalSection && this.#input.startsWith(']]>')) {
-        this.#lastSectionClosedIn = this.#input.currentFrame();
-        this.#input.advance(']]>'.length);
+      } else if (sectionFrame !== undefined && input.accept(']]>')) {
+        input.checkSameEntity(sectionFrame, 'A conditional section');
         return;
+      } else {
+        this.#readMarkupDeclaration();
       }
-      this.#readMarkupDeclaration();
     }
   }
 
   /** Reads one markup declaration, comment, PI or conditional section, chosen by how it opens. */
   #readMarkupDeclaration(): void {
     const input = this.#input;
+    const frame = input.currentFrame();
     // Most common first, as counted in DocBook, FreeBSD and the W3C suites' DTDs and entity files.
-    if (input.startsWith('<!ENTITY')) return this.#readDeclaration('<!ENTITY', () => this.#readEntityDeclaration());
-    if (input.startsWith('<!--')) return this.#readComment();
-    if (input.startsWith('<!ELEMENT')) return this.#readDeclaration('<!ELEMENT', () => this.#readElementDeclaration());
-    if (input.startsWith('<!ATTLIST')) return this.#readDeclaration('<!ATTLIST', () => this.#readAttlistDeclaration());
-    if (input.startsWith('<![')) return this.#readConditionalSection();
-    if (input.startsWith('<?')) return this.#readPi();
-    if (input.startsWith('<!NOTATION'))
-      return this.#readDeclaration('<!NOTATION', () => this.#readNotationDeclaration());
+    if (input.accept('<!ENTITY')) return this.#readDeclaration(frame, () => this.#readEntityDeclaration());
+    if (input.startsWith('<!--')) return this.#readComment(frame);
+    if (input.accept('<!ELEMENT')) return this.#readDeclaration(frame, () => this.#readElementDeclaration());
+    if (input.accept('<!ATTLIST')) return this.#readDeclaration(frame, () => this.#readAttlistDeclaration());
+    if (input.startsWith('<![')) return this.#readConditionalSection(frame);
+    if (input.accept('<?')) return this.#readPi(frame);
+    if (input.accept('<!NOTATION')) return this.#readDeclaration(frame, () => this.#readNotationDeclaration());
     return input.fail(ErrorCode.WF_DECLARATION, 'Expected a markup declaration');
   }
 
-  /** Reads a declaration after its keyword, which whitespace must follow, up to its `>`. */
-  #readDeclaration(keyword: string, body: () => void): void {
-    const start = this.#input.currentFrame();
-    this.#input.advance(keyword.length);
-    this.#input.inDeclaration = true;
-    this.#input.requireWhitespace();
+  /** Reads a declaration that began in `frame` after its keyword, which whitespace must follow, up to its `>`. */
+  #readDeclaration(frame: Frame, body: () => void): void {
+    const input = this.#input;
+    input.inDeclaration = true;
+    input.requireWhitespace();
     body();
-    this.#input.optionalWhitespace();
-    if (this.#input.currentChar() !== GREATER_THAN)
-      this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected > to end the declaration');
-    this.#input.checkSameEntity(start, 'A markup declaration');
-    this.#input.advance();
-    this.#input.inDeclaration = false;
+    input.acceptWhitespace();
+    const message = 'Expected > to end the declaration';
+    input.expectInSameEntity(Char.GREATER_THAN, ErrorCode.WF_DECLARATION, message, frame, 'A markup declaration');
+    input.inDeclaration = false;
   }
 
   // Declarations
 
   /** `<!ELEMENT name contentspec>` (§3.2). */
   #readElementDeclaration(): void {
-    const name = this.#input.readCheckedName('an element name', true);
-    this.#input.requireWhitespace();
-    let content: string;
-    if (this.#input.readKeyword('EMPTY')) content = 'EMPTY';
-    else if (this.#input.readKeyword('ANY')) content = 'ANY';
-    else content = readContentModel(this.#input);
-    if (!this.#store.declareElement({ name, content, declaredExternally: this.#input.isInExternal() })) {
-      this.#input.reportInvalid(
-        ErrorCode.VC_UNIQUE_ELEMENT_TYPE,
-        `The element type ${name} is declared more than once`
-      );
-    }
+    const input = this.#input;
+    const name = input.readQName('an element name');
+    input.requireWhitespace();
+    const keyword = ['EMPTY', 'ANY'].find((word) => input.readKeyword(word));
+    const content = keyword ?? readContentModel(input);
+    if (!this.#store.declareElement({ name, content, declaredExternally: input.isExternalMarkup() }))
+      input.reportInvalid(ErrorCode.VC_UNIQUE_ELEMENT_TYPE, `The element type ${name} is declared more than once`);
   }
 
   /** `<!ATTLIST element (name type default)*>` (§3.3). */
   #readAttlistDeclaration(): void {
-    const element = this.#input.readCheckedName('an element name', true);
+    const element = this.#input.readQName('an element name');
     for (;;) {
-      const skipped = this.#input.optionalWhitespace();
-      if (this.#input.currentChar() === GREATER_THAN) return;
+      const skipped = this.#input.acceptWhitespace();
+      if (this.#input.currentChar() === Char.GREATER_THAN) return;
       if (skipped === 0) this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected whitespace before the attribute name');
-      const name = this.#input.readCheckedName('an attribute name', true);
+      const name = this.#input.readQName('an attribute name');
       this.#input.requireWhitespace();
       const [type, values] = this.#readAttributeType();
       this.#input.requireWhitespace();
       const declaration = this.#readDefaultDeclaration(element, name, type, values);
-      if (!this.#store.stoppedApplying && !this.#store.declareAttribute(declaration)) {
+      if (!this.#store.ignoresDeclarations && !this.#store.declareAttribute(declaration)) {
         this.#input.reportWarning(
           ErrorCode.DTD_DUPLICATE_ATTRIBUTE,
           `The attribute ${name} of ${element} is declared more than once; the first declaration is used`
@@ -156,26 +137,25 @@ export class DtdParser {
       this.#input.requireWhitespace();
       return ['NOTATION', this.#readEnumeration(false)];
     }
-    if (this.#input.currentChar() === LEFT_PAREN) return ['ENUMERATION', this.#readEnumeration(true)];
-    const type = this.#input.readToken();
-    if (!ATTRIBUTE_TYPE_KEYWORDS.has(type))
-      this.#input.fail(ErrorCode.WF_DECLARATION, `${type} is not an attribute type`);
-    return [type as AttributeType, undefined];
+    if (this.#input.currentChar() === Char.LEFT_PAREN) return ['ENUMERATION', this.#readEnumeration(true)];
+    const word = this.#input.readToken();
+    // The keyword itself, so that declarations share one string rather than each hold a copy.
+    const type = ATTRIBUTE_TYPE_KEYWORDS.find((keyword) => keyword === word);
+    return [type ?? this.#input.fail(ErrorCode.WF_DECLARATION, `${word} is not an attribute type`), undefined];
   }
 
   /** `(a | b | c)`: name tokens for an enumeration, names for NOTATION. */
   #readEnumeration(ofNmtokens: boolean): string[] {
-    if (this.#input.currentChar() !== LEFT_PAREN) this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected (');
-    this.#input.advance();
+    this.#input.expect(Char.LEFT_PAREN, ErrorCode.WF_DECLARATION, 'Expected (');
     const values: string[] = [];
     for (;;) {
-      this.#input.optionalWhitespace();
+      this.#input.acceptWhitespace();
       values.push(ofNmtokens ? this.#input.readNmtoken() : this.#input.readName('a notation name'));
-      this.#input.optionalWhitespace();
+      this.#input.acceptWhitespace();
       const char = this.#input.currentChar();
       this.#input.advance();
-      if (char === RIGHT_PAREN) return values;
-      if (char !== VERTICAL_BAR) this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected | or )');
+      if (char === Char.RIGHT_PAREN) return values;
+      if (char !== Char.VERTICAL_BAR) this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected | or )');
     }
   }
 
@@ -187,7 +167,7 @@ export class DtdParser {
     values: readonly string[] | undefined
   ): AttributeDeclaration {
     const input = this.#input;
-    const declaredExternally = input.isInExternal();
+    const declaredExternally = input.isExternalMarkup();
     // In AttributeDeclaration's property order, so that every declaration shares one hidden class.
     const declared = { element, name, type, ...(values !== undefined && { values }) };
     if (input.readKeyword('#REQUIRED')) return { ...declared, mode: 'REQUIRED', declaredExternally };
@@ -203,63 +183,45 @@ export class DtdParser {
   #normalizeDefaultValue(literal: Literal): string {
     const context = {
       ...this.#context,
-      fail: (code: ErrorCode, message: string) => this.#input.failAtLiteral(code, message, literal),
-      error: (code: ErrorCode, message: string) =>
-        this.#context.error(code, message, literal.frame.locate(literal.start)),
+      fail: (code: ErrorCode, message: string) => this.#input.fail(code, message, literal),
+      error: (code: ErrorCode, message: string) => this.#input.reportError(code, message, literal),
     };
     return expandAttributeValue(literal.value, context, true);
   }
 
   /** `<!ENTITY name value>`, `<!ENTITY name ExternalID NDATA n>` or `<!ENTITY % name …>` (§4.2). */
   #readEntityDeclaration(): void {
-    let isParameterEntity = false;
-    if (this.#input.currentChar() === PERCENT) {
-      this.#input.advance();
-      isParameterEntity = true;
-      this.#input.requireWhitespace();
-    }
-    const name = this.#input.readCheckedName('an entity name', false);
-    this.#input.requireWhitespace();
-    const baseURI = this.#input.currentFrame().baseURI;
-    const declaredExternally = this.#input.isInExternal();
-    const char = this.#input.currentChar();
+    const input = this.#input;
+    const isParameterEntity = input.accept('%');
+    if (isParameterEntity) input.requireWhitespace();
+    const name = input.readNcName('an entity name');
+    input.requireWhitespace();
+    const { baseURI } = input.currentFrame();
+    const declaredExternally = input.isExternalMarkup();
     let declaration: EntityDeclaration;
-    if (char === DOUBLE_QUOTE || char === APOSTROPHE) {
-      declaration = { name, isParameterEntity, value: this.#readEntityValue(), declaredExternally };
+    if (isQuote(input.currentChar())) {
+      const literal = input.readLiteral('entity value');
+      const value = expandEntityValue(input, literal.value, literal, []);
+      declaration = { name, isParameterEntity, value, declaredExternally };
     } else {
       const id = this.#readExternalId(false);
       const notation = isParameterEntity ? undefined : this.#readNdata();
-      declaration = {
-        name,
-        isParameterEntity,
-        ...id,
-        ...(notation !== undefined && { notation }),
-        ...(baseURI !== undefined && { baseURI }),
-        declaredExternally,
-      };
+      declaration = { name, isParameterEntity, ...id, ...omitUndefined({ notation, baseURI }), declaredExternally };
     }
-    const isPredefined = declaration.isParameterEntity === false && PREDEFINED_ENTITIES.has(name);
-    if (!this.#store.stoppedApplying && !isPredefined && !this.#store.declareEntity(declaration)) {
-      this.#input.reportWarning(
-        ErrorCode.DTD_DUPLICATE_ENTITY,
-        `The entity ${name} is declared more than once; the first declaration is used`
-      );
+    const isPredefined = !isParameterEntity && PREDEFINED_ENTITIES.has(name);
+    if (!this.#store.ignoresDeclarations && !isPredefined && !this.#store.declareEntity(declaration)) {
+      const message = `The entity ${name} is declared more than once; the first declaration is used`;
+      input.reportWarning(ErrorCode.DTD_DUPLICATE_ENTITY, message);
     }
   }
 
   /** An optional `NDATA name` after a general entity's external id. */
   #readNdata(): string | undefined {
-    const skipped = this.#input.optionalWhitespace();
+    const skipped = this.#input.acceptWhitespace();
     if (!this.#input.readKeyword('NDATA')) return undefined;
     if (skipped === 0) this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected whitespace before NDATA');
     this.#input.requireWhitespace();
-    return this.#input.readCheckedName('a notation name', false);
-  }
-
-  /** Reads an entity value and builds its replacement text (§4.5). */
-  #readEntityValue(): string {
-    const literal = this.#input.readLiteral('entity value');
-    return expandEntityValue(this.#input, literal.value, literal, []);
+    return this.#input.readNcName('a notation name');
   }
 
   /** `SYSTEM "…"` or `PUBLIC "…" "…"`; for a notation the system literal may be absent (§4.2.2, §4.7). */
@@ -272,9 +234,8 @@ export class DtdParser {
       this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected SYSTEM, PUBLIC or a quoted value');
     this.#input.requireWhitespace();
     const publicId = this.#readPublicId();
-    const skipped = this.#input.optionalWhitespace();
-    const char = this.#input.currentChar();
-    if (forNotation && char !== DOUBLE_QUOTE && char !== APOSTROPHE) return { publicId };
+    const skipped = this.#input.acceptWhitespace();
+    if (forNotation && !isQuote(this.#input.currentChar())) return { publicId };
     if (skipped === 0) this.#input.fail(ErrorCode.WF_DECLARATION, 'Expected whitespace before the system literal');
     return { publicId, systemId: this.#input.readLiteral('system literal').value };
   }
@@ -290,26 +251,20 @@ export class DtdParser {
 
   /** `<!NOTATION name ExternalID>` or `<!NOTATION name PUBLIC "…">` (§4.7). */
   #readNotationDeclaration(): void {
-    const name = this.#input.readCheckedName('a notation name', false);
+    const name = this.#input.readNcName('a notation name');
     this.#input.requireWhitespace();
-    const baseURI = this.#input.currentFrame().baseURI;
-    if (
-      !this.#store.declareNotation({ name, ...this.#readExternalId(true), ...(baseURI !== undefined && { baseURI }) })
-    ) {
+    const { baseURI } = this.#input.currentFrame();
+    if (!this.#store.declareNotation({ name, ...this.#readExternalId(true), ...omitUndefined({ baseURI }) }))
       this.#input.reportInvalid(ErrorCode.VC_UNIQUE_NOTATION, `The notation ${name} is declared more than once`);
-    }
   }
 
   /** `<!-- … -->`, in one frame. */
-  #readComment(): void {
-    const frame = this.#input.currentFrame();
+  #readComment(frame: Frame): void {
     const start = frame.pos + '<!--'.length;
     const end = frame.text.indexOf('--', start);
     const after = end + '--'.length;
     if (end === -1 || after >= frame.end) this.#input.fail(ErrorCode.WF_COMMENT, 'Unterminated comment');
-    // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const closed = frame.text.charCodeAt(after) === GREATER_THAN;
-    if (!closed) {
+    if (!frame.text.startsWith('-->', end)) {
       frame.pos = end;
       this.#input.fail(ErrorCode.WF_COMMENT, '-- is not allowed inside a comment');
     }
@@ -318,54 +273,35 @@ export class DtdParser {
     frame.pos = end + '-->'.length;
   }
 
-  /** `<?target …?>`, in one frame; the target must not be xml. */
-  #readPi(): void {
-    const frame = this.#input.currentFrame();
-    frame.pos += PI_OPEN_LENGTH;
-    const target = this.#input.readName('a processing instruction target');
+  /** `<?target …?>` after its `<?`, in one frame; the target must not be xml. */
+  #readPi(frame: Frame): void {
+    const target = this.#input.readNcName('a processing instruction target');
     if (target.toLowerCase() === 'xml') {
       const code = target === 'xml' ? ErrorCode.WF_XML_DECLARATION_MISPLACED : ErrorCode.WF_PI_TARGET_XML;
       this.#input.fail(code, 'Processing instruction targets matching xml are reserved');
     }
-    this.#input.checkNamespaceName(target, false);
     const end = frame.text.indexOf('?>', frame.pos);
     if (end === -1 || end + 1 >= frame.end) this.#input.fail(ErrorCode.WF_PI, 'Unterminated processing instruction');
-    // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-    const unspaced = end > frame.pos && !isWhitespaceChar(frame.text.charCodeAt(frame.pos), false);
-    if (unspaced) {
+    if (end > frame.pos && this.#input.skipWhitespace() === 0)
       this.#input.fail(ErrorCode.WF_PI, 'Expected whitespace after the target');
-    }
-    this.#input.skipWhitespace();
-    const data = frame.text.slice(frame.pos, end);
-    this.#store.addProcessingInstruction(target, this.#input.normalizeLineEndsOf(frame, data));
+    const data = this.#input.normalizeLineEndsOf(frame, frame.text.slice(frame.pos, end));
+    this.#store.items.push({ kind: 'pi', target, data });
     frame.pos = end + PI_CLOSE_LENGTH;
   }
 
   /** `<![INCLUDE[ … ]]>` or `<![IGNORE[ … ]]>`, allowed only outside the internal subset (§3.4). */
-  #readConditionalSection(): void {
-    if (!this.#input.currentFrame().isExternal) {
-      this.#input.fail(ErrorCode.WF_CONDITIONAL_SECTION, 'Conditional sections are not allowed in the internal subset');
-    }
-    const start = this.#input.currentFrame();
-    this.#input.advance('<!['.length);
-    this.#input.optionalWhitespace();
-    const include = this.#input.readKeyword('INCLUDE');
-    if (!include && !this.#input.readKeyword('IGNORE'))
-      this.#input.fail(ErrorCode.WF_CONDITIONAL_SECTION, 'Expected INCLUDE or IGNORE');
-    this.#input.optionalWhitespace();
-    if (this.#input.currentChar() !== LEFT_BRACKET)
-      this.#input.fail(ErrorCode.WF_CONDITIONAL_SECTION, 'Expected [ to open the section');
-    this.#input.checkSameEntity(start, 'A conditional section');
-    this.#input.advance();
-    if (!include) {
-      this.#skipIgnoreSection();
-      return;
-    }
-    this.#readDeclarations(true);
-    // The `]]>` must come in the entity the `<![` did.
-    if (this.#lastSectionClosedIn !== start) {
-      this.#input.reportInvalid(ErrorCode.VC_PE_NESTING, 'A conditional section must start and end in the same entity');
-    }
+  #readConditionalSection(frame: Frame): void {
+    const input = this.#input;
+    const code = ErrorCode.WF_CONDITIONAL_SECTION;
+    if (!frame.isExternal) input.fail(code, 'Conditional sections are not allowed in the internal subset');
+    input.advance('<!['.length);
+    input.acceptWhitespace();
+    const isIncluded = input.readKeyword('INCLUDE');
+    if (!isIncluded && !input.readKeyword('IGNORE')) input.fail(code, 'Expected INCLUDE or IGNORE');
+    input.acceptWhitespace();
+    input.expectInSameEntity(Char.LEFT_BRACKET, code, 'Expected [ to open the section', frame, 'A conditional section');
+    if (isIncluded) this.#readDeclarations(frame);
+    else this.#skipIgnoreSection();
   }
 
   /** Skips an IGNORE section, nested sections included, to its `]]>`. */

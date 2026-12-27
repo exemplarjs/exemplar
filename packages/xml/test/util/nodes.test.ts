@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { XMLNS_NAMESPACE } from '@/util/namespaces';
+import { XMLNS_NAMESPACE } from '@/util/names/namespaces';
 import { attributesOf, type NodeLike, NodeType, prefixDeclaredBy } from '@/util/nodes';
 
 /** An attribute node, namespaced unless its local name is null. */

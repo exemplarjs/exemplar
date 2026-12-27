@@ -5,13 +5,13 @@ import { AsyncReaderRequiredError, XMLInputFactory } from '@/index';
 /** The rejections nothing handled while `run` ran and the turns after it. */
 async function unhandledDuring(run: () => void): Promise<unknown[]> {
   const unhandled: unknown[] = [];
-  const note = (reason: unknown): void => void unhandled.push(reason);
-  process.on('unhandledRejection', note);
+  const listener = (reason: unknown): void => void unhandled.push(reason);
+  process.on('unhandledRejection', listener);
   try {
     run();
     await new Promise((resolve) => setImmediate(resolve));
   } finally {
-    process.off('unhandledRejection', note);
+    process.off('unhandledRejection', listener);
   }
   return unhandled;
 }

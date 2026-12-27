@@ -1,12 +1,11 @@
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { fail } from '@/names';
-import { NodeType } from '@/node-type';
 import { CharacterData } from './character-data.ts';
 import type { Document } from './document.ts';
 import { type Node, NodeFlag } from './node.ts';
 import { isText, normalizeCharacters } from './tree.ts';
 
 // Module-level constants, so V8 can inline them.
-const { TEXT_NODE, ENTITY_REFERENCE_NODE } = NodeType;
 const { IGNORABLE } = NodeFlag;
 
 /** A text node: character data in an element, an attribute or an entity. CDATA sections extend it. */
@@ -21,7 +20,7 @@ export class Text extends CharacterData {
   }
 
   get nodeType(): number {
-    return TEXT_NODE;
+    return NodeCode.TEXT_NODE;
   }
 
   get nodeName(): string {
@@ -110,7 +109,7 @@ function replaceable(node: Node, forward: boolean): boolean {
   const seen = { text: false };
   for (let sibling = siblingOf(node, forward); sibling !== null; sibling = siblingOf(sibling, forward)) {
     if (isText(sibling)) continue;
-    if (sibling.nodeType !== ENTITY_REFERENCE_NODE) return true;
+    if (sibling.nodeType !== NodeCode.ENTITY_REFERENCE_NODE) return true;
     const verdict = insideReference(sibling, forward, seen);
     if (verdict !== undefined) return verdict;
   }
@@ -122,8 +121,8 @@ function insideReference(reference: Node, forward: boolean, seen: { text: boolea
   let child = forward ? reference.firstChild : reference.lastChild;
   if (child === null) return false;
   for (; child !== null; child = siblingOf(child, forward)) {
-    if (child.nodeType === ENTITY_REFERENCE_NODE && !replaceable(child, forward)) return false;
-    if (!isText(child) && child.nodeType !== ENTITY_REFERENCE_NODE) return !seen.text;
+    if (child.nodeType === NodeCode.ENTITY_REFERENCE_NODE && !replaceable(child, forward)) return false;
+    if (!isText(child) && child.nodeType !== NodeCode.ENTITY_REFERENCE_NODE) return !seen.text;
     seen.text = true;
   }
   return undefined;
@@ -131,12 +130,12 @@ function insideReference(reference: Node, forward: boolean, seen: { text: boolea
 
 /** Whether a node is text, or an entity reference holding only text. */
 function isLogicalText(node: Node): boolean {
-  return isText(node) || (node.nodeType === ENTITY_REFERENCE_NODE && textOnly(node));
+  return isText(node) || (node.nodeType === NodeCode.ENTITY_REFERENCE_NODE && textOnly(node));
 }
 
 /** Adds the text nodes a node is or holds to `texts`, in document order. */
 function addTexts(node: Node, texts: Text[]): void {
-  if (node.nodeType === ENTITY_REFERENCE_NODE)
+  if (node.nodeType === NodeCode.ENTITY_REFERENCE_NODE)
     for (let child = node.firstChild; child !== null; child = child._next) addTexts(child, texts);
   else texts.push(node as Text);
 }

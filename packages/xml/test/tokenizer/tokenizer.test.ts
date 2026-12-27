@@ -1,5 +1,5 @@
 import { verdict } from '@test/helpers/lexical';
-import { canonical, errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { canonical, errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { EventType } from '@/index';
 
@@ -13,7 +13,7 @@ function comments(xml: string): string[] {
 
 describe('start tags and attributes (§3.1)', () => {
   it('reads names case-sensitively, with space before /> allowed', () => {
-    expect(parseEveryWay('<root><child><haha /></child><DIV>=(|)</DIV><dateTime.iso8601/></root>')).toBe(
+    expect(parseAllModes('<root><child><haha /></child><DIV>=(|)</DIV><dateTime.iso8601/></root>')).toBe(
       '<root><child><haha></haha></child><DIV>=(|)</DIV><dateTime.iso8601></dateTime.iso8601></root>'
     );
     expect(errorOf('<a></A>').code).toBe('WF_END_TAG_MISMATCH');
@@ -24,19 +24,19 @@ describe('start tags and attributes (§3.1)', () => {
   });
 
   it('allows whitespace around = and before > in tags, of any kind and length', () => {
-    expect(parseEveryWay('<a b = "1" ></a >')).toBe('<a b="1"></a>');
-    expect(parseEveryWay('<r a="1"\t b="2"\r\n c="3"\n/>')).toBe('<r a="1" b="2" c="3"></r>');
-    expect(parseEveryWay(`<r a="1"${' '.repeat(4000)}/>`)).toBe('<r a="1"></r>');
+    expect(parseAllModes('<a b = "1" ></a >')).toBe('<a b="1"></a>');
+    expect(parseAllModes('<r a="1"\t b="2"\r\n c="3"\n/>')).toBe('<r a="1" b="2" c="3"></r>');
+    expect(parseAllModes(`<r a="1"${' '.repeat(4000)}/>`)).toBe('<r a="1"></r>');
   });
 
   it('allows =, > and the other quote inside a value', () => {
-    expect(parseEveryWay('<r L="abc=ABC" id="a>b" f=\'FO"O\' g="FO\'O"/>')).toBe(
+    expect(parseAllModes('<r L="abc=ABC" id="a>b" f=\'FO"O\' g="FO\'O"/>')).toBe(
       '<r L="abc=ABC" f="FO&quot;O" g="FO\'O" id="a&gt;b"></r>'
     );
   });
 
   it('takes attribute names such as __proto__ as ordinary names', () => {
-    expect(parseEveryWay('<r __proto__="1" constructor="2" toString="3" hasOwnProperty="4"/>')).toBe(
+    expect(parseAllModes('<r __proto__="1" constructor="2" toString="3" hasOwnProperty="4"/>')).toBe(
       '<r __proto__="1" constructor="2" hasOwnProperty="4" toString="3"></r>'
     );
   });
@@ -91,20 +91,20 @@ describe('start tags and attributes (§3.1)', () => {
   });
 
   it('reads names beyond ASCII, the fifth edition way (§2.3 [4])', () => {
-    expect(parseEveryWay('<Р>тест</Р>')).toBe('<Р>тест</Р>');
-    expect(parseEveryWay('<\u{10000} a\u{10000}="ok" é="1"/>')).toBe('<\u{10000} a\u{10000}="ok" é="1"></\u{10000}>');
-    expect(parseEveryWay('<a·b P="误" rain="☂"/>')).toBe('<a·b P="误" rain="☂"></a·b>');
+    expect(parseAllModes('<Р>тест</Р>')).toBe('<Р>тест</Р>');
+    expect(parseAllModes('<\u{10000} a\u{10000}="ok" é="1"/>')).toBe('<\u{10000} a\u{10000}="ok" é="1"></\u{10000}>');
+    expect(parseAllModes('<a·b P="误" rain="☂"/>')).toBe('<a·b P="误" rain="☂"></a·b>');
   });
 
   it.each(['A', 'z', '_', 'À', 'Ø', 'ø', 'Ͱ', 'Ϳ', '‌', '⁰', 'Ⰰ', '、', '豈', 'ﷰ', '\u{10000}'])(
     'lets %s start an element name',
     (c) => {
-      expect(parseEveryWay(`<${c}/>`)).toBe(`<${c}></${c}>`);
+      expect(parseAllModes(`<${c}/>`)).toBe(`<${c}></${c}>`);
     }
   );
 
   it.each(['0', '-', '.', '·', '̀', '‿'])('lets %s follow the first character of a name', (c) => {
-    expect(parseEveryWay(`<a${c}/>`)).toBe(`<a${c}></a${c}>`);
+    expect(parseAllModes(`<a${c}/>`)).toBe(`<a${c}></a${c}>`);
   });
 
   it.each(['̳', '×', '\u{F0000}', '￾', '9'])('does not let %s start an element name', (c) => {
@@ -112,13 +112,13 @@ describe('start tags and attributes (§3.1)', () => {
   });
 
   it('lets a colon start a name when namespaceAware is off', () => {
-    expect(parseEveryWay('<:/>', { namespaceAware: false })).toBe('<:></:>');
+    expect(parseAllModes('<:/>', { namespaceAware: false })).toBe('<:></:>');
   });
 });
 
 describe('end tags (§3.1 [42])', () => {
   it('allows whitespace before >, and nothing else', () => {
-    expect(parseEveryWay('<a><b></b ></a\n>')).toBe('<a><b></b></a>');
+    expect(parseAllModes('<a><b></b ></a\n>')).toBe('<a><b></b></a>');
     expect(errorOf('<div></div \u000F>').code).toBe('WF_TAG');
     expect(errorOf('<r></ r>').code).toBe('WF_NAME');
   });
@@ -130,7 +130,7 @@ describe('end tags (§3.1 [42])', () => {
   });
 
   it('reads > after an end tag as text', () => {
-    expect(parseEveryWay('<doc><e/>></doc>')).toBe('<doc><e></e>&gt;</doc>');
+    expect(parseAllModes('<doc><e/>></doc>')).toBe('<doc><e></e>&gt;</doc>');
   });
 });
 
@@ -164,7 +164,7 @@ describe('processing instructions (§2.6)', () => {
 
   it('requires whitespace between the PI target and its data', () => {
     expect(errorOf('<a><?p?x?></a>').code).toBe('WF_PI');
-    expect(parseEveryWay('<a><?p?></a>')).toBe('<a><?p ?></a>');
+    expect(parseAllModes('<a><?p?></a>')).toBe('<a><?p ?></a>');
   });
 
   it('requires a target right after <?', () => {
@@ -174,10 +174,10 @@ describe('processing instructions (§2.6)', () => {
   });
 
   it('keeps the data after the whitespace that follows the target, quotes and trailing spaces included', () => {
-    expect(parseEveryWay('<?has unbalanced "quotes?><xml>body</xml>')).toBe(
+    expect(parseAllModes('<?has unbalanced "quotes?><xml>body</xml>')).toBe(
       '<?has unbalanced "quotes?><xml>body</xml>'
     );
-    expect(parseEveryWay('<r><?pi  a  ?><?work now?></r>')).toBe('<r><?pi a  ?><?work now?></r>');
+    expect(parseAllModes('<r><?pi  a  ?><?work now?></r>')).toBe('<r><?pi a  ?><?work now?></r>');
   });
 
   it('rejects a PI cut short', () => {
@@ -187,22 +187,22 @@ describe('processing instructions (§2.6)', () => {
 
 describe('CDATA sections (§2.7)', () => {
   it('reads CDATA sections as character data, with ]]> only at the end', () => {
-    expect(parseEveryWay('<a><![CDATA[<&]]]></a>')).toBe('<a>&lt;&amp;]</a>');
+    expect(parseAllModes('<a><![CDATA[<&]]]></a>')).toBe('<a>&lt;&amp;]</a>');
     expect(errorOf('<a><![CDATA[x</a>').code).toBe('WF_UNEXPECTED_END');
   });
 
   it('keeps markup, references, brackets and whitespace literally', () => {
-    expect(parseEveryWay('<r><![CDATA[ a <b> c &amp; ]]><![CDATA[[[[[[[[[]]]]]]]]]]><![CDATA[]]></r>')).toBe(
+    expect(parseAllModes('<r><![CDATA[ a <b> c &amp; ]]><![CDATA[[[[[[[[[]]]]]]]]]]><![CDATA[]]></r>')).toBe(
       '<r> a &lt;b&gt; c &amp;amp; [[[[[[[[]]]]]]]]</r>'
     );
-    expect(parseEveryWay('<mi>&#x398;&#920;&amp;#x398;<![CDATA[&#x398;]]></mi>')).toBe(
+    expect(parseAllModes('<mi>&#x398;&#920;&amp;#x398;<![CDATA[&#x398;]]></mi>')).toBe(
       '<mi>ΘΘ&amp;#x398;&amp;#x398;</mi>'
     );
   });
 
   it('reads a large section however it arrives', () => {
     const content = 'data '.repeat(13_000);
-    expect(parseEveryWay(`<r><![CDATA[${content}]]></r>`)).toBe(`<r>${content}</r>`);
+    expect(parseAllModes(`<r><![CDATA[${content}]]></r>`)).toBe(`<r>${content}</r>`);
   });
 
   it('rejects a section cut short', () => {
@@ -214,19 +214,19 @@ describe('character data (§2.4)', () => {
   it('rejects ]]> in character data', () => {
     expect(errorOf('<a>]]></a>')).toMatchObject({ code: 'WF_CDATA_END_IN_TEXT', line: 1, column: 4 });
     expect(errorOf('<a>a]]>b</a>')).toMatchObject({ code: 'WF_CDATA_END_IN_TEXT', column: 5 });
-    expect(parseEveryWay('<a>]] ]></a>')).toBe('<a>]] ]&gt;</a>');
+    expect(parseAllModes('<a>]] ]></a>')).toBe('<a>]] ]&gt;</a>');
   });
 
   it('reads what only looks like markup as text', () => {
-    expect(parseEveryWay('<r>&lt;![CDATA[ x ]]&gt;</r>')).toBe('<r>&lt;![CDATA[ x ]]&gt;</r>');
-    expect(parseEveryWay('<doc><!-- f=\'FO"O\' --> b="B" ></doc>')).toBe('<doc> b=&quot;B&quot; &gt;</doc>');
+    expect(parseAllModes('<r>&lt;![CDATA[ x ]]&gt;</r>')).toBe('<r>&lt;![CDATA[ x ]]&gt;</r>');
+    expect(parseAllModes('<doc><!-- f=\'FO"O\' --> b="B" ></doc>')).toBe('<doc> b=&quot;B&quot; &gt;</doc>');
   });
 
   it('reads text around elements in document order', () => {
-    expect(parseEveryWay('<item>Start<![CDATA[<xml>data</xml>]]>End</item>')).toBe(
+    expect(parseAllModes('<item>Start<![CDATA[<xml>data</xml>]]>End</item>')).toBe(
       '<item>Start&lt;xml&gt;data&lt;/xml&gt;End</item>'
     );
-    expect(parseEveryWay('<root> before <b/> after </root>')).toBe('<root> before <b></b> after </root>');
+    expect(parseAllModes('<root> before <b/> after </root>')).toBe('<root> before <b></b> after </root>');
   });
 });
 
@@ -273,18 +273,18 @@ describe('the DOCTYPE (§2.8)', () => {
   });
 
   it('does not end the subset or open a literal inside a comment or PI', () => {
-    expect(parseEveryWay("<!DOCTYPE svg [<!--a ' and ] b-->]><svg/>")).toBe('<svg></svg>');
-    expect(parseEveryWay('<!DOCTYPE s [<!--x ] \'--> <!ENTITY e "v"> ]><s>&e;</s>')).toBe('<s>v</s>');
-    expect(parseEveryWay('<!DOCTYPE s [<?pi ]> \' ?><!ENTITY e "v">]><s>&e;</s>')).toBe('<s>v</s>');
-    expect(parseEveryWay('<!DOCTYPE root [<!ENTITY x "a>b"><!-- c [ ] \' -->]><root>&x;</root>')).toBe(
+    expect(parseAllModes("<!DOCTYPE svg [<!--a ' and ] b-->]><svg/>")).toBe('<svg></svg>');
+    expect(parseAllModes('<!DOCTYPE s [<!--x ] \'--> <!ENTITY e "v"> ]><s>&e;</s>')).toBe('<s>v</s>');
+    expect(parseAllModes('<!DOCTYPE s [<?pi ]> \' ?><!ENTITY e "v">]><s>&e;</s>')).toBe('<s>v</s>');
+    expect(parseAllModes('<!DOCTYPE root [<!ENTITY x "a>b"><!-- c [ ] \' -->]><root>&x;</root>')).toBe(
       '<root>a&gt;b</root>'
     );
   });
 
   it('accepts an empty subset, a long one, and comments and PIs after the DOCTYPE', () => {
-    expect(parseEveryWay('<!DOCTYPE svg []><svg/>')).toBe('<svg></svg>');
-    expect(parseEveryWay(`<!DOCTYPE r [${' '.repeat(5000)}]><r/>`)).toBe('<r></r>');
-    expect(parseEveryWay('<!DOCTYPE root [<!ELEMENT root ANY>]><!--note--><?work now?><root/>')).toBe(
+    expect(parseAllModes('<!DOCTYPE svg []><svg/>')).toBe('<svg></svg>');
+    expect(parseAllModes(`<!DOCTYPE r [${' '.repeat(5000)}]><r/>`)).toBe('<r></r>');
+    expect(parseAllModes('<!DOCTYPE root [<!ELEMENT root ANY>]><!--note--><?work now?><root/>')).toBe(
       '<?work now?><root></root>'
     );
   });
@@ -294,7 +294,7 @@ describe('the DOCTYPE (§2.8)', () => {
     expect(errorOf('<!DOCTYPE a [<!-- a -- b -->]><a/>').code).toBe('WF_COMMENT');
     expect(errorOf('<!DOCTYPE root [<X>]><root/>').code).toBe('WF_DOCTYPE');
     expect(errorOf('<!DOCTYPE root [<!--a---x-->]><root/>').code).toBe('WF_COMMENT');
-    expect(parseEveryWay('<!DOCTYPE root [<!--a-x-->]><root/>')).toBe('<root></root>');
+    expect(parseAllModes('<!DOCTYPE root [<!--a-x-->]><root/>')).toBe('<root></root>');
   });
 
   it('rejects a DOCTYPE without a name, or cut short', () => {
@@ -305,22 +305,22 @@ describe('the DOCTYPE (§2.8)', () => {
 
 describe('references (§4.1)', () => {
   it('decodes the predefined entities and character references', () => {
-    expect(parseEveryWay('<a b="&lt;&#65;&#x42;">&amp;&gt;&apos;&quot;&#x1F600;</a>')).toBe(
+    expect(parseAllModes('<a b="&lt;&#65;&#x42;">&amp;&gt;&apos;&quot;&#x1F600;</a>')).toBe(
       '<a b="&lt;AB">&amp;&gt;\'&quot;😀</a>'
     );
   });
 
   it('decodes character references with leading zeros, outside the BMP and up to U+10FFFF', () => {
     expect(
-      parseEveryWay('<r>&#00065;&#x000042;&#169;&#x20AC;&#xD55C;&#128578;&#x1F680;&#x10FFFF;&#0123;&#x0130;</r>')
+      parseAllModes('<r>&#00065;&#x000042;&#169;&#x20AC;&#xD55C;&#128578;&#x1F680;&#x10FFFF;&#0123;&#x0130;</r>')
     ).toBe('<r>AB©€한🙂🚀\u{10FFFF}{İ</r>');
-    expect(parseEveryWay('<r a="&#9;&#10;&#13;&#32;">&#9;&#10;&#13;&#32;</r>')).toBe(
+    expect(parseAllModes('<r a="&#9;&#10;&#13;&#32;">&#9;&#10;&#13;&#32;</r>')).toBe(
       '<r a="&#9;&#10;&#13; ">&#9;&#10;&#13; </r>'
     );
   });
 
   it('does not read the text of a reference again', () => {
-    expect(parseEveryWay('<r a="&amp;lt;">&amp;amp;&amp;#38;</r>')).toBe('<r a="&amp;lt;">&amp;amp;&amp;#38;</r>');
+    expect(parseAllModes('<r a="&amp;lt;">&amp;amp;&amp;#38;</r>')).toBe('<r a="&amp;lt;">&amp;amp;&amp;#38;</r>');
   });
 
   it('rejects a reference without its ;', () => {
@@ -357,7 +357,7 @@ describe('references (§4.1)', () => {
 
   it.each(['&#x1;', '&#xB;', '&#x1F;', '&#3;'])('rejects %s in XML 1.0 and accepts it in XML 1.1', (reference) => {
     expect(errorOf(`<a>${reference}</a>`)).toMatchObject({ code: 'WF_CHARACTER_REFERENCE', column: 4 });
-    expect(() => parseEveryWay(`<?xml version="1.1"?><a b="${reference}">${reference}</a>`)).not.toThrow();
+    expect(() => parseAllModes(`<?xml version="1.1"?><a b="${reference}">${reference}</a>`)).not.toThrow();
   });
 
   it('rejects a malformed character reference in an entity value or attribute value, in XML 1.0 and 1.1', () => {
@@ -397,7 +397,7 @@ describe('locations', () => {
     ['LS', '\u2028'],
   ])('takes a space then %s as whitespace in a start tag in XML 1.1', (_name, lineEnd) => {
     const tag = `<a ${lineEnd}b="c" ${lineEnd}d="e" ${lineEnd}/>`;
-    expect(parseEveryWay(`<?xml version="1.1"?>${tag}`)).toBe('<a b="c" d="e"></a>');
+    expect(parseAllModes(`<?xml version="1.1"?>${tag}`)).toBe('<a b="c" d="e"></a>');
     expect(errorOf(tag).code).toBe('WF_TAG');
   });
 

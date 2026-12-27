@@ -1,4 +1,4 @@
-import { resolveEscapedTargetURI, XML_NAMESPACE } from '@exemplarjs/xml/internal';
+import { escapeAndResolveTargetURI, XML_NAMESPACE } from '@exemplarjs/xml/internal';
 import { NO_NAME } from '@/names/name-table';
 import { NodeKind } from '@/node-kind';
 import { NO_NODE, type Tree } from './tree.ts';
@@ -11,7 +11,7 @@ const ABSOLUTE_URI = /^[a-zA-Z][a-zA-Z0-9+.\-]*:/v;
 
 /** An `xml:base` against the base above it: an absolute URI is the base as it is written, and only a relative one is resolved. */
 function resolveXmlBase(reference: string, base: string | null): string | null {
-  return ABSOLUTE_URI.test(reference) ? reference : resolveEscapedTargetURI(reference, base ?? undefined);
+  return ABSOLUTE_URI.test(reference) ? reference : escapeAndResolveTargetURI(reference, base ?? undefined);
 }
 
 /**

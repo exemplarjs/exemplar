@@ -1,9 +1,10 @@
-import { split, textSource } from '@test/helpers/lexical';
+import { toChunks, textSource } from '@test/helpers/lexical';
 import { describe, expect, it } from 'vitest';
 import { utf8 } from '@exemplarjs/test-support';
 import { EventType, type Location, type Source, XMLInputFactory } from '@/index';
 import { LineSegment } from '@/tokenizer/lines';
-import { Token, Tokenizer } from '@/tokenizer/tokenizer';
+import * as Token from '@/tokenizer/token';
+import { Tokenizer } from '@/tokenizer/tokenizer';
 
 /** A line counter still recording a segment: it has counted up to offset 40, which is on line 9, starting at 38. */
 const counting = {
@@ -77,17 +78,21 @@ describe('line segments of a tokenizer', () => {
 
 describe('event locations, found after counting on', () => {
   /** Each event's location as the cursor gives it while counting, and as the event object gives it afterwards. */
-  function both(source: () => Source): [string[], string[]] {
+  function locations(source: () => Source): [string[], string[]] {
     const factory = new XMLInputFactory();
     const r = factory.createStreamReader(source());
-    const now: string[] = [];
-    for (let e = r.next(); e !== EventType.END_DOCUMENT; e = r.next()) now.push(where(r.location()));
+    const cursorLocations: string[] = [];
+    for (let e = r.next(); e !== EventType.END_DOCUMENT; e = r.next())
+      cursorLocations.push(formatLocation(r.location()));
     const events = [...factory.createEventReader(source())].filter((e) => e.type !== EventType.START_DOCUMENT);
-    return [now, events.filter((e) => e.type !== EventType.END_DOCUMENT).map((e) => where(e.location))];
+    return [
+      cursorLocations,
+      events.filter((e) => e.type !== EventType.END_DOCUMENT).map((e) => formatLocation(e.location)),
+    ];
   }
 
   /** A location as line:column@offset. */
-  const where = (location: Location): string => `${location.line}:${location.column}@${location.offset}`;
+  const formatLocation = (location: Location): string => `${location.line}:${location.column}@${location.offset}`;
 
   it.each([
     ['LF, CRLF and lone CR line ends', '<a>\n  <b x="1"/>\r\n  text\r<c/>\r\r\n<d/>\n</a>'],
@@ -95,9 +100,9 @@ describe('event locations, found after counting on', () => {
     ['many lines, so the buffer drops text', `<a>${'<b>x</b>\n'.repeat(60)}<c/></a>`],
     ['XML 1.1 line ends', '<?xml version="1.1"?><a>\u0085<b/>\u2028<c/>\r\u0085<d/>\r<e/></a>'],
   ])('agree for %s, read whole or in small chunks', (_, xml) => {
-    const [whole, objects] = both(() => xml);
+    const [whole, objects] = locations(() => xml);
     expect(objects).toEqual(whole);
-    const [chunked, chunkedObjects] = both(() => split(utf8(xml), 7));
+    const [chunked, chunkedObjects] = locations(() => toChunks(utf8(xml), 7));
     expect(chunked).toEqual(whole);
     expect(chunkedObjects).toEqual(whole);
   });
@@ -109,6 +114,16 @@ describe('event locations, found after counting on', () => {
       line: 300_001,
       column: 1,
     });
+  });
+
+  it.each([
+    ['a long line that ends in CR LF', `<a>${'<b/>'.repeat(200_000)}</a>\r\n`],
+    ['a long line of XML 1.1', `<?xml version="1.1"?><a>${'<b/>'.repeat(200_000)}</a>`],
+  ])('are found in linear time on %s', (_, xml) => {
+    const reader = new XMLInputFactory().createStreamReader(xml);
+    let maxColumn = 0;
+    while (reader.next() !== EventType.END_DOCUMENT) maxColumn = Math.max(maxColumn, reader.location().column);
+    expect(maxColumn).toBe(xml.trimEnd().length - '</a>'.length + 1);
   });
 
   it('carry the system id', () => {

@@ -6,7 +6,7 @@ import { EventType, type InputOptions, type Source, XMLInputFactory } from '@/in
 const encoder = new TextEncoder();
 
 /** Each event's type and `line:column`, read from a source. */
-function positions(source: Source, options: InputOptions = {}): string[] {
+function locations(source: Source, options: InputOptions = {}): string[] {
   const r = reader(source, options);
   const out: string[] = [];
   for (let e = r.next(); e !== EventType.END_DOCUMENT; e = r.next()) {
@@ -19,7 +19,7 @@ function positions(source: Source, options: InputOptions = {}): string[] {
 describe('locations (where each event starts, as in Woodstox)', () => {
   it('give each event the line and column it starts at', () => {
     const xml = '<?xml version="1.0"?>\n<!DOCTYPE r>\n<r a="1"\r\n b="2">\r  <c/>\n<!--x--><?p?><![CDATA[d]]></r>';
-    expect(positions(xml)).toEqual([
+    expect(locations(xml)).toEqual([
       '11@2:1',
       '1@3:1',
       '4@4:8',
@@ -45,7 +45,7 @@ describe('locations (where each event starts, as in Woodstox)', () => {
   });
 
   it('count CR LF, lone CR and LF each as one line end (§2.11)', () => {
-    expect(positions('<a>\r\n<b/>\r<c/>\n<d/></a>').filter((p) => p.startsWith('1@'))).toEqual([
+    expect(locations('<a>\r\n<b/>\r<c/>\n<d/></a>').filter((p) => p.startsWith('1@'))).toEqual([
       '1@1:1',
       '1@2:1',
       '1@3:1',
@@ -55,23 +55,23 @@ describe('locations (where each event starts, as in Woodstox)', () => {
 
   it('count NEL and LS as line ends in XML 1.1 only (XML 1.1 §2.11)', () => {
     const body = '<a>x\u0085<b/>\u2028<c/></a>';
-    expect(positions(`<?xml version="1.1"?>${body}`).filter((p) => p.startsWith('1@'))).toEqual([
+    expect(locations(`<?xml version="1.1"?>${body}`).filter((p) => p.startsWith('1@'))).toEqual([
       '1@1:22',
       '1@2:1',
       '1@3:1',
     ]);
-    expect(positions(body).filter((p) => p.startsWith('1@'))).toEqual(['1@1:1', '1@1:6', '1@1:11']);
+    expect(locations(body).filter((p) => p.startsWith('1@'))).toEqual(['1@1:1', '1@1:6', '1@1:11']);
   });
 
   it('count columns in UTF-16 code units', () => {
-    expect(positions('<a>𝄞é<b/></a>')[2]).toBe('1@1:7');
+    expect(locations('<a>𝄞é<b/></a>')[2]).toBe('1@1:7');
   });
 
   it('give offsets in the whole document however it is chunked', () => {
     const xml = `<r>${'<e>text</e>\n'.repeat(50)}</r>`;
-    const expected = positions(xml);
+    const expected = locations(xml);
     const bytes = utf8(xml);
-    for (const size of [1, 7, 64]) expect(positions(chunks(bytes, size))).toEqual(expected);
+    for (const size of [1, 7, 64]) expect(locations(chunks(bytes, size))).toEqual(expected);
     const r = reader(chunks(utf8(xml), 5));
     let last = 0;
     for (let e = r.next(); e !== EventType.END_DOCUMENT; e = r.next()) last = r.location().offset;
@@ -116,7 +116,7 @@ describe('locations (where each event starts, as in Woodstox)', () => {
     expect(found).toEqual(['a@3:1', 'b@4:3', 'c@4:3']);
   });
 
-  it('give the events of an external entity their place in that entity, with its system id', () => {
+  it('give the events of an external entity their location in that entity, with its system id', () => {
     const options: InputOptions = {
       accessExternalEntities: 'all',
       entityResolver: { resolveEntity: () => ({ systemId: 'urn:x', text: '<b>\n <c/></b>' }) },
@@ -135,7 +135,7 @@ describe('locations (where each event starts, as in Woodstox)', () => {
 
   it('give event objects the same locations as the cursor, read whole or in chunks', () => {
     const xml = '<?xml version="1.0"?>\r\n<a x="1">\n\t<b>t</b>\r<!--c--></a>';
-    const expected = positions(xml);
+    const expected = locations(xml);
     const factory = new XMLInputFactory();
     for (const source of [xml, chunks(utf8(xml), 1), chunks(utf8(xml), 4)]) {
       const events = [...factory.createEventReader(source)];
@@ -206,7 +206,7 @@ describe('error locations (every error carries one)', () => {
 
 describe('attributeValueLocation (where a character of an attribute value is written)', () => {
   /** The `line:column` of a character of an attribute of the first element, counted in its value as read. */
-  function valueAt(xml: string, attribute: number, valueIndex?: number): string | undefined {
+  function valueLocation(xml: string, attribute: number, valueIndex?: number): string | undefined {
     const r = reader(xml);
     while (r.next() !== EventType.START_ELEMENT);
     const location = r.attributeValueLocation(attribute, valueIndex);
@@ -215,30 +215,30 @@ describe('attributeValueLocation (where a character of an attribute value is wri
 
   it('finds the value of each attribute, and a character in it across its lines', () => {
     const xml = '<r a="x"\n   b="first\n  second"/>';
-    expect(valueAt(xml, 0)).toBe('1:7');
-    expect(valueAt(xml, 1)).toBe('2:7');
+    expect(valueLocation(xml, 0)).toBe('1:7');
+    expect(valueLocation(xml, 1)).toBe('2:7');
     // "first", the line end read as a space, two spaces: "second" starts 8 characters in.
-    expect(valueAt(xml, 1, 8)).toBe('3:3');
+    expect(valueLocation(xml, 1, 8)).toBe('3:3');
   });
 
   it('counts a CR LF pair, a character reference and a predefined entity as what each gives', () => {
     // Read as "1 A<😀z": the emoji takes two characters, so "z" is the seventh.
-    expect(valueAt('<r a="1\r\n&#x41;&lt;&#x1F600;z"/>', 0, 6)).toBe('2:20');
+    expect(valueLocation('<r a="1\r\n&#x41;&lt;&#x1F600;z"/>', 0, 6)).toBe('2:20');
   });
 
   it('counts a CR NEL pair in XML 1.1 as the one space it becomes', () => {
-    expect(valueAt('<?xml version="1.1"?>\n<r a="1\r\u0085z"/>', 0, 2)).toBe('3:1');
+    expect(valueLocation('<?xml version="1.1"?>\n<r a="1\r\u0085z"/>', 0, 2)).toBe('3:1');
   });
 
   it('gives the reference itself for a character an entity of the DTD gives, or one after it', () => {
     const xml = '<!DOCTYPE r [<!ENTITY e "abc">]>\n<r a="x&e;y"/>';
-    expect(valueAt(xml, 0, 0)).toBe('2:7');
-    expect(valueAt(xml, 0, 4)).toBe('2:8');
+    expect(valueLocation(xml, 0, 0)).toBe('2:7');
+    expect(valueLocation(xml, 0, 4)).toBe('2:8');
   });
 
   it('numbers attributes as the other accessors do, and gives nothing for one the DTD defaults', () => {
     const xml = '<!DOCTYPE r [<!ATTLIST r d CDATA "dv">]>\n<r xmlns:p="urn:p" a="x"/>';
-    expect(valueAt(xml, 0)).toBe('2:23');
-    expect(valueAt(xml, 1)).toBe(undefined);
+    expect(valueLocation(xml, 0)).toBe('2:23');
+    expect(valueLocation(xml, 1)).toBe(undefined);
   });
 });

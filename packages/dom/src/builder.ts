@@ -1,4 +1,3 @@
-import * as events from '@exemplarjs/xml';
 import {
   type AsyncStreamReader,
   type Source,
@@ -16,7 +15,8 @@ import {
   ReaderInput,
   type StreamReader,
 } from '@exemplarjs/xml/internal';
-import { Document, DOMImplementation, type MissingAttribute } from './nodes/index.ts';
+import { EventCode } from '@exemplarjs/xml/internal/constants';
+import { Document, DOMImplementation, type MissingAttribute } from '@/nodes';
 import { DOMBuildingHandler } from './sax-handler.ts';
 import { type ContentOptions, TreeBuilder } from './tree-builder.ts';
 
@@ -27,9 +27,6 @@ const READER_OVERRIDES = {
   coalescing: false,
   reportEntityBoundaries: false,
 };
-
-// Module-level constants, so V8 can inline them; an imported binding is read again on every use.
-const { NEED_INPUT } = events.EventType;
 
 /** What a DocumentBuilder adds to its factory's options, named as JAXP's `DocumentBuilderFactory` names them. */
 export interface BuilderOptions {
@@ -138,14 +135,14 @@ export class DocumentBuilder {
   async #parseSourceAsync(source: Source): Promise<Document> {
     const tree = this.#treeBuilder(source, 'async');
     for (let type = tree.reader.eventType(); ; type = tree.reader.next()) {
-      if (type === NEED_INPUT) await tree.reader.fill();
+      if (type === EventCode.NEED_INPUT) await tree.reader.fill();
       else if (tree.add(type)) return tree.document;
     }
   }
 
   /** Builds a tree from a reader, from where it stands. */
   #parseReader(reader: StreamReader): Document {
-    const input = new ReaderInput(reader, { consumer: 'DocumentBuilder.parse', mode: 'sync' });
+    const input = new ReaderInput(reader, { method: 'DocumentBuilder.parse', mode: 'sync' });
     const tree = this.#readerTreeBuilder(reader);
     const uri = reader.location().systemId ?? null;
     input.read(tree);
@@ -154,7 +151,7 @@ export class DocumentBuilder {
 
   /** Builds a tree from a reader, from where it stands, awaiting input as it arrives. */
   async #parseReaderAsync(reader: StreamReader): Promise<Document> {
-    const input = new ReaderInput(reader, { consumer: 'DocumentBuilder.parseAsync', mode: 'async' });
+    const input = new ReaderInput(reader, { method: 'DocumentBuilder.parseAsync', mode: 'async' });
     const tree = this.#readerTreeBuilder(reader);
     const uri = reader.location().systemId ?? null;
     await input.readAsync(tree);

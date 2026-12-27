@@ -1,20 +1,12 @@
 import { lastIndexAtOrBefore } from './arrays.ts';
 import { Char } from './chars.ts';
-import {
-  CHARACTER_REFERENCE_OPEN_LENGTH,
-  HEX_REFERENCE_OPEN_LENGTH,
-  PREDEFINED_ENTITIES,
-  readDigits,
-} from './references.ts';
+import { CHARACTER_REFERENCE_OPEN_LENGTH, PREDEFINED_ENTITIES, readCharacterReference } from './references.ts';
 
-// Module-level constants, so V8 can inline them.
-const { AMPERSAND, CARRIAGE_RETURN, HASH, LINE_FEED, LOWER_X, NEXT_LINE } = Char;
-
-/** An XML 1.1 line end: CR LF, CR NEL, a lone CR, NEL or LS. */
-const LINE_END_XML_11 = /\r[\n\u0085]?|[\u0085\u2028]/g;
+/** An XML 1.1 line end that isn't a single LF: CR LF, CR NEL, a lone CR, NEL or LS. */
+const UNNORMALIZED_LINE_END_XML_11 = /\r[\n\u0085]?|[\u0085\u2028]/g;
 /** A two-character line end, CR LF, which normalizing turns into one LF; XML 1.1 adds CR NEL. */
-const TWO_CHARACTER_LINE_END = /\r\n/g;
-const TWO_CHARACTER_LINE_END_XML_11 = /\r[\n\u0085]/g;
+const LINE_END_PAIR = /\r\n/g;
+const LINE_END_PAIR_XML_11 = /\r[\n\u0085]/g;
 /** The whitespace left in an attribute value once its line ends are normalized: tab and LF. */
 const TAB_OR_LINE_FEED = /[\t\n]/g;
 /** The whitespace in an attribute value from replacement text, whose line ends stay as they are: tab, LF and CR. */
@@ -26,7 +18,7 @@ const TAB_LINE_FEED_OR_CR = /[\t\n\r]/g;
  * counts NEL, LS and CR NEL as line ends (XML 1.1 §2.11).
  */
 export function normalizeLineEnds(text: string, version11: boolean): string {
-  if (version11) return text.replaceAll(LINE_END_XML_11, '\n');
+  if (version11) return text.replaceAll(UNNORMALIZED_LINE_END_XML_11, '\n');
   let cr = text.indexOf('\r');
   if (cr === -1) return text;
   let normalized = '';
@@ -34,7 +26,8 @@ export function normalizeLineEnds(text: string, version11: boolean): string {
   while (cr !== -1) {
     // A CR before an LF is dropped; a lone CR becomes an LF.
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    normalized += text.charCodeAt(cr + 1) === LINE_FEED ? text.slice(copiedTo, cr) : `${text.slice(copiedTo, cr)}\n`;
+    normalized +=
+      text.charCodeAt(cr + 1) === Char.LINE_FEED ? text.slice(copiedTo, cr) : `${text.slice(copiedTo, cr)}\n`;
     copiedTo = cr + 1;
     cr = text.indexOf('\r', copiedTo);
   }
@@ -48,15 +41,15 @@ export function normalizeLineEnds(text: string, version11: boolean): string {
 export function rawIndexMapper(raw: string, version11: boolean): (index: number) => number {
   let shifts: number[] | undefined;
   return (index) => {
-    shifts ??= shiftPositions(raw, version11);
+    shifts ??= lineEndPairIndexes(raw, version11);
     return index + lastIndexAtOrBefore(shifts, index) + 1;
   };
 }
 
 /** The normalized index of each LF that stands for a two-character line end, from which on indexes shift by one more. */
-function shiftPositions(raw: string, version11: boolean): number[] {
+function lineEndPairIndexes(raw: string, version11: boolean): number[] {
   const positions: number[] = [];
-  for (const match of raw.matchAll(version11 ? TWO_CHARACTER_LINE_END_XML_11 : TWO_CHARACTER_LINE_END)) {
+  for (const match of raw.matchAll(version11 ? LINE_END_PAIR_XML_11 : LINE_END_PAIR)) {
     positions.push(match.index - positions.length);
   }
   return positions;
@@ -88,36 +81,34 @@ export function rawIndexOf(raw: string, start: number, end: number, valueIndex: 
   for (let remaining = valueIndex; remaining > 0 && index < end; remaining--) {
     // eslint-disable-next-line prefer-code-point -- the characters sought are ASCII
     const code = raw.charCodeAt(index);
-    if (code === AMPERSAND) {
+    if (code === Char.AMPERSAND) {
       const semicolon = raw.indexOf(';', index);
       const replacement = referenceText(raw, index, semicolon);
       if (replacement === '') return index;
       remaining -= replacement.length - 1;
       index = semicolon + 1;
-    } else index += code === CARRIAGE_RETURN && isLineEndPair(raw, index + 1, version11) ? LINE_END_PAIR_LENGTH : 1;
+    } else
+      index += code === Char.CARRIAGE_RETURN && isLineEndPair(raw, index + 1, version11) ? LINE_END_PAIR_LENGTH : 1;
   }
   return index;
 }
 
 /** Whether the character at `index` ends a two-character line end begun by the CR before it. */
-function isLineEndPair(raw: string, index: number, version11: boolean): boolean {
+export function isLineEndPair(raw: string, index: number, version11: boolean): boolean {
   // eslint-disable-next-line prefer-code-point -- the characters sought are never half a surrogate pair
   const code = raw.charCodeAt(index);
-  return code === LINE_FEED || (version11 && code === NEXT_LINE);
+  return code === Char.LINE_FEED || (version11 && code === Char.NEXT_LINE);
 }
 
 /** How long a two-character line end is as given. */
-const LINE_END_PAIR_LENGTH = '\r\n'.length;
+export const LINE_END_PAIR_LENGTH = '\r\n'.length;
 
 /** What the reference from the `&` at `ampersand` to the `;` at `semicolon` stands for. */
 function referenceText(text: string, ampersand: number, semicolon: number): string {
   // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-  if (text.charCodeAt(ampersand + 1) !== HASH)
+  if (text.charCodeAt(ampersand + 1) !== Char.HASH)
     return PREDEFINED_ENTITIES.get(text.slice(ampersand + 1, semicolon)) ?? '';
-  // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-  const isHex = text.charCodeAt(ampersand + CHARACTER_REFERENCE_OPEN_LENGTH) === LOWER_X;
-  const digitsStart = ampersand + (isHex ? HEX_REFERENCE_OPEN_LENGTH : CHARACTER_REFERENCE_OPEN_LENGTH);
-  const [, codePoint] = readDigits(text, digitsStart, isHex);
+  const [, codePoint] = readCharacterReference(text, ampersand + CHARACTER_REFERENCE_OPEN_LENGTH);
   return String.fromCodePoint(codePoint);
 }
 

@@ -10,10 +10,10 @@ export { XINCLUDE_NAMESPACE, type XIncludeOptions } from './reader.ts';
 export function xincludeProcessor(options: XIncludeOptions = {}): XIncludeProcessor {
   const resolved = { fixupBaseURIs: options.fixupBaseURIs ?? true, fixupLanguage: options.fixupLanguage ?? true };
   return {
-    createReader(source, opened, options, registry, input) {
-      const uri = opened.systemId ?? opened.baseURI ?? '';
+    createReader(source, inputSource, options, registry, input) {
+      const uri = inputSource.systemId ?? inputSource.baseURI ?? '';
       const context = { settings: resolved, chain: [inclusionKey(uri, undefined)], async: input !== undefined };
-      return new XIncludeReader(source, opened, options, registry, input, context);
+      return new XIncludeReader(source, inputSource, options, registry, input, context);
     },
   };
 }

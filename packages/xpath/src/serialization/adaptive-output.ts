@@ -15,7 +15,7 @@ import {
 } from '@exemplarjs/xdm';
 import { isStringLike, itemsOf, scientific } from '@exemplarjs/xdm/internal';
 import { QName } from '@exemplarjs/xml';
-import { declarationName } from '@exemplarjs/xml/internal';
+import { xmlnsAttributeName } from '@exemplarjs/xml/internal';
 import { stringValueOf } from '@/runtime/plain-values';
 import { expandedKey } from '@/static/static-context';
 import type { NodeWriter } from './json-output.ts';
@@ -71,7 +71,8 @@ function adaptiveNode(
   references: CharacterWriter | undefined
 ): string {
   if (node.kind !== NodeKind.ATTRIBUTE && node.kind !== NodeKind.NAMESPACE) return writeNode(node);
-  const name = node.kind === NodeKind.ATTRIBUTE ? (node.nodeName as QName).toString() : declarationName(node.localName);
+  const name =
+    node.kind === NodeKind.ATTRIBUTE ? (node.nodeName as QName).toString() : xmlnsAttributeName(node.localName);
   checkEncodable(name, unencodable, 'a name');
   return `${name}="${mapCharacters(escapedAttributeValue(node.stringValue), undefined, references)}"`;
 }

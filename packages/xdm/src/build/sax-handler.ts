@@ -46,9 +46,9 @@ export class XdmBuildingHandler {
   readonly #keepsSpace: boolean;
   #tree: TreeBuilder | undefined;
   /** Where the events are, for the errors the checks throw. */
-  readonly #where = (): Location => locationOf(this.#locator);
-  #structure = new StructureCheck(this.#where);
-  #nameCheck = new NameCheck(this.#where);
+  readonly #locate = (): Location => locationOf(this.#locator);
+  #structure = new StructureCheck(this.#locate);
+  #nameCheck = new NameCheck(this.#locate);
   #locator: SAXLocator | undefined;
   #document: XdmNode | undefined;
   /** The prefix mappings for the next start tag. */
@@ -80,7 +80,7 @@ export class XdmBuildingHandler {
     tree.startDocument(this.#locator?.systemId ?? null);
     this.#tree = tree;
     this.#document = undefined;
-    this.#structure = new StructureCheck(this.#where);
+    this.#structure = new StructureCheck(this.#locate);
     this.#pendingBindings.length = 0;
     this.#bindings.length = 0;
     this.#inDTD = false;
@@ -90,7 +90,7 @@ export class XdmBuildingHandler {
   endDocument(): void {
     this.#structure.endDocument();
     // A new check, as this one holds names sliced from the document just read.
-    this.#nameCheck = new NameCheck(this.#where);
+    this.#nameCheck = new NameCheck(this.#locate);
     const tree = this.#requireTree();
     tree.endDocument();
     this.#document = XdmNode.of(tree.finish(), ROOT_NODE);
@@ -134,7 +134,7 @@ export class XdmBuildingHandler {
   }
 
   characters(text: string): void {
-    if (this.#structure.depth === 0) this.#structure.outsideRoot(isAllWhitespace(text));
+    if (this.#structure.depth === 0) this.#structure.textOutsideRoot(isAllWhitespace(text));
     else this.#requireTree().text(text);
   }
 

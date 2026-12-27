@@ -11,7 +11,7 @@ import {
   HAS_FILTERS,
   INCLUDED_DECLARATIONS,
   isIndex,
-  LISTEN_ENTITIES,
+  SET_ENTITY_LISTENER,
   NAMESPACES_IN_SCOPE,
   outOfRange,
   READER_OPTIONS,
@@ -43,7 +43,7 @@ describe('the cursor hooks', () => {
       EVENT_POSITION,
       HAS_FILTERS,
       INCLUDED_DECLARATIONS,
-      LISTEN_ENTITIES,
+      SET_ENTITY_LISTENER,
       NAMESPACES_IN_SCOPE,
       READER_OPTIONS,
     ];

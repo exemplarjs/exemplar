@@ -1,4 +1,5 @@
-import { EventType } from '@/cursor/event-type';
+import * as EventCode from '@/cursor/event-codes';
+import { EventType, isSkippable } from '@/cursor/event-type';
 import type { AsyncStreamReader, StreamReader as PublicStreamReader } from '@/cursor/readers';
 import type { StreamReader } from '@/cursor/stream-reader';
 import { cursorOf } from '@/filters/delegate';
@@ -6,45 +7,24 @@ import { ErrorFactory, IllegalStateError } from '@/util/errors';
 import { isAllWhitespace } from '@/util/whitespace';
 import { EventBuilder, type XMLEvent } from './events.ts';
 
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  END_DOCUMENT,
-  CDATA,
-  NEED_INPUT,
-} = EventType;
-
 /** Decides whether a filtered event reader yields an event, as StAX's `EventFilter` does. */
 export type EventFilter = (event: XMLEvent) => boolean;
 
 /** Whether every filter accepts an event; END_DOCUMENT always passes. */
 function accepts(filters: readonly EventFilter[], event: XMLEvent): boolean {
-  if (filters.length === 0 || event.type === END_DOCUMENT) return true;
-  for (const accept of filters) if (!accept(event)) return false;
-  return true;
+  if (filters.length === 0 || event.type === EventCode.END_DOCUMENT) return true;
+  return filters.every((accept) => accept(event));
 }
 
 /** The cursor's first event: a sync reader starts at START_DOCUMENT, an async one has to read to it. */
 function firstEvent(reader: StreamReader): EventType {
   const type = reader.eventType();
-  return type === NEED_INPUT ? reader.next() : type;
+  return type === EventCode.NEED_INPUT ? reader.next() : type;
 }
 
 /** Whether `nextTag()` may skip an event: whitespace, a comment or a PI, and START_DOCUMENT too, which the cursor's `nextTag()` also moves past. */
-function nextTagMaySkip(event: XMLEvent): boolean {
-  if (event.type === CHARACTERS) return isAllWhitespace(event.text);
-  return (
-    event.type === COMMENT ||
-    event.type === PROCESSING_INSTRUCTION ||
-    event.type === SPACE ||
-    event.type === START_DOCUMENT
-  );
+function isSkippableEvent(event: XMLEvent): boolean {
+  return event.type === EventCode.CHARACTERS ? isAllWhitespace(event.text) : isSkippable(event.type);
 }
 
 /** Reads a cursor's events as objects, one at a time, skipping those the filters reject; both event readers use it. */
@@ -55,9 +35,13 @@ class EventPump {
   /** The cursor the reader reads with, itself unless it is a delegate. */
   readonly #cursor: StreamReader;
   /** Whether the cursor's first event has been read. */
-  #readFirstEvent = false;
+  #started = false;
   /** Whether END_DOCUMENT has been read, after which there are no more events. */
   ended = false;
+  /** Whether the cursor has used up its input, so that the next batch has to wait for more. */
+  #needsInput = false;
+  /** The error that ended the last batch, thrown by the next read. */
+  #deferredError: { readonly error: unknown } | undefined;
 
   constructor(reader: StreamReader) {
     this.reader = reader;
@@ -67,20 +51,43 @@ class EventPump {
   /** The next event that passes the filters, if the input buffered so far holds one; undefined when the cursor needs input or has ended. */
   poll(): XMLEvent | undefined {
     const reader = this.reader;
+    this.#needsInput = false;
     while (!this.ended) {
-      let type: EventType;
-      if (this.#readFirstEvent) {
-        type = reader.next();
-      } else {
-        type = firstEvent(reader);
-        this.#readFirstEvent = type !== NEED_INPUT;
+      const type = this.#started ? reader.next() : firstEvent(reader);
+      if (type === EventCode.NEED_INPUT) {
+        this.#needsInput = true;
+        return undefined;
       }
-      if (type === NEED_INPUT) return undefined;
-      if (type === END_DOCUMENT) this.ended = true;
+      this.#started = true;
+      if (type === EventCode.END_DOCUMENT) this.ended = true;
       const event = this.#builder.build(reader, this.#cursor, type);
       if (accepts(this.filters, event)) return event;
     }
     return undefined;
+  }
+
+  /** The events the input buffered so far completes, waiting for more once that is used up; none at the end of the document. */
+  async nextBatch(): Promise<XMLEvent[]> {
+    this.throwDeferred();
+    const batch: XMLEvent[] = [];
+    try {
+      while (batch.length === 0 && !this.ended) {
+        // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
+        if (this.#needsInput) await this.reader.fill();
+        for (let event = this.poll(); event !== undefined; event = this.poll()) batch.push(event);
+      }
+    } catch (error) {
+      if (batch.length === 0) throw error;
+      this.#deferredError = { error };
+    }
+    return batch;
+  }
+
+  /** Throws the error that ended the last batch, if one did; once, so that a reader it did not end reads on. */
+  throwDeferred(): void {
+    const deferred = this.#deferredError;
+    this.#deferredError = undefined;
+    if (deferred !== undefined) throw deferred.error;
   }
 }
 
@@ -130,8 +137,8 @@ export class EventReader implements IterableIterator<XMLEvent> {
   nextTag(): XMLEvent {
     for (;;) {
       const event = this.nextEvent();
-      if (event.type === START_ELEMENT || event.type === END_ELEMENT) return event;
-      if (!nextTagMaySkip(event)) throw ErrorFactory.create(IllegalStateError, 'Expected a start or end tag');
+      if (event.type === EventCode.START_ELEMENT || event.type === EventCode.END_ELEMENT) return event;
+      if (!isSkippableEvent(event)) throw ErrorFactory.create(IllegalStateError, 'Expected a start or end tag');
     }
   }
 
@@ -140,10 +147,10 @@ export class EventReader implements IterableIterator<XMLEvent> {
     let text = '';
     for (;;) {
       const event = this.nextEvent();
-      if (event.type === END_ELEMENT) return text;
-      if (event.type === START_ELEMENT)
+      if (event.type === EventCode.END_ELEMENT) return text;
+      if (event.type === EventCode.START_ELEMENT)
         throw ErrorFactory.create(IllegalStateError, 'elementText() found a child element');
-      if (event.type === CHARACTERS || event.type === CDATA || event.type === SPACE) {
+      if (event.type === EventCode.CHARACTERS || event.type === EventCode.CDATA || event.type === EventCode.SPACE) {
         text += event.text;
       }
     }
@@ -201,6 +208,7 @@ export class AsyncEventReader implements AsyncIterableIterator<XMLEvent> {
   /** The next event, awaiting input when the cursor needs it; a promise per event. */
   async next(): Promise<IteratorResult<XMLEvent, undefined>> {
     const pump = this.#pump;
+    pump.throwDeferred();
     for (;;) {
       const event = pump.poll();
       if (event !== undefined) return { done: false, value: event };
@@ -213,49 +221,18 @@ export class AsyncEventReader implements AsyncIterableIterator<XMLEvent> {
   /** Yields the events each chunk of input completes, as an array; a promise per chunk. */
   async *batches(): AsyncGenerator<XMLEvent[], void, undefined> {
     const pump = this.#pump;
-    while (!pump.ended) {
-      const batch: XMLEvent[] = [];
-      try {
-        for (let event = pump.poll(); event !== undefined; event = pump.poll()) batch.push(event);
-      } finally {
-        // The events read before a fatal error are given before it is thrown.
-        if (batch.length > 0) yield batch;
-      }
-      // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-      if (!pump.ended) await pump.reader.fill();
-    }
+    for (let batch = await pump.nextBatch(); batch.length > 0; batch = await pump.nextBatch()) yield batch;
   }
 
   /** A web stream of the events. */
   stream(): ReadableStream<XMLEvent> {
     const pump = this.#pump;
-    // Whether the last pull stopped where the cursor needs input, which the next must wait for first.
-    let starved = false;
-    // A fatal error met after events were queued, which the next pull throws once they are read.
-    let failure: { readonly error: unknown } | undefined;
     return new ReadableStream<XMLEvent>({
       pull: async (controller) => {
-        if (failure !== undefined) throw failure.error;
-        for (;;) {
-          if (starved) await pump.reader.fill();
-          let pushed = false;
-          try {
-            for (let event = pump.poll(); event !== undefined; event = pump.poll()) {
-              controller.enqueue(event);
-              pushed = true;
-            }
-          } catch (error) {
-            if (!pushed) throw error;
-            failure = { error };
-            return;
-          }
-          if (pump.ended) {
-            controller.close();
-            return;
-          }
-          starved = true;
-          if (pushed) return;
-        }
+        // Thrown without waiting: a stream reads ahead, so its consumer meets the error as soon as the events run out.
+        pump.throwDeferred();
+        for (const event of await pump.nextBatch()) controller.enqueue(event);
+        if (pump.ended) controller.close();
       },
     });
   }

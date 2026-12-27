@@ -1,8 +1,8 @@
 import type { StreamReader } from '@/cursor/stream-reader';
 import type { Validator } from '@/cursor/validation';
 import type { ErrorHandler } from '@/errors/xml-error';
-import type { DecoderFactory, DecoderRegistry } from '@/input/decoders';
-import type { AsyncOpenedSource, OpenedSource, Source } from '@/input/source';
+import type { DecoderFactory, DecoderRegistry } from '@/input/encodings/decoder-registry';
+import type { AsyncInputSource, InputSource, Source } from '@/input/source';
 import type { AccessList, EntityResolver, ResolvedSource, URIResolver } from '@/resolvers/resolver';
 
 /** The processing limits, defaulted as the JDK 24 `jdk.xml.*` limits are. */
@@ -38,9 +38,9 @@ export const DEFAULT_LIMITS: Limits = {
 };
 
 /** The default limits with the given ones in their place; a limit given as undefined keeps its default. */
-function mergeLimits(given: Partial<Limits> = {}): Limits {
+function mergeLimits(overrides: Partial<Limits> = {}): Limits {
   const limits = { ...DEFAULT_LIMITS };
-  for (const name of Object.keys(DEFAULT_LIMITS) as (keyof Limits)[]) limits[name] = given[name] ?? limits[name];
+  for (const name of Object.keys(DEFAULT_LIMITS) as (keyof Limits)[]) limits[name] = overrides[name] ?? limits[name];
   return limits;
 }
 
@@ -49,10 +49,10 @@ export interface XIncludeProcessor {
   /** Creates a reader that carries out the inclusions in the document it reads. @internal */
   createReader(
     source: Source | undefined,
-    opened: OpenedSource,
+    inputSource: InputSource,
     options: ResolvedOptions,
     registry: DecoderRegistry,
-    input?: AsyncOpenedSource
+    input?: AsyncInputSource
   ): StreamReader;
 }
 
@@ -131,32 +131,13 @@ export interface InputOptions {
   readonly limits?: Partial<Limits>;
 }
 
+/** The options that have no default. */
+type OptionalOption = 'validator' | 'xinclude' | 'entityResolver' | 'uriResolver' | 'catalog';
+
 /** The options with every default filled in, as the readers use them; each field is `InputOptions`' field of that name. */
-export interface ResolvedOptions {
-  readonly validator: Validator | undefined;
-  readonly xinclude: XIncludeProcessor | undefined;
-  readonly namespaceAware: boolean;
-  readonly namespacePrefixes: boolean;
-  readonly checkWellFormedness: boolean;
-  readonly checkNormalization: boolean;
-  readonly disallowDoctype: boolean;
-  readonly reportPrologWhitespace: boolean;
-  readonly coalescing: boolean;
-  readonly reportEntityBoundaries: boolean;
-  readonly copyStrings: boolean;
-  readonly replaceEntityReferences: boolean;
-  readonly applyAttributeDefaults: boolean;
-  readonly supportExternalEntities: boolean;
-  readonly accessExternalDTD: AccessList;
-  readonly accessExternalEntities: AccessList;
-  readonly entityResolver: EntityResolver | undefined;
-  readonly uriResolver: URIResolver | undefined;
-  readonly catalog: CatalogProcessor | undefined;
-  readonly entities: ReadonlyMap<string, string>;
-  readonly errorHandler: ErrorHandler;
-  readonly decoders: Readonly<Record<string, DecoderFactory>>;
-  readonly limits: Limits;
-}
+export type ResolvedOptions = Required<Omit<InputOptions, OptionalOption | 'entities' | 'limits'>> & {
+  readonly [Name in OptionalOption]: InputOptions[Name] | undefined;
+} & { readonly entities: ReadonlyMap<string, string>; readonly limits: Limits };
 
 /** Fills in the defaults. */
 export function resolveOptions(options: InputOptions): ResolvedOptions {

@@ -2,14 +2,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveURI } from '@/util/uri';
-import {
-  type AccessList,
-  checkAccess,
-  type EntityResolver,
-  type ResolvedSource,
-  type URIResolver,
-} from './resolver.ts';
+import { checkAccess, createResolver, type EntityResolver, type URIResolver } from './resolver.ts';
 
 /** Settings for `fileResolver`. */
 export interface FileResolverOptions {
@@ -20,27 +13,17 @@ export interface FileResolverOptions {
 /** Reads `file:` entities, DTDs and other resources below a root directory, as the access list allows, for Node and Bun. */
 export function fileResolver(options: FileResolverOptions): EntityResolver & URIResolver {
   const root = path.resolve(options.root);
-  /** The file a URI names below the root, read, or undefined. */
-  const read = (request: { readonly access?: AccessList }, uri: string | undefined): ResolvedSource | undefined => {
+  return createResolver((request, uri) => {
     if (!uri?.startsWith('file:')) return;
     checkAccess(request, uri);
-    let file: string;
     try {
-      file = path.resolve(fileURLToPath(uri));
-    } catch {
-      // A URI with an escape that is not UTF-8 names no file.
-      return;
-    }
-    const relative = path.relative(root, file);
-    if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return;
-    try {
+      const file = path.resolve(fileURLToPath(uri));
+      const relative = path.relative(root, file);
+      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return;
       return { systemId: pathToFileURL(file).href, bytes: readFileSync(file) };
     } catch {
+      // No file can be read there, or the URI has an escape that is not UTF-8.
       return;
     }
-  };
-  return {
-    resolveEntity: (request) => read(request, resolveURI(request.systemId, request.baseURI)),
-    resolve: (href, base, request = {}) => read(request, resolveURI(href, base)),
-  };
+  });
 }

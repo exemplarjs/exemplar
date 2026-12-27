@@ -1,4 +1,4 @@
-import { readEveryWay } from '@test/helpers/agreement';
+import { readAllModes } from '@test/helpers/agreement';
 import { describe, expect, it } from 'vitest';
 import { utf16 } from '@exemplarjs/test-support';
 import type { EntityResolver, InputOptions } from '@exemplarjs/xml';
@@ -83,25 +83,25 @@ describe('SAX agrees with the cursor on external entities read through a resolve
       '<a>from a parameter entity</a>',
     ],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(doc(xml), ALL)).toBe(expected);
+    expect(await readAllModes(doc(xml), ALL)).toBe(expected);
   });
 
   it('reads an XML 1.1 entity in an XML 1.1 document, with its own line ends (§4.3.4)', async () => {
     const xml = '<?xml version="1.1"?><!DOCTYPE a [<!ENTITY n SYSTEM "v11.xml">]><a>&n;</a>';
-    expect(await readEveryWay(doc(xml), ALL)).toBe('<a><n>a&#10;b</n></a>');
+    expect(await readAllModes(doc(xml), ALL)).toBe('<a><n>a&#10;b</n></a>');
   });
 
   it('skips what the access lists do not allow, reporting each refusal as an error', async () => {
     const xml = '<!DOCTYPE a SYSTEM "a.dtd" [<!ENTITY x SYSTEM "ext.xml">]><a>&x;&e;</a>';
     const refused = new Set<string>();
     const errorHandler = { error: (e: { code: string }) => void refused.add(e.code) };
-    expect(await readEveryWay(doc(xml), { entityResolver: RESOLVER, errorHandler })).toBe('<a></a>');
+    expect(await readAllModes(doc(xml), { entityResolver: RESOLVER, errorHandler })).toBe('<a></a>');
     expect([...refused]).toEqual(['ACCESS_REFUSED']);
   });
 
   it('skips external general entities with supportExternalEntities off', async () => {
     const xml = '<!DOCTYPE a [<!ENTITY x SYSTEM "ext.xml">]><a>&x;</a>';
-    expect(await readEveryWay(doc(xml), { ...ALL, supportExternalEntities: false })).toBe('<a></a>');
+    expect(await readAllModes(doc(xml), { ...ALL, supportExternalEntities: false })).toBe('<a></a>');
   });
 
   it('takes an external subset a resolver offers for a document that names none', async () => {
@@ -109,6 +109,6 @@ describe('SAX agrees with the cursor on external entities read through a resolve
       resolveEntity: () => undefined,
       getExternalSubset: ({ name }) => (name === 'a' ? { text: '<!ENTITY e "offered">' } : undefined),
     };
-    expect(await readEveryWay('<!DOCTYPE a><a>&e;</a>', { entityResolver: offering })).toBe('<a>offered</a>');
+    expect(await readAllModes('<!DOCTYPE a><a>&e;</a>', { entityResolver: offering })).toBe('<a>offered</a>');
   });
 });

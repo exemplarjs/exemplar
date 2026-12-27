@@ -10,62 +10,39 @@ interface URIComponents {
 /** A URI's scheme and its colon. */
 export const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
 
-/** What starts an authority, and the `.` and `..` segments RFC 3986 removes from a path. */
-const AUTHORITY_START = '//';
-const CURRENT_SEGMENT = '/./';
-const PARENT_SEGMENT = '/../';
+/** A URI reference (RFC 3986 Appendix B), its parts as groups in the order `URIComponents` has them. */
+const URI_REFERENCE = /^(?:([A-Za-z][A-Za-z0-9+.-]*):)?(?:\/\/([^/?#]*))?([^?#]*)(?:\?([^#]*))?(?:#(.*))?/s;
 
 /** A percent sign not followed by two hexadecimal digits. */
 const BAD_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
 
-/** Text split at the first of a character: before it, and after it or undefined when it is absent. */
-export function splitAt(text: string, character: string): [string, string | undefined] {
-  const index = text.indexOf(character);
-  return index === -1 ? [text, undefined] : [text.slice(0, index), text.slice(index + 1)];
-}
-
 /**
- * A URI reference's parts (RFC 3986 Appendix B), allowing spaces and non-ASCII as LEIRIs do; undefined
- * for a bad percent-escape or a relative path whose first segment holds a colon.
+ * A URI reference's parts, allowing spaces and non-ASCII as LEIRIs do; undefined for a bad
+ * percent-escape or a relative path whose first segment holds a colon.
  */
 export function parseURI(text: string): URIComponents | undefined {
   if (BAD_ESCAPE.test(text)) return undefined;
-  const schemeMatch = SCHEME.exec(text);
-  const scheme = schemeMatch === null ? undefined : schemeMatch[0].slice(0, -1);
-  const [beforeFragment, fragment] = splitAt(text.slice(schemeMatch?.[0].length ?? 0), '#');
-  const [hierarchy, query] = splitAt(beforeFragment, '?');
-  let authority: string | undefined;
-  let path = hierarchy;
-  if (hierarchy.startsWith(AUTHORITY_START)) {
-    const slash = hierarchy.indexOf('/', AUTHORITY_START.length);
-    const authorityEnd = slash === -1 ? hierarchy.length : slash;
-    authority = hierarchy.slice(AUTHORITY_START.length, authorityEnd);
-    path = slash === -1 ? '' : hierarchy.slice(slash);
-  }
-  if (scheme === undefined && authority === undefined && (path.split('/')[0] as string).includes(':')) return undefined;
+  const [, scheme, authority, hierarchy, query, fragment] = URI_REFERENCE.exec(text) as RegExpExecArray;
+  const path = hierarchy as string;
+  if (scheme === undefined && authority === undefined && /^[^/]*:/.test(path)) return undefined;
   return { scheme, authority, path, query, fragment };
 }
 
-/** A path with its `.` and `..` segments removed, step by step as RFC 3986 §5.2.4 gives the algorithm. */
+/** The `.` and `..` segments a path starts with, which removing leaves nothing of. */
+const LEADING_DOT_SEGMENTS = /^(?:\.\.?(?:\/|$))+/;
+
+/** A path with its `.` and `..` segments removed (RFC 3986 §5.2.4). */
 function removeDotSegments(path: string): string {
-  let input = path;
-  let output = '';
-  while (input !== '') {
-    if (input.startsWith('../') || input.startsWith('./')) input = input.slice(input.indexOf('/') + 1);
-    else if (input.startsWith(CURRENT_SEGMENT) || input === '/.') input = `/${input.slice(CURRENT_SEGMENT.length)}`;
-    else if (input.startsWith(PARENT_SEGMENT) || input === '/..') {
-      input = `/${input.slice(PARENT_SEGMENT.length)}`;
-      output = output.slice(0, Math.max(output.lastIndexOf('/'), 0));
-    } else if (input === '.' || input === '..') input = '';
-    else {
-      // Moves the first segment, with any slash before it, to the output.
-      const next = input.indexOf('/', 1);
-      const end = next === -1 ? input.length : next;
-      output += input.slice(0, end);
-      input = input.slice(end);
-    }
+  // Each segment with the slash before it, which the first may lack.
+  const segments = path.replace(LEADING_DOT_SEGMENTS, '').split(/(?=\/)/);
+  const remaining: string[] = [];
+  for (const segment of segments) {
+    if (segment === '/..') remaining.pop();
+    else if (segment !== '/.') remaining.push(segment);
   }
-  return output;
+  // A dot segment at the end leaves its slash.
+  const last = segments.at(-1);
+  return remaining.join('') + (last === '/.' || last === '/..' ? '/' : '');
 }
 
 /** Two paths merged: the reference's path in place of the base path's last segment (§5.2.3). */
@@ -98,15 +75,11 @@ export function absoluteURI(reference: string, base: string | undefined): string
   return resolveReference(components, baseComponents);
 }
 
-/** A reference resolved against an absolute base (RFC 3986 §5.2.2). */
-export function resolveReference(reference: URIComponents, base: URIComponents): string {
-  if (reference.scheme !== undefined) return recompose({ ...reference, path: removeDotSegments(reference.path) });
-  const { fragment } = reference;
-  if (reference.authority !== undefined)
-    return recompose({ ...reference, scheme: base.scheme, path: removeDotSegments(reference.path) });
-  if (reference.path === '') {
-    return recompose({ ...base, query: reference.query ?? base.query, fragment });
-  }
-  const path = reference.path.startsWith('/') ? reference.path : mergePaths(base, reference.path);
-  return recompose({ ...base, path: removeDotSegments(path), query: reference.query, fragment });
+/** A reference without a scheme, resolved against an absolute base (RFC 3986 §5.2.2). */
+function resolveReference(reference: URIComponents, base: URIComponents): string {
+  const { authority, path, query, fragment } = reference;
+  if (authority !== undefined) return recompose({ ...reference, scheme: base.scheme, path: removeDotSegments(path) });
+  if (path === '') return recompose({ ...base, query: query ?? base.query, fragment });
+  const mergedPath = path.startsWith('/') ? path : mergePaths(base, path);
+  return recompose({ ...base, path: removeDotSegments(mergedPath), query, fragment });
 }

@@ -1,9 +1,9 @@
-import { describeToken, pieces, textSource, tokens } from '@test/helpers/lexical';
+import { describeToken, toTextChunks, textSource, tokens } from '@test/helpers/lexical';
 import { describe, expect, it } from 'vitest';
-import { DecodingFailureError, type TextSource } from '@/input/source';
-import { TABLES_REPLACEMENT_TEXT, TABLES_XML_10, TABLES_XML_11 } from '@/scan/classes';
-import { ScanFlag } from '@/scan/scanner';
-import { Token, Tokenizer, type TokenizerOptions } from '@/tokenizer/tokenizer';
+import { InvalidBytesError, type TextSource } from '@/input/source';
+import * as ScanFlag from '@/tokenizer/scan-flags';
+import * as Token from '@/tokenizer/token';
+import { Tokenizer, type TokenizerOptions } from '@/tokenizer/tokenizer';
 
 /** A started tokenizer over text given in chunks. */
 function tokenizer(chunks: readonly (string | null)[], options: Partial<TokenizerOptions> = {}): Tokenizer {
@@ -13,19 +13,20 @@ function tokenizer(chunks: readonly (string | null)[], options: Partial<Tokenize
 }
 
 /** Reads to the token after `skip` others, ignoring requests for input. */
-function nth(t: Tokenizer, skip: number): Tokenizer {
+function tokenAfter(t: Tokenizer, skip: number): Tokenizer {
   for (let n = 0; n <= skip; n++) while (t.next() === Token.NEED_INPUT);
   return t;
 }
 
-/** A source that gives the chunks, then throws what `failure` makes. */
-function failing(failure: () => Error, ...chunks: string[]): TextSource {
+/** A source that gives the chunks, then throws what `createError` makes. */
+function failing(createError: () => Error, ...chunks: string[]): TextSource {
   const queue = [...chunks];
   return {
     detection: undefined,
+    isLatin1: false,
     read() {
       const chunk = queue.shift();
-      if (chunk === undefined) throw failure();
+      if (chunk === undefined) throw createError();
       return chunk;
     },
   };
@@ -90,7 +91,7 @@ describe('tokens', () => {
 
   it('keeps giving END once the text has ended', () => {
     const t = tokenizer(['<a/>']);
-    nth(t, 0);
+    tokenAfter(t, 0);
     expect([t.next(), t.next()]).toEqual([Token.END, Token.END]);
   });
 
@@ -104,18 +105,19 @@ describe('tokens', () => {
 
 describe('flags and colons', () => {
   it('flags CR and references in text, and CR in comments, PIs and CDATA sections', () => {
-    expect(nth(tokenizer(['<a>x\r\ny</a>']), 1).valueFlags).toBe(ScanFlag.CR);
-    expect(nth(tokenizer(['<a>x&amp;</a>']), 1).valueFlags).toBe(ScanFlag.REFERENCE);
-    expect(nth(tokenizer(['<a>xy</a>']), 1).valueFlags).toBe(0);
+    expect(tokenAfter(tokenizer(['<a>x\r\ny</a>']), 1).valueFlags).toBe(ScanFlag.CR);
+    expect(tokenAfter(tokenizer(['<a>x&amp;</a>']), 1).valueFlags).toBe(ScanFlag.REFERENCE);
+    expect(tokenAfter(tokenizer(['<a>xy</a>']), 1).valueFlags).toBe(0);
     for (const markup of ['<!--\r-->', '<?p x\r?>', '<![CDATA[\r]]>']) {
-      expect(nth(tokenizer([`<a>${markup}</a>`]), 1).valueFlags, markup).toBe(ScanFlag.CR);
+      expect(tokenAfter(tokenizer([`<a>${markup}</a>`]), 1).valueFlags, markup).toBe(ScanFlag.CR);
     }
   });
 
   it('flags NEL and LS in XML 1.1, in text, comments, PIs and CDATA sections', () => {
-    expect(nth(tokenizer(['<?xml version="1.1"?><a>x\u0085y</a>']), 1).valueFlags).toBe(ScanFlag.NEL);
+    expect(tokenAfter(tokenizer(['<?xml version="1.1"?><a>x\u0085y</a>']), 1).valueFlags).toBe(ScanFlag.NEL_OR_LS);
     const xml = '<?xml version="1.1"?><a><!--\u0085--><?p x\u2028?><![CDATA[\u0085]]></a>';
-    for (let skip = 1; skip <= 3; skip++) expect(nth(tokenizer([xml]), skip).valueFlags).toBe(ScanFlag.NEL);
+    for (let skip = 1; skip <= 3; skip++)
+      expect(tokenAfter(tokenizer([xml]), skip).valueFlags).toBe(ScanFlag.NEL_OR_LS);
     expect(tokens(['<?xml version="1.1"?><a><!--x--><?p y?><![CDATA[z]]></a>'])).toEqual([
       '<a>',
       'comment "x"',
@@ -126,19 +128,19 @@ describe('flags and colons', () => {
   });
 
   it('flags what each attribute value needs, and all of them together on the tag', () => {
-    const t = nth(tokenizer(['<a p="1" q="\t" r="\r" s="&amp;" t="&e;"/>']), 0);
-    expect(Array.from(t.attributeFlags.subarray(0, t.attributeCount))).toEqual([
+    const t = tokenAfter(tokenizer(['<a p="1" q="\t" r="\r" s="&amp;" t="&e;"/>']), 0);
+    expect(Array.from(t.attributeFlags.slice(0, t.attributeCount))).toEqual([
       0,
       ScanFlag.WHITESPACE,
-      ScanFlag.WHITESPACE | ScanFlag.CR,
+      ScanFlag.WHITESPACE,
       ScanFlag.REFERENCE,
       ScanFlag.REFERENCE | ScanFlag.ENTITY,
     ]);
-    expect(t.allAttributeFlags).toBe(ScanFlag.WHITESPACE | ScanFlag.CR | ScanFlag.REFERENCE | ScanFlag.ENTITY);
+    expect(t.allAttributeFlags).toBe(ScanFlag.WHITESPACE | ScanFlag.REFERENCE | ScanFlag.ENTITY);
   });
 
   it('records the first colon and the number of colons of each name', () => {
-    const t = nth(tokenizer(['<p:a b:c:d="1" e="2"/>']), 0);
+    const t = tokenAfter(tokenizer(['<p:a b:c:d="1" e="2"/>']), 0);
     expect([t.nameFirstColon, t.nameColonCount]).toEqual([2, 1]);
     expect([
       t.attributeFirstColon[0],
@@ -147,8 +149,8 @@ describe('flags and colons', () => {
       t.attributeColonCount[1],
     ]).toEqual([6, 2, -1, 0]);
     expect([
-      nth(tokenizer(['<?a:b?><r/>']), 0).nameFirstColon,
-      nth(tokenizer(['<r>&a:b;</r>']), 1).nameColonCount,
+      tokenAfter(tokenizer(['<?a:b?><r/>']), 0).nameFirstColon,
+      tokenAfter(tokenizer(['<r>&a:b;</r>']), 1).nameColonCount,
     ]).toEqual([3, 1]);
   });
 
@@ -164,17 +166,17 @@ describe('chunks', () => {
       const whole = tokens([xml]);
       for (let k = 1; k < xml.length; k++)
         expect(tokens([xml.slice(0, k), xml.slice(k)]), `split at ${k}`).toEqual(whole);
-      expect(tokens(pieces(xml, 1))).toEqual(whole);
-      expect(tokens(pieces(xml, 3))).toEqual(whole);
+      expect(tokens(toTextChunks(xml, 1))).toEqual(whole);
+      expect(tokens(toTextChunks(xml, 3))).toEqual(whole);
     }
   );
 
   it.each(CORPUS.map((xml) => [JSON.stringify(xml).slice(0, 40), xml]))(
     'gives the same tokens when input is pending before every character, for %s',
     (_, xml) => {
-      const waiting = tokens(Array.from(xml).flatMap((c) => [null, c]));
-      expect(waiting).toContain('need input');
-      expect(waiting.filter((token) => token !== 'need input')).toEqual(tokens([xml]));
+      const pending = tokens(Array.from(xml).flatMap((c) => [null, c]));
+      expect(pending).toContain('need input');
+      expect(pending.filter((token) => token !== 'need input')).toEqual(tokens([xml]));
     }
   );
 
@@ -194,13 +196,13 @@ describe('chunks', () => {
   });
 
   it('decides there is no declaration as soon as the first characters rule one out', () => {
-    const start = (...chunks: (string | null)[]): (boolean | string | undefined)[] => {
+    const readDeclarations = (...chunks: (string | null)[]): (boolean | string | undefined)[] => {
       const t = new Tokenizer(textSource(...chunks), { maxNameLength: 100 });
       return [t.readDeclaration(), t.readDeclaration(), t.readDeclaration(), t.declaration?.version];
     };
-    expect(start('<a', null, '>')).toEqual([true, true, true, undefined]);
-    expect(start('<?', null, 'p?>', null)).toEqual([false, true, true, undefined]);
-    expect(start('<?xm', null, 'l', null, '-p?>')).toEqual([false, false, true, undefined]);
+    expect(readDeclarations('<a', null, '>')).toEqual([true, true, true, undefined]);
+    expect(readDeclarations('<?', null, 'p?>', null)).toEqual([false, true, true, undefined]);
+    expect(readDeclarations('<?xm', null, 'l', null, '-p?>')).toEqual([false, false, true, undefined]);
   });
 
   it('gives markup as soon as it is complete, before the text after it arrives', () => {
@@ -232,29 +234,29 @@ describe('chunks', () => {
 
   it('drops the text before the current token when more arrives, telling the caller first', () => {
     const t = tokenizer(['<a>xxxx', 'yyyy</a>']);
-    const compacted: number[] = [];
-    t.onDrop = (offset) => compacted.push(offset);
-    nth(t, 1);
-    expect([describeToken(t), t.bufferOffset, compacted]).toEqual(['text "xxxxyyyy"', 3, [3]]);
+    const droppedOffsets: number[] = [];
+    t.onDrop = (offset) => droppedOffsets.push(offset);
+    tokenAfter(t, 1);
+    expect([describeToken(t), t.bufferOffset, droppedOffsets]).toEqual(['text "xxxxyyyy"', 3, [3]]);
     expect(t.lines.locationAt(t.valueStart)).toEqual({ line: 1, column: 4, offset: 3 });
   });
 });
 
 describe('bad bytes', () => {
   it('scans the text that arrived before bad bytes, so an error in it comes first', () => {
-    const decoding = () => new DecodingFailureError('bad');
-    const t = new Tokenizer(failing(decoding, '<a>xxxxxxxxxx', 'y\u0001'), { maxNameLength: 100 });
+    const createError = () => new InvalidBytesError('bad');
+    const t = new Tokenizer(failing(createError, '<a>xxxxxxxxxx', 'y\u0001'), { maxNameLength: 100 });
     t.readDeclaration();
     t.next();
     expect(() => t.next()).toThrow(expect.objectContaining({ code: 'WF_INVALID_CHARACTER', index: 11 }));
   });
 
   it('fails with the bad bytes when the text before them is well-formed', () => {
-    const decoding = () => new DecodingFailureError('bad');
-    const t = new Tokenizer(failing(decoding, '<a>xxxxxxxxxx', 'y'), { maxNameLength: 100 });
+    const createError = () => new InvalidBytesError('bad');
+    const t = new Tokenizer(failing(createError, '<a>xxxxxxxxxx', 'y'), { maxNameLength: 100 });
     t.readDeclaration();
     t.next();
-    expect(() => t.next()).toThrow(DecodingFailureError);
+    expect(() => t.next()).toThrow(InvalidBytesError);
   });
 
   it('passes on any other failure of the source', () => {
@@ -269,36 +271,25 @@ describe('bad bytes', () => {
 });
 
 describe('the XML declaration', () => {
-  it('is read by start, which then leaves it alone', () => {
+  it('is read by readDeclaration, which does nothing when called again', () => {
     const t = tokenizer(['<?xml version="1.0" encoding="UTF-8"?><a/>']);
-    expect([t.declaration, t.nextTokenStart, t.version11, t.tables]).toEqual([
-      { version: '1.0', encoding: 'UTF-8' },
-      38,
-      false,
-      TABLES_XML_10,
-    ]);
+    expect([t.declaration, t.nextTokenStart, t.version11]).toEqual([{ version: '1.0', encoding: 'UTF-8' }, 38, false]);
     expect(t.readDeclaration()).toBe(true);
     expect(tokens(['<?xml version="1.0"?><a/>'])).toEqual(['<a/>']);
   });
 
   it('switches to XML 1.1 for version 1.1, unless the document has set the version', () => {
-    const own = tokenizer(['<?xml version="1.1"?><a/>']);
-    expect([own.version11, own.tables]).toEqual([true, TABLES_XML_11]);
-    const ofDocument10 = tokenizer(['<?xml version="1.1" encoding="UTF-8"?>\u0085'], {
+    expect(tokenizer(['<?xml version="1.1"?><a/>']).version11).toBe(true);
+    const externalEntity = tokenizer(['<?xml version="1.1" encoding="UTF-8"?>\u0085'], {
       version11: false,
-      textDeclaration: true,
+      externalEntity: true,
     });
-    expect([ofDocument10.declaration?.version, ofDocument10.version11, ofDocument10.tables]).toEqual([
-      '1.1',
-      false,
-      TABLES_XML_10,
-    ]);
-    const ofDocument11 = tokenizer(['<a/>'], { version11: true });
-    expect([ofDocument11.version11, ofDocument11.tables]).toEqual([true, TABLES_XML_11]);
+    expect([externalEntity.declaration?.version, externalEntity.version11]).toEqual(['1.1', false]);
+    expect(tokenizer(['<a/>'], { version11: true }).version11).toBe(true);
   });
 
   it('takes a text declaration in an external entity', () => {
-    expect(tokenizer(['<?xml encoding="UTF-8"?>x'], { textDeclaration: true }).declaration).toEqual({
+    expect(tokenizer(['<?xml encoding="UTF-8"?>x'], { externalEntity: true }).declaration).toEqual({
       encoding: 'UTF-8',
     });
     expect(() => tokenizer(['<?xml encoding="UTF-8"?>x'])).toThrow(
@@ -316,7 +307,7 @@ describe('the XML declaration', () => {
 describe('replacement text', () => {
   it('trusts its characters and does not flag CR again, and reads no declaration', () => {
     const t = tokenizer(['\u0001\r<?xml version="1.0"?>'], { replacementText: true });
-    expect([t.isReplacementText, t.tables, t.declaration]).toEqual([true, TABLES_REPLACEMENT_TEXT, undefined]);
+    expect([t.isReplacementText, t.declaration]).toEqual([true, undefined]);
     expect([t.next(), t.valueFlags]).toEqual([Token.TEXT, 0]);
     expect(() => t.next()).toThrow(expect.objectContaining({ code: 'WF_XML_DECLARATION_MISPLACED' }));
   });
@@ -330,7 +321,7 @@ describe('replacement text', () => {
   it('starts over on new text with reset, keeping the arrays already grown', () => {
     const attributes = Array.from({ length: 20 }, (_, i) => ` a${i}="${i}"`).join('');
     const t = tokenizer([`<e${attributes}/>`], { replacementText: true });
-    nth(t, 0);
+    tokenAfter(t, 0);
     const grown = t.attributeNameStart;
     expect(t.reset(textSource('<f g="1"/>'))).toBe(t);
     expect([t.buffer, t.bufferOffset, t.nextTokenStart, t.attributeCount, t.declaration]).toEqual([
@@ -341,8 +332,143 @@ describe('replacement text', () => {
       undefined,
     ]);
     t.readDeclaration();
-    expect(describeToken(nth(t, 0))).toBe('<f g="1"/>');
+    expect(describeToken(tokenAfter(t, 0))).toBe('<f g="1"/>');
     expect(t.attributeNameStart).toBe(grown);
+  });
+});
+
+describe('character data', () => {
+  /** The flags of the text token that `content` starts with. */
+  const flags = (content: string, options: Partial<TokenizerOptions> = {}): number =>
+    tokenAfter(tokenizer([content], options), 0).valueFlags;
+
+  // Wide text is read by the ordinary runs alone, narrow text by native searches too.
+  describe.each([
+    ['narrow', ''],
+    ['wide', '\u0100'],
+  ])('in %s text', (_width, wide) => {
+    const at = (index: number): number => index + wide.length;
+
+    it('stops at < and &, and at the end of the input', () => {
+      expect(tokens([`${wide}abc<d/>`])).toEqual([`text "${wide}abc"`, '<d/>']);
+      expect(tokens([`${wide}ab&c;`])).toEqual([`text "${wide}ab"`, '&c;']);
+      expect(tokens([`${wide}abc`])).toEqual([`text "${wide}abc"`]);
+    });
+
+    it('flags CR, which needs normalizing, and not LF or tab', () => {
+      expect(flags(`${wide}a\tb\nc<`)).toBe(0);
+      expect(flags(`${wide}a\r\nb<`)).toBe(ScanFlag.CR);
+      expect(flags(`${wide}a&lt;b\rc<`)).toBe(ScanFlag.CR | ScanFlag.REFERENCE);
+    });
+
+    it('rejects ]]> (§2.4 [14]) at its first ], and allows ] and ]] otherwise', () => {
+      expect(tokens([`${wide}a]]>`])).toEqual([`WF_CDATA_END_IN_TEXT @${at(1)}`]);
+      expect(tokens([`${wide}]]]>`])).toEqual([`WF_CDATA_END_IN_TEXT @${at(1)}`]);
+      for (const content of [`${wide}a]b]]c]] >]`, `${wide}a]`, `${wide}a]]`])
+        expect(tokens([content, '<b/>'])).toEqual([`text "${content}"`, '<b/>']);
+      expect(tokens([`${wide}a]`, ']>'])).toEqual([`WF_CDATA_END_IN_TEXT @${at(1)}`]);
+    });
+
+    it.each([
+      ['NUL', '\u0000'],
+      ['a C0 control', '\u0001'],
+      ['the last C0 control', '\u001F'],
+      ['U+FFFE', '\uFFFE'],
+      ['U+FFFF', '\uFFFF'],
+      ['a lone low surrogate', '\uDC00'],
+      ['a high surrogate before a character that is not a low one', '\uD800x'],
+      ['a high surrogate at the end of the input', '\uD834'],
+    ])('rejects %s (§2.2)', (_, bad) => {
+      expect(tokens([`${wide}ab${bad}`])).toEqual([`WF_INVALID_CHARACTER @${at(2)}`]);
+    });
+
+    it('takes a surrogate pair as one character, also when it is split between chunks', () => {
+      expect(tokens([`${wide}a\u{1D11E}b<c/>`])).toEqual([`text "${wide}a\u{1D11E}b"`, '<c/>']);
+      expect(tokens([`${wide}a\uD834`, null, '\uDD1Eb<c/>'])).toEqual([
+        'need input',
+        `text "${wide}a\u{1D11E}b"`,
+        '<c/>',
+      ]);
+    });
+
+    it('allows DEL and the C1 controls in XML 1.0', () => {
+      expect(flags(`${wide}\u007F\u0080\u0085\u009F\u2028`)).toBe(0);
+    });
+
+    it('rejects DEL and the C1 controls but NEL in XML 1.1, and flags NEL and LS as line ends', () => {
+      for (const c of ['\u007F', '\u0080', '\u0084', '\u0086', '\u009F'])
+        expect(tokens([`${wide}a${c}`], { version11: true })).toEqual([`WF_INVALID_CHARACTER @${at(1)}`]);
+      for (const c of ['\u0085', '\u2028'])
+        expect(flags(`${wide}a${c}b`, { version11: true })).toBe(ScanFlag.NEL_OR_LS);
+      expect(flags(`${wide}\u00A0\u2029`, { version11: true })).toBe(0);
+    });
+
+    it('trusts the characters of replacement text but still finds ]]>', () => {
+      const text = `${wide}\u0001\r\u007F`;
+      expect(tokens([`${text}<a/>`], { replacementText: true })).toEqual([`text ${JSON.stringify(text)}`, '<a/>']);
+      expect(tokens([`${wide}x]]>`], { replacementText: true })).toEqual([`WF_CDATA_END_IN_TEXT @${at(1)}`]);
+    });
+  });
+});
+
+describe('attribute values', () => {
+  /** The flags of the value of an attribute, given with its quotes. */
+  const flags = (value: string, options: Partial<TokenizerOptions> = {}): number =>
+    tokenAfter(tokenizer([`<a b=${value}/>`], options), 0).attributeFlags[0] as number;
+
+  it('ends at its own closing quote, treating the other quote as ordinary', () => {
+    expect(tokens(['<a b="c\'d" e=\'f"g\'/>'])).toEqual([String.raw`<a b="c'd" e="f\"g"/>`]);
+  });
+
+  it('rejects < (§3.1 WFC: No < in Attribute Values)', () => {
+    expect(tokens(['<a b="c<d"/>'])).toEqual(['WF_LT_IN_ATTRIBUTE @7']);
+  });
+
+  it('flags tab, LF and CR, which normalization turns into spaces (§3.3.3)', () => {
+    for (const space of ['\t', '\n', '\r']) expect(flags(`"a${space}b"`)).toBe(ScanFlag.WHITESPACE);
+  });
+
+  it('flags the whitespace of replacement text too', () => {
+    expect(flags('"a\r\n\tb"', { replacementText: true })).toBe(ScanFlag.WHITESPACE);
+  });
+
+  it('flags NEL and LS in XML 1.1', () => {
+    expect(flags('"a\u0085\u2028"', { version11: true })).toBe(ScanFlag.NEL_OR_LS);
+  });
+
+  it('rejects characters XML does not allow, and checks surrogate pairs', () => {
+    expect(tokens(['<a b="c\u0002"/>'])).toEqual(['WF_INVALID_CHARACTER @7']);
+    expect(tokens(['<a b="\uDD1E"/>'])).toEqual(['WF_INVALID_CHARACTER @6']);
+    expect(tokens(['<a b="\uD834', null, '\uDD1E"/>'])).toEqual(['need input', '<a b="\u{1D11E}"/>']);
+  });
+});
+
+describe('the content of comments, PIs and CDATA sections', () => {
+  it('ends at the terminator, past near misses', () => {
+    expect(tokens(['<!--a-b--><?p a?b>?><![CDATA[a]b]]c]]>'])).toEqual([
+      'comment "a-b"',
+      'pi p "a?b>"',
+      'cdata "a]b]]c"',
+    ]);
+  });
+
+  it('reports NEED_INPUT until the rest of a split terminator arrives', () => {
+    expect(tokens(['<!--a-', null, '-><?p a?', null, '><![CDATA[a]]', null, '>'])).toEqual([
+      'need input',
+      'comment "a"',
+      'need input',
+      'pi p "a"',
+      'need input',
+      'cdata "a"',
+    ]);
+  });
+
+  it('checks the characters it passes, taking a surrogate pair as one', () => {
+    expect(tokens(['<!--a\u0001-->'])).toEqual(['WF_INVALID_CHARACTER @5']);
+    expect(tokens(['<?p \uFFFF?>'])).toEqual(['WF_INVALID_CHARACTER @4']);
+    expect(tokens(['<![CDATA[\uDC00]]>'])).toEqual(['WF_INVALID_CHARACTER @9']);
+    expect(tokens(['<?p \u0086?>'], { version11: true })).toEqual(['WF_INVALID_CHARACTER @4']);
+    expect(tokens(['<!--\u{1D11E}\r-->'])).toEqual(['comment "\u{1D11E}\\r"']);
   });
 });
 
@@ -378,40 +504,40 @@ describe('names', () => {
   it('records many attributes, growing its arrays', () => {
     const attributes = Array.from({ length: 40 }, (_, i) => ` a${i}="${i}"`).join('');
     expect(tokens([`<e${attributes}/>`])).toEqual([`<e${attributes}/>`]);
-    expect(nth(tokenizer([`<e${attributes}/>`]), 0).attributeCount).toBe(40);
+    expect(tokenAfter(tokenizer([`<e${attributes}/>`]), 0).attributeCount).toBe(40);
   });
 });
 
 describe('end tags', () => {
   /** A tokenizer at the end tag after `<a>`, told the open element's name as the cursor tells it. */
-  function closing(xml: string): Tokenizer {
+  function atEndTag(xml: string): Tokenizer {
     const t = tokenizer([xml]);
-    nth(t, 0);
+    tokenAfter(t, 0);
     t.openElementNameOffset = t.bufferOffset + t.nameStart;
     t.openElementNameLength = t.nameEnd - t.nameStart;
-    return nth(t, 0);
+    return tokenAfter(t, 0);
   }
 
   it('matches </name> against the open element’s name in the same pass', () => {
-    const t = closing('<abc></abc>');
+    const t = atEndTag('<abc></abc>');
     expect([t.kind, t.endTagMatchesOpenElement, describeToken(t)]).toEqual([Token.END_TAG, true, '</abc>']);
   });
 
   it('scans any other end tag, for the caller to compare', () => {
     for (const xml of ['<abc></abd>', '<abc></ab>', '<abc></abc >', '<abc></abcd>']) {
-      const t = closing(xml);
+      const t = atEndTag(xml);
       expect([t.kind, t.endTagMatchesOpenElement], xml).toEqual([Token.END_TAG, false]);
     }
-    expect(describeToken(closing('<a></é \t\r\n>'))).toBe('</é>');
+    expect(describeToken(atEndTag('<a></é \t\r\n>'))).toBe('</é>');
   });
 
   it('scans the end tag when the open element’s name is no longer in the buffer', () => {
     const t = tokenizer(['<abc>', 'x', 'x</abc>']);
-    nth(t, 0);
+    tokenAfter(t, 0);
     t.openElementNameOffset = t.bufferOffset + t.nameStart;
     t.openElementNameLength = 3;
-    nth(t, 0);
-    nth(t, 0);
+    tokenAfter(t, 0);
+    tokenAfter(t, 0);
     expect([t.kind, t.endTagMatchesOpenElement, describeToken(t)]).toEqual([Token.END_TAG, false, '</abc>']);
   });
 
@@ -423,7 +549,7 @@ describe('end tags', () => {
 
 describe('long runs in XML 1.0', () => {
   /** The flags of the token after `skip` others. */
-  const flagsOf = (xml: string, skip: number): number => nth(tokenizer([xml]), skip).valueFlags;
+  const flagsOf = (xml: string, skip: number): number => tokenAfter(tokenizer([xml]), skip).valueFlags;
   const x = 'x'.repeat(40);
 
   it('finds the end of long text natively, with the same tokens and flags', () => {
@@ -446,17 +572,17 @@ describe('long runs in XML 1.0', () => {
   });
 
   it('finds the end of long attribute values natively, with their flags', () => {
-    const t = nth(
+    const t = tokenAfter(
       tokenizer([`<a p="${x}${x}" q='${x}"${x}' r="${x}\t${x}" s="${x}\r\n${x}" t="${x}&amp;${x}" u="${x}\r${x}"/>`]),
       0
     );
-    expect(Array.from(t.attributeFlags.subarray(0, 6))).toEqual([
+    expect(Array.from(t.attributeFlags.slice(0, 6))).toEqual([
       0,
       0,
       ScanFlag.WHITESPACE,
-      ScanFlag.WHITESPACE | ScanFlag.CR,
+      ScanFlag.WHITESPACE,
       ScanFlag.REFERENCE,
-      ScanFlag.WHITESPACE | ScanFlag.CR,
+      ScanFlag.WHITESPACE,
     ]);
     expect(tokens([`<a b="${x}<${x}"/>`]).at(-1)).toBe('WF_LT_IN_ATTRIBUTE @46');
     expect(tokens([`<a b="${x}\u0001${x}"/>`]).at(-1)).toBe('WF_INVALID_CHARACTER @46');
@@ -492,17 +618,17 @@ describe('locations', () => {
 
   it('moves its line checkpoint to each token it reads', () => {
     const t = tokenizer(['<a>\n<b/>\n</a>']);
-    nth(t, 2);
+    tokenAfter(t, 2);
     t.lines.locationAt(t.tokenStart);
     expect(t.lines.checkpointOffset).toBe(4);
-    nth(t, 1);
+    tokenAfter(t, 1);
     t.lines.locationAt(t.tokenStart);
     expect(t.lines.checkpointOffset).toBe(9);
   });
 
   it('counts lines past text the buffer has dropped', () => {
     const t = tokenizer(['<a>\n\r\n\r', 'xyz', '<b/></a>']);
-    nth(t, 2);
+    tokenAfter(t, 2);
     expect(t.bufferOffset).toBeGreaterThan(0);
     expect(t.lines.locationAt(t.tokenStart)).toEqual({ line: 4, column: 4, offset: 10 });
   });

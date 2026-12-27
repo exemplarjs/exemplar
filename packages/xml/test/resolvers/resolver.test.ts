@@ -34,7 +34,7 @@ describe('orElse', () => {
   });
 });
 
-describe('allows (JAXP accessExternalDTD and accessExternalEntities)', () => {
+describe('accessAllows (JAXP accessExternalDTD and accessExternalEntities)', () => {
   it('allows every URI, even one that is not absolute, under all', () => {
     expect([accessAllows('all', 'http://x/'), accessAllows('all', undefined)]).toEqual([true, true]);
   });

@@ -1,24 +1,14 @@
 import {
-  declarationName,
+  xmlnsAttributeName,
   ErrorFactory,
   containsNonChar,
   isXmlName,
   XML_NAMESPACE,
   XMLNS_NAMESPACE,
 } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import type { Attr, Document, Element, Node, Text } from '@/nodes';
 import { DTD_TYPES, fail, orNull } from './names.ts';
-import { NodeType } from './node-type.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  ELEMENT_NODE,
-  TEXT_NODE,
-  CDATA_SECTION_NODE,
-  ENTITY_REFERENCE_NODE,
-  PROCESSING_INSTRUCTION_NODE,
-  COMMENT_NODE,
-} = NodeType;
 
 /** A live, read-only list of strings, following DOM Level 3's DOMStringList. */
 export class DOMStringList {
@@ -284,11 +274,11 @@ class Normalizer {
       // The next sibling is taken first, as normalizing a node may replace or remove it.
       at.next = node._next;
       const type = node.nodeType;
-      if (type === ELEMENT_NODE) {
+      if (type === NodeCode.ELEMENT_NODE) {
         const bindingCount = this.#bindings.length;
         this.#element(node as Element);
         open.push({ parent: node, next: node.firstChild, bindingCount });
-      } else if (type === ENTITY_REFERENCE_NODE) {
+      } else if (type === NodeCode.ENTITY_REFERENCE_NODE) {
         at.next = this.#reference(node) ?? at.next;
       } else {
         this.#node(node);
@@ -299,19 +289,19 @@ class Normalizer {
   /** Normalizes a node that holds no children, which may replace or remove itself. */
   #node(node: Node): void {
     switch (node.nodeType) {
-      case TEXT_NODE: {
+      case NodeCode.TEXT_NODE: {
         this.#text(node as Text);
         break;
       }
-      case CDATA_SECTION_NODE: {
+      case NodeCode.CDATA_SECTION_NODE: {
         this.#cdata(node as Text);
         break;
       }
-      case PROCESSING_INSTRUCTION_NODE: {
+      case NodeCode.PROCESSING_INSTRUCTION_NODE: {
         this.#processingInstruction(node);
         break;
       }
-      case COMMENT_NODE: {
+      case NodeCode.COMMENT_NODE: {
         this.#comment(node);
         break;
       }
@@ -323,7 +313,7 @@ class Normalizer {
   #joinText(parent: Node): void {
     for (let child = parent.firstChild; child !== null;) {
       const next = child._next;
-      if (child.nodeType === TEXT_NODE) joinForward(parent, child as Text);
+      if (child.nodeType === NodeCode.TEXT_NODE) joinForward(parent, child as Text);
       child = next;
     }
   }
@@ -468,7 +458,7 @@ class Normalizer {
 
   /** Declares a namespace on an element and binds it. */
   #declare(element: Element, prefix: string, uri: string): void {
-    element.setAttributeNS(XMLNS_NAMESPACE, declarationName(prefix), uri);
+    element.setAttributeNS(XMLNS_NAMESPACE, xmlnsAttributeName(prefix), uri);
     this.#bindings.push({ prefix, uri: orNull(uri) });
   }
 
@@ -531,7 +521,7 @@ class Normalizer {
 /** Joins a text node to the text node after it, or drops it when it is empty. */
 function joinForward(parent: Node, text: Text): void {
   const next = text._next;
-  if (next?.nodeType === TEXT_NODE) {
+  if (next?.nodeType === NodeCode.TEXT_NODE) {
     (next as Text)._data = text._data + (next as Text)._data;
     parent._unlink(text);
   } else if (text._data === '') {

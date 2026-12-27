@@ -1,24 +1,21 @@
 import { ErrorCode } from '@/errors/codes';
-import { MORE, scanError, scanSpan, scanTo, Terminator } from '@/scan/scanner';
-import { Char, isPubidText } from '@/util/chars';
+import { Char, isPubidText, isQuote } from '@/util/chars';
+import * as Needle from './needles.ts';
+import { MORE, scanError } from './scanner.ts';
 import {
-  bufferEnded,
+  requireMore,
   COMMENT_OPEN_LENGTH,
   isWordPrefix,
-  DECLARATION_OPEN_LENGTH,
+  MARKUP_DECLARATION_OPEN_LENGTH,
   DOCTYPE_OPEN_LENGTH,
+  findCommentEnd,
   PI_CLOSE_LENGTH,
   PI_OPEN_LENGTH,
-  scanCommentClose,
   scanRequiredName,
   skipWhitespace,
-  throwUnexpected,
+  handleMismatch,
 } from './syntax.ts';
 import type { Tokenizer } from './tokenizer.ts';
-
-// Module-level constants, so V8 can inline them.
-const { COMMENT: COMMENT_TERMINATOR, PI: PI_TERMINATOR } = Terminator;
-const { APOSTROPHE, DOUBLE_QUOTE, GREATER_THAN, LEFT_BRACKET, LESS_THAN, PERCENT, RIGHT_BRACKET, SEMICOLON } = Char;
 
 /** The keywords that start an external identifier. */
 const EXTERNAL_ID_KEYWORDS = ['SYSTEM', 'PUBLIC'];
@@ -46,7 +43,7 @@ const EXTERNAL_ID_KEYWORDS = ['SYSTEM', 'PUBLIC'];
  * when the buffer ends before it can tell. The tokenizer then adds text and calls `scan` again
  * from the start of the DOCTYPE.
  */
-export class DoctypeToken {
+export class DoctypeScanner {
   /** The public identifier, from `PUBLIC "…"`; undefined when there is none. */
   publicId: string | undefined;
   /** The system identifier, the external subset's URI; undefined when there is none. */
@@ -78,7 +75,7 @@ export class DoctypeToken {
     pos = this.#scanExternalId(tokenizer, nameEnd);
     if (pos === MORE) return MORE;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    if (tokenizer.buffer.charCodeAt(pos) === LEFT_BRACKET) {
+    if (tokenizer.buffer.charCodeAt(pos) === Char.LEFT_BRACKET) {
       const subsetEnd = findSubsetEnd(tokenizer, pos + 1);
       if (subsetEnd === MORE) return MORE;
       this.subsetStart = pos + 1;
@@ -87,8 +84,8 @@ export class DoctypeToken {
       if (pos === MORE) return MORE;
     }
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    if (tokenizer.buffer.charCodeAt(pos) !== GREATER_THAN) {
-      return throwUnexpected(tokenizer, pos, ErrorCode.WF_DOCTYPE, 'Expected > to end the DOCTYPE');
+    if (tokenizer.buffer.charCodeAt(pos) !== Char.GREATER_THAN) {
+      return handleMismatch(tokenizer, pos, ErrorCode.WF_DOCTYPE, 'Expected > to end the DOCTYPE');
     }
     return pos + 1;
   }
@@ -139,13 +136,13 @@ export class DoctypeToken {
     const text = tokenizer.buffer;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const quote = text.charCodeAt(openingQuote);
-    if (quote !== DOUBLE_QUOTE && quote !== APOSTROPHE) {
-      return throwUnexpected(tokenizer, openingQuote, ErrorCode.WF_DOCTYPE, 'Expected a quoted literal');
+    if (!isQuote(quote)) {
+      return handleMismatch(tokenizer, openingQuote, ErrorCode.WF_DOCTYPE, 'Expected a quoted literal');
     }
     // eslint-disable-next-line prefer-code-point -- a quote character
     const closingQuote = text.indexOf(String.fromCharCode(quote), openingQuote + 1);
-    if (closingQuote === -1) return bufferEnded(tokenizer, openingQuote, 'Unterminated literal');
-    scanSpan(tokenizer, openingQuote + 1, closingQuote);
+    if (closingQuote === -1) return requireMore(tokenizer, openingQuote, 'Unterminated literal');
+    tokenizer.checkCharacters(openingQuote + 1, closingQuote);
     this.#lastLiteral = text.slice(openingQuote + 1, closingQuote);
     return closingQuote + 1;
   }
@@ -162,10 +159,10 @@ function findSubsetEnd(tokenizer: Tokenizer, start: number): number {
     if (pos === MORE) return MORE;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const char = tokenizer.buffer.charCodeAt(pos);
-    if (char === RIGHT_BRACKET) return pos;
-    if (char === PERCENT) pos = skipParameterReference(tokenizer, pos);
-    else if (char === LESS_THAN) pos = skipSubsetMarkup(tokenizer, pos);
-    else if (Number.isNaN(char)) return bufferEnded(tokenizer, pos, 'Unterminated internal subset');
+    if (char === Char.RIGHT_BRACKET) return pos;
+    if (char === Char.PERCENT) pos = skipParameterReference(tokenizer, pos);
+    else if (char === Char.LESS_THAN) pos = skipSubsetMarkup(tokenizer, pos);
+    else if (Number.isNaN(char)) return requireMore(tokenizer, pos, 'Unterminated internal subset');
     else throw scanError(ErrorCode.WF_DOCTYPE, pos, 'Unexpected character in the internal subset');
     if (pos === MORE) return MORE;
   }
@@ -176,8 +173,8 @@ function skipParameterReference(tokenizer: Tokenizer, percent: number): number {
   const nameEnd = scanRequiredName(tokenizer, percent + 1, ErrorCode.WF_DOCTYPE, 'a parameter entity name');
   if (nameEnd === MORE) return MORE;
   // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-  if (tokenizer.buffer.charCodeAt(nameEnd) !== SEMICOLON) {
-    return throwUnexpected(tokenizer, nameEnd, ErrorCode.WF_DOCTYPE, 'Expected ; after the parameter entity name');
+  if (tokenizer.buffer.charCodeAt(nameEnd) !== Char.SEMICOLON) {
+    return handleMismatch(tokenizer, nameEnd, ErrorCode.WF_DOCTYPE, 'Expected ; after the parameter entity name');
   }
   return nameEnd + 1;
 }
@@ -190,24 +187,20 @@ function skipSubsetMarkup(tokenizer: Tokenizer, start: number): number {
   const text = tokenizer.buffer;
   // Four characters tell `<!--` from `<?` and `<!`.
   if (text.length < start + COMMENT_OPEN_LENGTH && !tokenizer.final) return MORE;
-  if (text.startsWith('<!--', start)) {
-    const hyphens = scanTo(tokenizer, start + COMMENT_OPEN_LENGTH, COMMENT_TERMINATOR);
-    if (hyphens === MORE) return bufferEnded(tokenizer, start, 'Unterminated comment');
-    return scanCommentClose(tokenizer, hyphens);
-  }
+  if (text.startsWith('<!--', start)) return findCommentEnd(tokenizer, start);
   if (text.startsWith('<?', start)) {
-    const piClose = scanTo(tokenizer, start + PI_OPEN_LENGTH, PI_TERMINATOR);
-    if (piClose === MORE) return bufferEnded(tokenizer, start, 'Unterminated processing instruction');
+    const piClose = tokenizer.findDataEnd(start + PI_OPEN_LENGTH, Needle.PI_END);
+    if (piClose === MORE) return requireMore(tokenizer, start, 'Unterminated processing instruction');
     return piClose + PI_CLOSE_LENGTH;
   }
   // `<![` would start a conditional section, which only an external subset may hold.
   if (!text.startsWith('<!', start) || text.startsWith('<![', start)) {
     throw scanError(ErrorCode.WF_DOCTYPE, start, 'Expected a markup declaration in the internal subset');
   }
-  const declarationStart = start + DECLARATION_OPEN_LENGTH;
+  const declarationStart = start + MARKUP_DECLARATION_OPEN_LENGTH;
   const declarationEnd = findDeclarationEnd(text, declarationStart);
-  if (declarationEnd === -1) return bufferEnded(tokenizer, declarationStart, 'Unterminated declaration');
-  scanSpan(tokenizer, declarationStart, declarationEnd);
+  if (declarationEnd === -1) return requireMore(tokenizer, declarationStart, 'Unterminated declaration');
+  tokenizer.checkCharacters(declarationStart, declarationEnd);
   return declarationEnd + 1;
 }
 
@@ -223,9 +216,9 @@ function findDeclarationEnd(text: string, start: number): number {
     const char = text.charCodeAt(pos);
     if (openQuote !== 0) {
       if (char === openQuote) openQuote = 0;
-    } else if (char === DOUBLE_QUOTE || char === APOSTROPHE) {
+    } else if (isQuote(char)) {
       openQuote = char;
-    } else if (char === GREATER_THAN) {
+    } else if (char === Char.GREATER_THAN) {
       return pos;
     }
   }

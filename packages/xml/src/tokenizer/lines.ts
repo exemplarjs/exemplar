@@ -1,12 +1,10 @@
 import type { Location } from '@/errors/xml-error';
 import { lastIndexAtOrBefore } from '@/util/arrays';
 import { Char } from '@/util/chars';
-import { Needle, type SearchCache } from './search.ts';
+import { isLineEndPair, LINE_END_PAIR_LENGTH } from '@/util/normalize';
+import * as Needle from './needles.ts';
+import type { SearchCache } from './search.ts';
 import type { Tokenizer } from './tokenizer.ts';
-
-// Module-level constants, so V8 can inline them.
-const { CARRIAGE_RETURN: CARRIAGE_RETURN_NEEDLE, LINE_FEED: LINE_FEED_NEEDLE } = Needle;
-const { CARRIAGE_RETURN, LINE_FEED, LINE_SEPARATOR, NEXT_LINE } = Char;
 
 /**
  * Where the lines start in one segment of a document, so that an event object can find its
@@ -38,7 +36,7 @@ export class LineSegment {
     firstLine: number,
     firstLineStart: number,
     systemId: string | undefined,
-    counter: Pick<LineCounter, 'checkpointOffset' | 'locationOfOffset'>
+    counter: LineSegment['counter']
   ) {
     this.firstLine = firstLine;
     this.firstLineStart = firstLineStart;
@@ -91,12 +89,6 @@ export class LineCounter {
   #checkpointLineStart = 0;
   /** Where line starts are recorded for event objects, once something has asked for them. */
   #segment: LineSegment | undefined;
-  /**
-   * The line the last count reached, and the document offset where it starts. They are fields
-   * rather than a returned object so that counting allocates nothing.
-   */
-  #countedLine = 1;
-  #countedLineStart = 0;
 
   constructor(tokenizer: Tokenizer, search: SearchCache) {
     this.#tokenizer = tokenizer;
@@ -121,9 +113,9 @@ export class LineCounter {
     const tokenizer = this.#tokenizer;
     const to = Math.min(index, tokenizer.buffer.length);
     this.#moveCheckpoint(Math.min(tokenizer.tokenStart, to));
-    this.#countLines(this.#checkpoint, to, this.#checkpointLine, this.#checkpointLineStart);
+    const { line, lineStart } = this.#countLines(to);
     const offset = tokenizer.bufferOffset + index;
-    return { line: this.#countedLine, column: offset - this.#countedLineStart + 1, offset };
+    return { line, column: offset - lineStart + 1, offset };
   }
 
   /** The location of a document offset, which must be at or after the start of the current token. */
@@ -161,84 +153,39 @@ export class LineCounter {
   /** Moves the checkpoint forward to buffer index `to`, recording the line starts it passes if asked to. */
   #moveCheckpoint(to: number): void {
     if (to <= this.#checkpoint) return;
-    this.#countLines(this.#checkpoint, to, this.#checkpointLine, this.#checkpointLineStart, this.#segment?.lineStarts);
-    this.#checkpointLine = this.#countedLine;
-    this.#checkpointLineStart = this.#countedLineStart;
+    const { line, lineStart } = this.#countLines(to, this.#segment?.lineStarts);
+    this.#checkpointLine = line;
+    this.#checkpointLineStart = lineStart;
     this.#checkpoint = to;
   }
 
   /**
-   * Counts the line ends in buffer indexes `[from, to)`, starting on `fromLine`, whose start is at
-   * document offset `fromLineStart`. Leaves the result in `#countedLine` and `#countedLineStart`,
-   * and adds each line start it passes to `recordedStarts`, if given.
+   * Counts the line ends from the checkpoint to buffer index `to`: returns the line reached and the
+   * document offset where it starts, and adds each line start it passes to `recordedStarts`, if given.
    */
-  #countLines(from: number, to: number, fromLine: number, fromLineStart: number, recordedStarts?: number[]): void {
-    const tokenizer = this.#tokenizer;
-    if (tokenizer.version11) {
-      this.#countLines11(from, to, fromLine, fromLineStart, recordedStarts);
-      return;
-    }
-    // Two fast searches, one for LF and one for CR, rather than a look at every character.
-    const search = this.#search;
-    const text = tokenizer.buffer;
-    let line = fromLine;
-    let lineStart = fromLineStart;
-    for (
-      let pos = search.find(text, LINE_FEED_NEEDLE, from);
-      pos < to;
-      pos = search.find(text, LINE_FEED_NEEDLE, pos + 1)
-    ) {
+  #countLines(to: number, recordedStarts?: number[]): { line: number; lineStart: number } {
+    let line = this.#checkpointLine;
+    let lineStart = this.#checkpointLineStart;
+    for (let next = this.#nextLineStart(this.#checkpoint); next <= to; next = this.#nextLineStart(next)) {
       line++;
-      lineStart = tokenizer.bufferOffset + pos + 1;
+      lineStart = this.#tokenizer.bufferOffset + next;
       recordedStarts?.push(lineStart);
     }
-    let sawLoneCr = false;
-    for (
-      let pos = search.find(text, CARRIAGE_RETURN_NEEDLE, from);
-      pos < to;
-      pos = search.find(text, CARRIAGE_RETURN_NEEDLE, pos + 1)
-    ) {
-      // A CR followed by LF is one line end, already counted with the LF.
-      // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-      if (text.charCodeAt(pos + 1) === LINE_FEED) continue;
-      sawLoneCr = true;
-      line++;
-      lineStart = Math.max(lineStart, tokenizer.bufferOffset + pos + 1);
-      recordedStarts?.push(tokenizer.bufferOffset + pos + 1);
-    }
-    // The LF search recorded its starts first, so lone CRs' starts need putting back in order.
-    if (recordedStarts !== undefined && sawLoneCr) {
-      const firstAdded = recordedStarts.length - (line - fromLine);
-      const added = recordedStarts.slice(firstAdded).toSorted((a, b) => a - b);
-      for (const [index, start] of added.entries()) recordedStarts[firstAdded + index] = start;
-    }
-    this.#countedLine = line;
-    this.#countedLineStart = lineStart;
+    return { line, lineStart };
   }
 
-  /** Counts XML 1.1 line ends, as `#countLines` does: NEL and LS end lines too, and CR joins a following LF or NEL. */
-  #countLines11(from: number, to: number, fromLine: number, fromLineStart: number, recordedStarts?: number[]): void {
-    const tokenizer = this.#tokenizer;
-    const text = tokenizer.buffer;
-    let line = fromLine;
-    let lineStart = fromLineStart;
-    for (let pos = from; pos < to; pos++) {
-      // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-      const char = text.charCodeAt(pos);
-      // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-      const next = text.charCodeAt(pos + 1);
-      // A CR before LF or NEL ends no line itself; the LF or NEL does.
-      const lineEnd =
-        char === LINE_FEED ||
-        char === NEXT_LINE ||
-        char === LINE_SEPARATOR ||
-        (char === CARRIAGE_RETURN && next !== LINE_FEED && next !== NEXT_LINE);
-      if (!lineEnd) continue;
-      line++;
-      lineStart = tokenizer.bufferOffset + pos + 1;
-      recordedStarts?.push(lineStart);
-    }
-    this.#countedLine = line;
-    this.#countedLineStart = lineStart;
+  /** The buffer index after the next line end at or after `from`; past the buffer when there is none. */
+  #nextLineStart(from: number): number {
+    const { buffer, version11 } = this.#tokenizer;
+    const search = this.#search;
+    const lineEnd = version11
+      ? search.find(buffer, Needle.LINE_END_XML_11, from)
+      : Math.min(search.find(buffer, Needle.CARRIAGE_RETURN, from), search.find(buffer, Needle.LINE_FEED, from));
+    const isPair =
+      lineEnd < buffer.length &&
+      // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
+      buffer.charCodeAt(lineEnd) === Char.CARRIAGE_RETURN &&
+      isLineEndPair(buffer, lineEnd + 1, version11);
+    return lineEnd + (isPair ? LINE_END_PAIR_LENGTH : 1);
   }
 }

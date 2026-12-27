@@ -1,25 +1,10 @@
+import * as EventCode from '@/cursor/event-codes';
 import { EventType } from '@/cursor/event-type';
 import { EVENT_OFFSET, EVENT_POSITION, HAS_FILTERS } from '@/cursor/internal';
 import type { Doctype, StreamReader } from '@/cursor/stream-reader';
 import type { Location } from '@/errors/xml-error';
 import { LineSegment } from '@/tokenizer/lines';
 import { copyString } from '@/util/strings';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  ENTITY_REFERENCE,
-  DTD,
-  CDATA,
-  START_ENTITY,
-  END_ENTITY,
-} = EventType;
 
 /** A namespace-qualified name, as StAX's `QName` is: `xs:element` in the namespace `xs` is bound to. */
 export class QName {
@@ -208,7 +193,7 @@ export class Event {
   /** The DOCTYPE for DTD, or the XML declaration's values for START_DOCUMENT. */
   readonly details: EventDetails;
   /** The line segment that will find the location, until it has been found; then the location. */
-  #where: LineSegment | Location;
+  #position: LineSegment | Location;
   /** The document offset where the event starts. */
   readonly #offset: number;
 
@@ -220,7 +205,7 @@ export class Event {
     namespaces: readonly Namespace[],
     text: string,
     details: EventDetails,
-    where: LineSegment | Location,
+    position: LineSegment | Location,
     offset: number
   ) {
     this.type = type;
@@ -229,44 +214,44 @@ export class Event {
     this.namespaces = namespaces;
     this.text = text;
     this.details = details;
-    this.#where = where;
+    this.#position = position;
     this.#offset = offset;
   }
 
   /** Where the event starts, worked out from the line segment the first time it is asked for. */
   get location(): Location {
-    if (this.#where instanceof LineSegment) this.#where = this.#where.locate(this.#offset);
-    return this.#where;
+    if (this.#position instanceof LineSegment) this.#position = this.#position.locate(this.#offset);
+    return this.#position;
   }
 
   /** A PI's target; `''` for any other event. */
   get target(): string {
-    return this.type === PROCESSING_INSTRUCTION ? (this.name as string) : '';
+    return this.type === EventCode.PROCESSING_INSTRUCTION ? (this.name as string) : '';
   }
 
   /** A PI's data; `''` for any other event. */
   get data(): string {
-    return this.type === PROCESSING_INSTRUCTION ? this.text : '';
+    return this.type === EventCode.PROCESSING_INSTRUCTION ? this.text : '';
   }
 
   /** The DOCTYPE, for a DTD event. */
   get doctype(): Doctype | undefined {
-    return this.type === DTD ? (this.details as Doctype) : undefined;
+    return this.type === EventCode.DTD ? (this.details as Doctype) : undefined;
   }
 
   /** For START_DOCUMENT, the version the XML declaration names. */
   get version(): string | undefined {
-    return this.type === START_DOCUMENT ? (this.details as DocumentDetails).version : undefined;
+    return this.type === EventCode.START_DOCUMENT ? (this.details as DocumentDetails).version : undefined;
   }
 
   /** For START_DOCUMENT, the encoding the XML declaration names, or else the one detected from its bytes; undefined for text that names none. */
   get encoding(): string | undefined {
-    return this.type === START_DOCUMENT ? (this.details as DocumentDetails).encoding : undefined;
+    return this.type === EventCode.START_DOCUMENT ? (this.details as DocumentDetails).encoding : undefined;
   }
 
   /** For START_DOCUMENT, the XML declaration's `standalone`. */
   get standalone(): boolean | undefined {
-    return this.type === START_DOCUMENT ? (this.details as DocumentDetails).standalone : undefined;
+    return this.type === EventCode.START_DOCUMENT ? (this.details as DocumentDetails).standalone : undefined;
   }
 
   /** A start tag's attribute with a local name and namespace URI, `''` for none. */
@@ -278,11 +263,7 @@ export class Event {
 }
 
 /** The XML declaration's values, as START_DOCUMENT reports them. */
-interface DocumentDetails {
-  readonly version: string | undefined;
-  readonly encoding: string | undefined;
-  readonly standalone: boolean | undefined;
-}
+type DocumentDetails = Pick<StartDocumentEvent, 'version' | 'encoding' | 'standalone'>;
 
 /**
  * Builds event objects from a cursor. Their strings are copied, so an event doesn't keep the input
@@ -295,82 +276,57 @@ export class EventBuilder {
   /** The open elements' namespace declarations, which their end tags report going out of scope. */
   readonly #namespaces: (readonly Namespace[])[] = [];
   /** Element names seen so far, by qualified name, up to QNAME_CACHE_SIZE. */
-  readonly #qnames = new Map<string, QName>();
+  readonly #qNameCache = new Map<string, QName>();
 
   /** The event `reader` is at, as an object; `cursor` is the one it reads with, which says where the event is. */
   build(reader: StreamReader, cursor: StreamReader, type: EventType): XMLEvent {
-    const where = cursor[EVENT_POSITION]();
+    const position = cursor[EVENT_POSITION]();
     const offset = cursor[EVENT_OFFSET];
     let name: EventName;
     let attributes = NO_ATTRIBUTES;
     let namespaces = NO_NAMESPACES;
     let text = '';
     let details: EventDetails;
-    switch (type) {
-      case START_ELEMENT: {
-        const qname = this.#qname(reader);
-        name = qname;
-        namespaces = namespacesOf(reader);
-        attributes = attributesOf(reader);
-        if (reader === cursor && !cursor[HAS_FILTERS]) {
-          this.#names.push(qname);
-          this.#namespaces.push(namespaces);
-        }
-        break;
+    // A delegate or a filter may keep tags back, so the tags it gives are not known to pair up.
+    const isBalanced = reader === cursor && !cursor[HAS_FILTERS];
+    if (type === EventCode.START_ELEMENT) {
+      name = this.#qName(reader);
+      namespaces = namespacesOf(reader);
+      attributes = attributesOf(reader);
+      if (isBalanced) {
+        this.#names.push(name);
+        this.#namespaces.push(namespaces);
       }
-      case END_ELEMENT: {
-        // A delegate or a filter may keep tags back, so the tags it gives are not known to pair up.
-        if (reader === cursor && !cursor[HAS_FILTERS]) {
-          name = this.#names.pop() as QName;
-          namespaces = this.#namespaces.pop() as readonly Namespace[];
-        } else {
-          name = this.#qname(reader);
-          namespaces = namespacesOf(reader);
-        }
-        break;
-      }
-      case CHARACTERS:
-      case CDATA:
-      case SPACE:
-      case COMMENT:
-      case DTD: {
-        details = type === DTD ? reader.doctype() : undefined;
-        text = copyString(reader.text());
-        break;
-      }
-      case PROCESSING_INSTRUCTION: {
-        text = copyString(reader.piData());
-        name = copyString(reader.piTarget());
-        break;
-      }
-      case START_ENTITY:
-      case END_ENTITY:
-      case ENTITY_REFERENCE: {
-        if (type === ENTITY_REFERENCE) text = copyString(reader.text());
-        name = reader.name();
-        break;
-      }
-      case START_DOCUMENT: {
-        details = {
-          version: reader.version(),
-          encoding: reader.declaredEncoding() ?? reader.encoding(),
-          standalone: reader.standalone(),
-        };
-        break;
-      }
-      default:
+    } else if (type === EventCode.END_ELEMENT && isBalanced) {
+      name = this.#names.pop();
+      namespaces = this.#namespaces.pop() as readonly Namespace[];
+    } else if (type === EventCode.END_ELEMENT) {
+      name = this.#qName(reader);
+      namespaces = namespacesOf(reader);
+    } else if (type === EventCode.PROCESSING_INSTRUCTION) {
+      text = copyString(reader.piData());
+      name = copyString(reader.piTarget());
+    } else if (type === EventCode.START_DOCUMENT) {
+      const encoding = reader.declaredEncoding() ?? reader.encoding();
+      details = { version: reader.version(), encoding, standalone: reader.standalone() };
+    } else if (type === EventCode.START_ENTITY || type === EventCode.END_ENTITY) {
+      name = reader.name();
+    } else if (type !== EventCode.END_DOCUMENT) {
+      text = copyString(reader.text());
+      if (type === EventCode.ENTITY_REFERENCE) name = reader.name();
+      if (type === EventCode.DTD) details = reader.doctype();
     }
-    return new Event(type, name, attributes, namespaces, text, details, where, offset) as unknown as XMLEvent;
+    return new Event(type, name, attributes, namespaces, text, details, position, offset) as unknown as XMLEvent;
   }
 
   /** The current element's name, shared with earlier elements of the same name and namespace. */
-  #qname(reader: StreamReader): QName {
+  #qName(reader: StreamReader): QName {
     const qName = reader.name();
     const uri = reader.namespaceURI();
-    let name = this.#qnames.get(qName);
+    let name = this.#qNameCache.get(qName);
     if (name?.namespaceURI !== uri) {
       name = new QName(copyString(uri), copyString(reader.localName()), copyString(reader.prefix()));
-      if (this.#qnames.size < QNAME_CACHE_SIZE) this.#qnames.set(copyString(qName), name);
+      if (this.#qNameCache.size < QNAME_CACHE_SIZE) this.#qNameCache.set(copyString(qName), name);
     }
     return name;
   }

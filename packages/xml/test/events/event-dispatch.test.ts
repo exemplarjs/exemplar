@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { EventDispatcher, type EventHandler } from '@/events/event-dispatch';
 import { EventType, XMLEventFactory, XMLInputFactory, type XMLEvent } from '@/index';
-import type { SAXLocator } from '@/util/structure';
+import type { SAXLocator } from '@/util/structure-check';
 
-const events = new XMLEventFactory();
+const eventFactory = new XMLEventFactory();
 
 /** A handler that records each call, with the locator's line for start tags. */
 function recorder(): { handler: EventHandler; calls: string[] } {
@@ -15,8 +15,8 @@ function recorder(): { handler: EventHandler; calls: string[] } {
       calls.push(`${name}(${args.map(String).join(', ')})`);
     };
   const handler: EventHandler = {
-    setDocumentLocator: (given) => {
-      locator = given;
+    setDocumentLocator: (documentLocator) => {
+      locator = documentLocator;
     },
     startElement: (uri, localName, qName, attributes) => {
       const list = Array.from({ length: attributes.length }, (_, i) => `${attributes.qName(i)}=${attributes.value(i)}`);
@@ -95,12 +95,12 @@ describe('EventDispatcher', () => {
   it('passes on ignorable whitespace and entity boundaries', () => {
     expect(
       dispatched([
-        events.createStartElement('', '', 'r'),
-        events.createIgnorableSpace(' '),
+        eventFactory.createStartElement('', '', 'r'),
+        eventFactory.createIgnorableSpace(' '),
         { type: EventType.START_ENTITY, name: 'e', location: { line: 0, column: 0, offset: 0 } },
         { type: EventType.END_ENTITY, name: 'e', location: { line: 0, column: 0, offset: 0 } },
-        events.createEndElement('', '', 'r'),
-        events.createEndDocument(),
+        eventFactory.createEndElement('', '', 'r'),
+        eventFactory.createEndDocument(),
       ])
     ).toEqual([
       'startDocument()',
@@ -114,12 +114,9 @@ describe('EventDispatcher', () => {
   });
 
   it('starts and ends the document of events that leave them out, such as one element’s', () => {
-    expect(dispatched([events.createStartElement('', '', 'a'), events.createEndElement('', '', 'a')])).toEqual([
-      'startDocument()',
-      'startElement(, a, a, []) at 0:0',
-      'endElement(, a, a)',
-      'endDocument()',
-    ]);
+    expect(
+      dispatched([eventFactory.createStartElement('', '', 'a'), eventFactory.createEndElement('', '', 'a')])
+    ).toEqual(['startDocument()', 'startElement(, a, a, []) at 0:0', 'endElement(, a, a)', 'endDocument()']);
     expect(dispatched([])).toEqual(['startDocument()', 'endDocument()']);
   });
 
@@ -134,12 +131,12 @@ describe('EventDispatcher', () => {
     expect(seen).toEqual(['urn:p', 'a', 'CDATA', true]);
   });
 
-  it('says nowhere in particular before it has an event to place', () => {
+  it('gives the locator line 0, column 0 before the first event', () => {
     let locator: SAXLocator | undefined;
     let where: unknown[] = [];
     const handler: EventHandler = {
-      setDocumentLocator: (given) => {
-        locator = given;
+      setDocumentLocator: (documentLocator) => {
+        locator = documentLocator;
       },
       endDocument: () => {
         where = [locator?.lineNumber, locator?.columnNumber, locator?.systemId, locator?.xmlVersion];
@@ -154,8 +151,8 @@ describe('EventDispatcher', () => {
     const reader = new XMLInputFactory().createAsyncEventReader(new TextEncoder().encode('<a>x</a>'));
     await new EventDispatcher(handler).dispatchAllAsync(reader);
     async function* generated(): AsyncGenerator<XMLEvent> {
-      yield events.createStartElement('', '', 'b');
-      yield events.createEndElement('', '', 'b');
+      yield eventFactory.createStartElement('', '', 'b');
+      yield eventFactory.createEndElement('', '', 'b');
     }
     const second = recorder();
     await new EventDispatcher(second.handler).dispatchAllAsync(generated());
@@ -163,6 +160,17 @@ describe('EventDispatcher', () => {
       5,
       ['startDocument()', 'startElement(, b, b, []) at 0:0', 'endElement(, b, b)', 'endDocument()'],
     ]);
+  });
+
+  it('passes over an event of a type it does not know, and goes on', () => {
+    const unknown = { type: 0 } as unknown as XMLEvent;
+    const calls = dispatched([
+      eventFactory.createStartDocument(),
+      unknown,
+      eventFactory.createComment('c'),
+      eventFactory.createEndDocument(),
+    ]);
+    expect(calls).toEqual(['startDocument()', 'comment(c)', 'endDocument()']);
   });
 
   it('passes on to a handler that has none of the methods', () => {

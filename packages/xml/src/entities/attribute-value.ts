@@ -1,32 +1,28 @@
 import type { EntityDeclaration } from '@/dtd/declarations';
 import type { DeclarationStore } from '@/dtd/store';
 import { ErrorCode } from '@/errors/codes';
-import { Char, isChar } from '@/util/chars';
-import { isXmlName } from '@/util/names';
+import { Char } from '@/util/chars';
+import { isXmlName } from '@/util/names/names';
 import { normalizeLineEnds } from '@/util/normalize';
-import { codePointOfReference, PREDEFINED_ENTITIES } from '@/util/references';
+import { decodeCharacterReference, PREDEFINED_ENTITIES } from '@/util/references';
 import type { EntityCounter } from './limits.ts';
 
-// Module-level constants, so V8 can inline them.
-const { AMPERSAND, CARRIAGE_RETURN, LESS_THAN, LINE_FEED, TAB } = Char;
-
 /**
- * What a reference to a general entity finds under the Entity Declared rules (§4.1): its declaration, or
- * why it has none. `fatal` is undeclared where that is a fatal error (WFC: Entity Declared); `unread` is
- * not declared in what was read, when the declaration may be in what was not; `undeclared` is undeclared
- * in a DTD that was read in full, a validity error (VC: Entity Declared).
+ * Why a reference to a general entity finds no declaration (§4.1). `fatal` is undeclared where that is a fatal
+ * error (WFC: Entity Declared); `unread` is not declared in what was read, when the declaration may be in what
+ * was not; `undeclared` is undeclared in a DTD that was read in full, a validity error (VC: Entity Declared).
  */
-export type Lookup = EntityDeclaration | 'fatal' | 'unread' | 'undeclared';
+type EntityLookupFailure = 'fatal' | 'unread' | 'undeclared';
 
 /** Looks up a general entity in the DTD, and then among the entities the options declare in advance. */
-export function lookupGeneral(
+export function lookupGeneralEntity(
   store: DeclarationStore,
-  knownEntities: ReadonlyMap<string, string>,
+  configuredEntities: ReadonlyMap<string, string>,
   name: string
-): Lookup {
+): EntityDeclaration | EntityLookupFailure {
   const entity = store.generalEntity(name);
   if (entity) return entity;
-  const value = knownEntities.get(name);
+  const value = configuredEntities.get(name);
   if (value !== undefined) return { name, isParameterEntity: false, value, declaredExternally: false };
   if (store.undeclaredEntityIsFatal) return 'fatal';
   return store.hasUnreadDeclarations ? 'unread' : 'undeclared';
@@ -36,7 +32,7 @@ export function lookupGeneral(
 export interface ExpansionContext {
   readonly store: DeclarationStore;
   /** Entities the options declare in advance, by name, with their replacement text. */
-  readonly known: ReadonlyMap<string, string>;
+  readonly configuredEntities: ReadonlyMap<string, string>;
   readonly counter: EntityCounter;
   readonly version11: boolean;
   readonly namespaceAware: boolean;
@@ -50,7 +46,7 @@ export interface ExpansionContext {
 
 /** Whether a code unit is one of the whitespace characters attribute-value normalization turns into a space. */
 function isNormalizedWhitespace(char: number): boolean {
-  return char === TAB || char === LINE_FEED || char === CARRIAGE_RETURN;
+  return char === Char.TAB || char === Char.LINE_FEED || char === Char.CARRIAGE_RETURN;
 }
 
 /**
@@ -65,7 +61,7 @@ function normalizeValue(text: string, context: ExpansionContext, openEntities: s
   while (pos < text.length) {
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const char = text.charCodeAt(pos);
-    if (char === AMPERSAND) {
+    if (char === Char.AMPERSAND) {
       const semicolon = text.indexOf(';', pos);
       if (semicolon === -1) context.fail(ErrorCode.WF_REFERENCE, 'Expected ; to end the reference');
       normalized += text.slice(copiedTo, pos) + expandReference(text.slice(pos + 1, semicolon), context, openEntities);
@@ -76,7 +72,7 @@ function normalizeValue(text: string, context: ExpansionContext, openEntities: s
     if (isNormalizedWhitespace(char)) {
       normalized += `${text.slice(copiedTo, pos)} `;
       copiedTo = pos + 1;
-    } else if (char === LESS_THAN) {
+    } else if (char === Char.LESS_THAN) {
       context.fail(
         ErrorCode.WF_LT_IN_ATTRIBUTE,
         '< is not allowed in an attribute value, nor in entities it refers to'
@@ -89,39 +85,27 @@ function normalizeValue(text: string, context: ExpansionContext, openEntities: s
 
 /** Expands one reference in an attribute value, given what lies between its `&` and `;`: `#…`, `#x…` or an entity name. */
 function expandReference(body: string, context: ExpansionContext, openEntities: string[]): string {
-  if (body.startsWith('#')) return decodeCharacterReference(body, context);
+  if (body.startsWith('#')) {
+    const character = decodeCharacterReference(body, context.version11);
+    return character ?? context.fail(ErrorCode.WF_CHARACTER_REFERENCE, `&${body}; does not refer to a legal character`);
+  }
   if (!isXmlName(body)) context.fail(ErrorCode.WF_REFERENCE, 'Expected a name or # after &');
   const predefined = PREDEFINED_ENTITIES.get(body);
   if (predefined !== undefined) return predefined;
   if (context.namespaceAware && body.includes(':')) {
     context.fail(ErrorCode.NS_COLON, 'An entity name must not contain a colon');
   }
-  const found = lookupGeneral(context.store, context.known, body);
-  if (typeof found === 'string') return handleUnusableEntity(body, found, context);
+  const found = lookupGeneralEntity(context.store, context.configuredEntities, body);
+  if (typeof found === 'string') return handleEntityLookupFailure(body, found, context);
   return expandEntity(found, context, openEntities);
 }
 
-/** Decodes a character reference, which must name a Char (WFC: Legal Character). */
-function decodeCharacterReference(body: string, context: ExpansionContext): string {
-  const codePoint = codePointOfReference(body);
-  if (!isChar(codePoint, context.version11)) {
-    context.fail(ErrorCode.WF_CHARACTER_REFERENCE, `&${body}; does not refer to a legal character`);
-  }
-  return String.fromCodePoint(codePoint);
-}
-
 /** Handles a reference to an entity that can't be used here: a fatal error, or reported and expanded to nothing. */
-function handleUnusableEntity(
-  name: string,
-  kind: 'fatal' | 'unread' | 'undeclared',
-  context: ExpansionContext
-): string {
-  if (kind === 'fatal') context.fail(ErrorCode.WF_UNDECLARED_ENTITY, `The entity ${name} is not declared`);
-  if (kind === 'unread') {
-    context.error(ErrorCode.UNREAD_ENTITY_IN_ATTRIBUTE, `The declaration of the entity ${name} has not been read`);
-  } else {
-    context.error(ErrorCode.VC_ENTITY_DECLARED, `The entity ${name} is not declared`);
-  }
+function handleEntityLookupFailure(name: string, failure: EntityLookupFailure, context: ExpansionContext): string {
+  const undeclared = `The entity ${name} is not declared`;
+  if (failure === 'fatal') context.fail(ErrorCode.WF_UNDECLARED_ENTITY, undeclared);
+  if (failure === 'undeclared') context.error(ErrorCode.VC_ENTITY_DECLARED, undeclared);
+  else context.error(ErrorCode.UNREAD_ENTITY_IN_ATTRIBUTE, `The declaration of the entity ${name} has not been read`);
   return '';
 }
 

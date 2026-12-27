@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { EventType, XMLInputFactory } from '@/index';
 import { ANCESTOR_XML_ATTRIBUTES, NAMESPACES_IN_SCOPE, READER_OPTIONS } from '@/internal';
 
-describe('the hooks consumers given a reader use', () => {
+describe('the internal hooks for consumers of a reader', () => {
   it('give the options the reader reads with', () => {
     const options = cursor('<a/>', { coalescing: true })[READER_OPTIONS];
     expect([options.coalescing, options.namespaceAware]).toEqual([true, true]);

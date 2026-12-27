@@ -1,7 +1,7 @@
-import { DecodeError } from '@/encodings/decoders';
 import { ErrorCode } from '@/errors/codes';
-import { canonicalEncoding, type Decoder, type DecoderRegistry } from '@/input/decoders';
-import { detect, type Detection } from '@/input/detect';
+import { canonicalEncoding, type Decoder, type DecoderRegistry } from '@/input/encodings/decoder-registry';
+import { DecodeError, isLatin1 } from '@/input/encodings/decoders';
+import { detectEncoding, type EncodingDetection } from '@/input/encodings/detect';
 import { grown } from '@/util/arrays';
 import { NO_BYTES } from '@/util/bytes';
 import { Char } from '@/util/chars';
@@ -47,20 +47,24 @@ export interface TextSource {
   read(): Chunk<string>;
 
   /** What detection found; undefined for text given as a string. */
-  readonly detection: Detection | undefined;
+  readonly detection: EncodingDetection | undefined;
+
+  /** Whether everything read so far is known to be Latin-1; false when it isn't known. */
+  readonly isLatin1: boolean;
 }
 
-/** What the tokenizer reads text through: chunks alone. */
-export type ChunkSource = Pick<TextSource, 'read'>;
+/** What the tokenizer reads text through. */
+export type ChunkSource = Omit<TextSource, 'detection'>;
 
 /** Thrown by a text source when the bytes are not legal in their encoding; the valid text before them comes first. */
-export class DecodingFailureError extends Error {
+export class InvalidBytesError extends Error {
   readonly code = ErrorCode.ENCODING_INVALID_BYTES;
-  override name = 'DecodingFailureError';
+  override name = 'InvalidBytesError';
 }
 
 /** Thrown when no decoder is registered for the document's encoding. */
 export class UnsupportedEncodingError extends Error {
+  readonly code = ErrorCode.ENCODING_UNSUPPORTED;
   /** The encoding's canonical name. */
   readonly encoding: string;
 
@@ -71,86 +75,68 @@ export class UnsupportedEncodingError extends Error {
   }
 }
 
-/** Wraps a text source to report the length of each chunk read and the total so far, which counts an external entity against the limits. */
-export class CountedSource implements ChunkSource {
-  readonly #source: ChunkSource;
-  /** Told the length of each chunk read and the total so far. */
-  readonly #onChunk: (size: number, length: number) => void;
-  #totalLength = 0;
-
-  constructor(source: ChunkSource, count: (size: number, length: number) => void) {
-    this.#source = source;
-    this.#onChunk = count;
-  }
-
-  read(): Chunk<string> {
-    const chunk = this.#source.read();
-    if (typeof chunk !== 'string') return chunk;
-    this.#totalLength += chunk.length;
-    this.#onChunk(chunk.length, this.#totalLength);
-    return chunk;
-  }
-}
-
-/** Text given as one string, delivered as a single chunk. */
-class StringSource implements TextSource {
-  /** The text, until it has been read. */
-  #text: string | undefined;
-  readonly detection = undefined;
-
-  constructor(text: string) {
-    this.#text = text;
-  }
-
-  read(): string | undefined {
-    const text = this.#text;
-    this.#text = undefined;
-    return text;
-  }
-}
-
-/** A document given as a string, whose leading U+FEFF is skipped as a byte-order mark is. */
-function stringDocument(text: string): StringSource {
-  // eslint-disable-next-line prefer-code-point -- U+FEFF is one code unit
-  return new StringSource(text.charCodeAt(0) === Char.BYTE_ORDER_MARK ? text.slice(1) : text);
-}
-
-/** Byte chunks as a source gives them: a chunk, undefined at the end, or PENDING while the next has yet to arrive. */
-interface ByteChunks {
-  next(): Chunk<Uint8Array>;
-}
-
-/** Byte chunks from a synchronous iterator, which never has to wait. */
-function iteratorChunks(iterator: Iterator<Uint8Array>): ByteChunks {
+/** A text source that tells `onChunk` the length of each chunk read and the total so far, to count an external entity against the limits. */
+export function countedSource(source: ChunkSource, onChunk: (size: number, totalLength: number) => void): ChunkSource {
+  let totalLength = 0;
   return {
-    next() {
-      const result = iterator.next();
-      return result.done === true ? undefined : result.value;
+    get isLatin1() {
+      return source.isLatin1;
+    },
+    read() {
+      const chunk = source.read();
+      if (typeof chunk !== 'string') return chunk;
+      totalLength += chunk.length;
+      onChunk(chunk.length, totalLength);
+      return chunk;
     },
   };
 }
 
+/** A text source over a string, such as an entity's replacement text, delivered as a single chunk. */
+export function stringSource(text: string): TextSource {
+  let remainder: string | undefined = text;
+  return {
+    detection: undefined,
+    isLatin1: false,
+    read() {
+      const chunk = remainder;
+      remainder = undefined;
+      return chunk;
+    },
+  };
+}
+
+/** Reads the next byte chunk: undefined at the end, or PENDING while it has yet to arrive. */
+type ReadBytes = () => Chunk<Uint8Array>;
+
+/** The chunk a step of an iterator or of a web stream's reader gives, or undefined at the end. */
+function chunkOf(
+  step: IteratorResult<Uint8Array, unknown> | ReadableStreamReadResult<Uint8Array>
+): Uint8Array | undefined {
+  return step.done === true ? undefined : step.value;
+}
+
 /** Byte chunks that arrive later: from a stream, as `fill` reads it, or from `feed`. */
-export class ChunkQueue implements ByteChunks {
+export class ChunkQueue {
   /** The chunks that have arrived and not been read. */
   readonly #chunks: Uint8Array[] = [];
   /** Whether the input has ended. */
   #ended = false;
-  /** Resolves the pending `ready` promise, when there is one. */
+  /** Resolves the last promise `ready` made; resolving it again does nothing. */
   #resolveReady: (() => void) | undefined;
 
   /** Adds a chunk. */
   push(chunk: Uint8Array): void {
     if (this.#ended) throw ErrorFactory.create(IllegalStateError, 'Input has already ended');
     this.#chunks.push(chunk);
-    this.#signal();
+    this.#resolveReady?.();
   }
 
   /** Signals the end of input; false when it had already ended. */
   end(): boolean {
     if (this.#ended) return false;
     this.#ended = true;
-    this.#signal();
+    this.#resolveReady?.();
     return true;
   }
 
@@ -162,17 +148,9 @@ export class ChunkQueue implements ByteChunks {
     });
   }
 
-  /** Resolves the pending `ready` promise, if there is one. */
-  #signal(): void {
-    const resolve = this.#resolveReady;
-    this.#resolveReady = undefined;
-    resolve?.();
-  }
-
+  /** The next chunk, undefined at the end, or PENDING while there is none yet. */
   next(): Chunk<Uint8Array> {
-    const chunk = this.#chunks.shift();
-    if (chunk !== undefined) return chunk;
-    return this.#ended ? undefined : PENDING;
+    return this.#chunks.shift() ?? (this.#ended ? undefined : PENDING);
   }
 }
 
@@ -185,7 +163,7 @@ export class ChunkQueue implements ByteChunks {
  * is returned first, so the error comes at the right place, and the next read throws.
  */
 class ByteSource implements TextSource {
-  readonly #chunks: ByteChunks;
+  readonly #readBytes: ReadBytes;
   readonly #registry: DecoderRegistry;
   readonly #externalEncoding: string | undefined;
   /** The decoder detection chose; undefined until it has. */
@@ -199,21 +177,25 @@ class ByteSource implements TextSource {
   #bytesSearched = 0;
   /** Whether the byte chunks have ended. */
   #ended = false;
-  /** The failure the next read throws, after the valid text before the bad bytes was returned. */
-  #pendingFailure: DecodingFailureError | undefined;
-  detection: Detection | undefined;
+  /** The error the next read throws, after the valid text before the bad bytes was returned. */
+  #deferredError: InvalidBytesError | undefined;
+  detection: EncodingDetection | undefined;
 
-  constructor(chunks: ByteChunks, registry: DecoderRegistry, external: string | undefined) {
-    this.#chunks = chunks;
+  constructor(readBytes: ReadBytes, registry: DecoderRegistry, external: string | undefined) {
+    this.#readBytes = readBytes;
     this.#registry = registry;
     this.#externalEncoding = external;
   }
 
+  get isLatin1(): boolean {
+    return this.#decoder !== undefined && isLatin1(this.#decoder);
+  }
+
   read(): Chunk<string> {
-    if (this.#pendingFailure) throw this.#pendingFailure;
+    if (this.#deferredError) throw this.#deferredError;
     if (this.#decoder === undefined) return this.#detectAndDecodeHead();
     if (this.#ended) return undefined;
-    const next = this.#chunks.next();
+    const next = this.#readBytes();
     if (next === PENDING) return PENDING;
     if (next === undefined) this.#ended = true;
     return this.#decode(next);
@@ -223,7 +205,7 @@ class ByteSource implements TextSource {
   #detectAndDecodeHead(): Chunk<string> {
     let detection = this.#detect();
     while (detection === undefined) {
-      const next = this.#chunks.next();
+      const next = this.#readBytes();
       if (next === PENDING) return PENDING;
       if (next === undefined) this.#ended = true;
       else this.#append(next);
@@ -239,9 +221,9 @@ class ByteSource implements TextSource {
   }
 
   /** Runs detection on the bytes read so far, so that the next run searches only the bytes added since. */
-  #detect(): Detection | undefined {
+  #detect(): EncodingDetection | undefined {
     const head = this.#head.subarray(0, this.#headLength);
-    const detection = detect(head, this.#ended, this.#externalEncoding, this.#bytesSearched);
+    const detection = detectEncoding(head, this.#ended, this.#externalEncoding, this.#bytesSearched);
     this.#bytesSearched = head.length;
     // More chunks are needed, and the caller may fill the first one's buffer again for the next.
     if (detection === undefined && this.#headIsChunk) {
@@ -285,33 +267,19 @@ class ByteSource implements TextSource {
     try {
       return chunk === undefined ? decoder.decode() : decoder.decode(chunk, { stream: true });
     } catch (error) {
-      this.#pendingFailure = ErrorFactory.create(
-        DecodingFailureError,
-        `The bytes are not legal ${(this.detection as Detection).decoderName}`
+      this.#deferredError = ErrorFactory.create(
+        InvalidBytesError,
+        `The bytes are not legal ${(this.detection as EncodingDetection).decoderName}`
       );
       return error instanceof DecodeError ? error.decoded : '';
     }
   }
 }
 
-/** A source of chunks of bytes, read synchronously. */
-function byteSource(chunks: Iterable<Uint8Array>, registry: DecoderRegistry, external?: string): ByteSource {
-  return new ByteSource(iteratorChunks(chunks[Symbol.iterator]()), registry, external);
-}
-
-/** Where a source object says it came from. */
-function originOf(object: SourceObject): { systemId?: string; publicId?: string; baseURI?: string } {
-  return {
-    ...(object.systemId !== undefined && { systemId: object.systemId }),
-    ...(object.publicId !== undefined && { publicId: object.publicId }),
-    ...(object.baseURI !== undefined && { baseURI: object.baseURI }),
-  };
-}
-
 /** Refuses a source object that gives its content more than once. */
 function checkOneContent(object: SourceObject): void {
-  const given = [object.text, object.bytes, object.chunks, object.stream].filter((content) => content !== undefined);
-  if (given.length > 1)
+  const contents = [object.text, object.bytes, object.chunks, object.stream].filter((content) => content !== undefined);
+  if (contents.length > 1)
     throw ErrorFactory.create(
       InvalidArgumentError,
       'A source object has one of text, bytes, chunks or a stream, not several'
@@ -329,43 +297,39 @@ function hasMethod(value: object, name: PropertyKey): boolean {
 }
 
 /** A source opened for reading: its decoded text, and where it came from. */
-export interface OpenedSource {
+export interface InputSource {
   readonly text: TextSource;
-  readonly systemId?: string;
-  readonly publicId?: string;
-  readonly baseURI?: string;
-}
-
-/** A text source over a string, such as an entity's replacement text. */
-export function stringSource(text: string): TextSource {
-  return new StringSource(text);
+  readonly systemId: string | undefined;
+  readonly baseURI: string | undefined;
 }
 
 /** Opens a source for synchronous reading. */
-export function openSource(source: Source, registry: DecoderRegistry): OpenedSource {
-  if (typeof source === 'string') return { text: stringDocument(source) };
-  if (source instanceof Uint8Array) return { text: byteSource([source], registry) };
-  if (hasMethod(source, Symbol.iterator)) return { text: byteSource(source as Iterable<Uint8Array>, registry) };
-  if (isStream(source))
-    throw ErrorFactory.create(AsyncReaderRequiredError, 'An asynchronous source needs an asynchronous reader');
-  const object = source as SourceObject;
+export function openSource(source: Source, registry: DecoderRegistry): InputSource {
+  const object = toSourceObject(source);
   checkOneContent(object);
-  const origin = originOf(object);
-  const external = externalEncoding(object);
-  if (object.text !== undefined) return { ...origin, text: stringDocument(object.text) };
-  if (object.bytes !== undefined) return { ...origin, text: byteSource([object.bytes], registry, external) };
-  if (object.chunks !== undefined) return { ...origin, text: byteSource(object.chunks, registry, external) };
   if (object.stream !== undefined)
     throw ErrorFactory.create(AsyncReaderRequiredError, 'An asynchronous source needs an asynchronous reader');
-  throw ErrorFactory.create(InvalidArgumentError, 'A source object needs text, bytes, chunks or a stream');
+  const { systemId, baseURI } = object;
+  if (object.text !== undefined) {
+    // A leading U+FEFF is skipped as a byte-order mark is.
+    // eslint-disable-next-line prefer-code-point -- U+FEFF is one code unit
+    const start = object.text.charCodeAt(0) === Char.BYTE_ORDER_MARK ? 1 : 0;
+    return { text: stringSource(object.text.slice(start)), systemId, baseURI };
+  }
+  const chunks = object.bytes === undefined ? object.chunks : [object.bytes];
+  if (chunks === undefined)
+    throw ErrorFactory.create(InvalidArgumentError, 'A source object needs text, bytes, chunks or a stream');
+  const iterator = chunks[Symbol.iterator]();
+  const text = new ByteSource(() => chunkOf(iterator.next()), registry, externalEncoding(object));
+  return { text, systemId, baseURI };
 }
 
 /** An asynchronous stream of bytes. */
 export type ByteStream = AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>;
 
 /** A source opened for the async reader: its text and, unless it was given whole, the queue its chunks arrive in. */
-export interface AsyncOpenedSource {
-  readonly opened: OpenedSource;
+export interface AsyncInputSource {
+  readonly inputSource: InputSource;
   /** The queue the chunks arrive in; undefined for a source given whole. */
   readonly queue: ChunkQueue | undefined;
   /** Reads the next chunk of a stream into the queue; undefined for a reader that is fed. */
@@ -382,24 +346,18 @@ function isStream(value: unknown): value is ByteStream {
 }
 
 /** Reads a stream's chunks one per call: a chunk, or undefined at the end. */
-function chunkReaderOf(stream: ByteStream): () => Promise<Uint8Array | undefined> {
+function createByteReader(stream: ByteStream): () => Promise<Uint8Array | undefined> {
   if (hasMethod(stream, 'getReader')) {
     const reader = (stream as ReadableStream<Uint8Array>).getReader();
-    return async () => {
-      const result = await reader.read();
-      return result.value;
-    };
+    return async () => chunkOf(await reader.read());
   }
   const iterator = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]();
-  return async () => {
-    const result = await iterator.next();
-    return result.done === true ? undefined : result.value;
-  };
+  return async () => chunkOf(await iterator.next());
 }
 
 /** Moves a stream's chunks into a queue, one per call. */
 function streamPump(stream: ByteStream, queue: ChunkQueue): () => Promise<void> {
-  const read = chunkReaderOf(stream);
+  const read = createByteReader(stream);
   return async () => {
     const chunk = await read();
     if (chunk === undefined) queue.end();
@@ -409,45 +367,42 @@ function streamPump(stream: ByteStream, queue: ChunkQueue): () => Promise<void> 
 
 /** Reads a whole stream into one array. */
 export async function readStream(stream: ByteStream): Promise<Uint8Array> {
-  const read = chunkReaderOf(stream);
-  const chunks: Uint8Array[] = [];
+  const read = createByteReader(stream);
+  let bytes = NO_BYTES;
   let length = 0;
   // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
   for (let chunk = await read(); chunk !== undefined; chunk = await read()) {
-    chunks.push(chunk);
+    if (length + chunk.length > bytes.length) bytes = grown(bytes, length + chunk.length, length);
+    bytes.set(chunk, length);
     length += chunk.length;
   }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
+  return length === bytes.length ? bytes : bytes.slice(0, length);
 }
 
 /** Opens a source for the async reader: a stream, anything the sync reader takes, or nothing, to be fed. */
-export function openAsyncSource(source: Source | undefined, registry: DecoderRegistry): AsyncOpenedSource {
-  if (source === undefined || isStream(source)) {
-    const queue = new ChunkQueue();
-    const text = new ByteSource(queue, registry, undefined);
-    return { opened: { text }, queue, pump: source === undefined ? undefined : streamPump(source, queue) };
-  }
-  if (!isSourceObject(source) || source.stream === undefined)
-    return { opened: openSource(source, registry), queue: undefined, pump: undefined };
-  checkOneContent(source);
+export function openAsyncSource(source: Source | undefined, registry: DecoderRegistry): AsyncInputSource {
+  // Some streams can also be iterated synchronously, but give only what has arrived so far.
+  const object = isStream(source) ? { stream: source } : toSourceObject(source ?? {});
+  const { stream } = object;
+  if (source !== undefined && stream === undefined)
+    return { inputSource: openSource(object, registry), queue: undefined, pump: undefined };
+  checkOneContent(object);
   const queue = new ChunkQueue();
-  const text = new ByteSource(queue, registry, externalEncoding(source));
-  return { opened: { ...originOf(source), text }, queue, pump: streamPump(source.stream, queue) };
+  const text = new ByteSource(() => queue.next(), registry, externalEncoding(object));
+  const pump = stream === undefined ? undefined : streamPump(stream, queue);
+  return { inputSource: { text, systemId: object.systemId, baseURI: object.baseURI }, queue, pump };
+}
+
+/** Any source as a source object, which says what kind of content it gives. */
+function toSourceObject(source: Source): SourceObject {
+  if (typeof source === 'string') return { text: source };
+  if (source instanceof Uint8Array) return { bytes: source };
+  if (hasMethod(source, Symbol.iterator)) return { chunks: source as Iterable<Uint8Array> };
+  return isStream(source) ? { stream: source } : (source as SourceObject);
 }
 
 /** The source object a source is; undefined for a string, bytes, an iterable of chunks or a stream. */
-export function sourceObjectOf(source: Source | undefined): SourceObject | undefined {
-  if (source === undefined || isStream(source) || !isSourceObject(source)) return undefined;
-  return source;
-}
-
-/** Whether a source that is not a stream is a source object, rather than a string, bytes or an iterable of chunks. */
-function isSourceObject(source: Source): source is SourceObject {
-  return typeof source === 'object' && !(source instanceof Uint8Array) && !hasMethod(source, Symbol.iterator);
+export function asSourceObject(source: Source | undefined): SourceObject | undefined {
+  const object = source === undefined ? undefined : toSourceObject(source);
+  return object === source ? object : undefined;
 }

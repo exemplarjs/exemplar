@@ -10,7 +10,7 @@ import {
 import {
   Char,
   codePointLabel,
-  declarationName,
+  xmlnsAttributeName,
   isAllWhitespace,
   isChar,
   isRestrictedChar,
@@ -562,7 +562,7 @@ export class MarkupWriter {
     let written = '';
     for (const [prefix, uri] of declarationsNeeded(element.namespaces, parent?.namespaces ?? NO_CHARACTER_MAP, false)) {
       checkEncodable(prefix, this.#unencodable, 'a namespace prefix');
-      written += ` ${declarationName(prefix)}="${this.#escape(uri, 'xml-attribute', NO_CHARACTER_MAP)}"`;
+      written += ` ${xmlnsAttributeName(prefix)}="${this.#escape(uri, 'xml-attribute', NO_CHARACTER_MAP)}"`;
     }
     return written;
   }

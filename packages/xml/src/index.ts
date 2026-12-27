@@ -35,8 +35,8 @@ export {
 } from './events/events.ts';
 export { type ErrorHandler, type Location, XMLError } from './errors/xml-error.ts';
 export { AsyncReaderRequiredError, IllegalStateError, InvalidArgumentError } from './util/errors.ts';
-export { XML_NAMESPACE, XMLNS_NAMESPACE } from './util/namespaces.ts';
-export type { Decoder, DecoderFactory } from './input/decoders.ts';
+export { XML_NAMESPACE, XMLNS_NAMESPACE } from './util/names/namespaces.ts';
+export type { Decoder, DecoderFactory } from './input/encodings/decoder-registry.ts';
 export type { Source, SourceObject } from './input/source.ts';
 export {
   type AccessList,

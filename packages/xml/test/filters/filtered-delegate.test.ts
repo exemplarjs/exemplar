@@ -6,7 +6,7 @@ import { EventType, XMLInputFactory } from '@/index';
 /** A delegate that upper-cases text. */
 const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
 
-const xml = new XMLInputFactory();
+const factory = new XMLInputFactory();
 
 /** The text a reader gives, to the end of its document. */
 function texts(reader: { next(): EventType; text(): string }): string[] {
@@ -19,7 +19,7 @@ function texts(reader: { next(): EventType; text(): string }): string[] {
 
 describe('filtered delegates (createFilteredReader over a delegate)', () => {
   it('are a new delegate over the one given, whose filter sees the changes it makes', () => {
-    const delegate = new UpperCaseText(xml.createStreamReader('<a><b>keep</b><b>drop</b></a>'));
+    const delegate = new UpperCaseText(factory.createStreamReader('<a><b>keep</b><b>drop</b></a>'));
     const filtered = createFilteredReader(
       delegate,
       (r) => r.eventType() !== EventType.CHARACTERS || r.text() !== 'DROP'
@@ -30,7 +30,7 @@ describe('filtered delegates (createFilteredReader over a delegate)', () => {
   });
 
   it('take several filters, each reading through the one before', () => {
-    const delegate = new UpperCaseText(xml.createStreamReader('<a><b>keep</b><b>drop</b><b>skip</b></a>'));
+    const delegate = new UpperCaseText(factory.createStreamReader('<a><b>keep</b><b>drop</b><b>skip</b></a>'));
     const filtered = createFilteredReader(
       delegate,
       (r) => r.eventType() !== EventType.CHARACTERS || r.text() !== 'DROP',
@@ -40,7 +40,7 @@ describe('filtered delegates (createFilteredReader over a delegate)', () => {
   });
 
   it('pass on the end of the document and the need for input, whatever the filter says', () => {
-    const reader = createFilteredReader(new StreamReaderDelegate(xml.createAsyncStreamReader()), () => false);
+    const reader = createFilteredReader(new StreamReaderDelegate(factory.createAsyncStreamReader()), () => false);
     expect(reader.next()).toBe(EventType.NEED_INPUT);
     reader.feed(new TextEncoder().encode('<a>x</a>'));
     reader.endOfInput();

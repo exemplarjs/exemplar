@@ -1,5 +1,5 @@
 import type { ErrorCode } from '@/errors/codes';
-import { scanError } from '@/scan/scanner';
+import { scanError } from '@/tokenizer/scanner';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
 import { ErrorFactory } from '@/util/errors';
 
@@ -7,8 +7,8 @@ import { ErrorFactory } from '@/util/errors';
  * Hooks the other reading APIs (events, SAX, the tree builders, XInclude) use on the cursor. They are
  * symbol-keyed so they stay out of the public API; `@exemplarjs/xml/internal` exports them.
  */
-/** Sets the listener that hears where expanded entities start and end, as SAX's LexicalHandler does. */
-export const LISTEN_ENTITIES: unique symbol = Symbol('listenEntities');
+/** Sets the listener told where expanded entities start and end, as SAX's LexicalHandler does. */
+export const SET_ENTITY_LISTENER: unique symbol = Symbol('setEntityListener');
 /** What the DTD held, in order, for SAX's DeclHandler and LexicalHandler. */
 export const DTD_ITEMS: unique symbol = Symbol('dtdItems');
 /** Adds a filter that every event must pass. */
@@ -43,7 +43,7 @@ export interface EntityListener {
   endEntity(name: string): void;
 
   /** An external entity's encoding as detected and as declared, and its declared version, once its text declaration is read. */
-  readExternal?(name: string, inputEncoding?: string, xmlEncoding?: string, xmlVersion?: string): void;
+  externalEntity?(name: string, inputEncoding?: string, xmlEncoding?: string, xmlVersion?: string): void;
 }
 
 /** Whether a number can index an attribute or declaration: an integer from 0 that fits in 32 bits. */

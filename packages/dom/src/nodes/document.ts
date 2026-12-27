@@ -1,7 +1,7 @@
 import { localPartOf, prefixOf, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { DOMConfiguration, normalizeDocument } from '@/config';
 import { checkName, checkQualifiedName, fail, orNull } from '@/names';
-import { NodeType } from '@/node-type';
 import { Attr } from './attr.ts';
 import { CDATASection } from './cdata-section.ts';
 import { Comment } from './comment.ts';
@@ -16,10 +16,6 @@ import { ProcessingInstruction } from './processing-instruction.ts';
 import { Text } from './text.ts';
 import { copyBelow, following, isDeclaration, skipping } from './tree.ts';
 import { TypeInfo } from './type-info.ts';
-
-// Module-level constants, so V8 can inline them.
-const { ELEMENT_NODE, ATTRIBUTE_NODE, ENTITY_REFERENCE_NODE, ENTITY_NODE, DOCUMENT_NODE, DOCUMENT_TYPE_NODE } =
-  NodeType;
 
 /** A DTD attribute default, which removing the attribute brings back. */
 export interface AttributeDefault {
@@ -56,7 +52,7 @@ export class Document extends Node {
   }
 
   get nodeType(): number {
-    return DOCUMENT_NODE;
+    return NodeCode.DOCUMENT_NODE;
   }
 
   get nodeName(): string {
@@ -88,13 +84,13 @@ export class Document extends Node {
 
   get documentElement(): Element | null {
     for (let child = this.firstChild; child !== null; child = child._next)
-      if (child.nodeType === ELEMENT_NODE) return child as Element;
+      if (child.nodeType === NodeCode.ELEMENT_NODE) return child as Element;
     return null;
   }
 
   get doctype(): DocumentType | null {
     for (let child = this.firstChild; child !== null; child = child._next) {
-      if (child.nodeType === DOCUMENT_TYPE_NODE) return child as DocumentType;
+      if (child.nodeType === NodeCode.DOCUMENT_TYPE_NODE) return child as DocumentType;
     }
     return null;
   }
@@ -138,7 +134,7 @@ export class Document extends Node {
 
   /** Takes ownership of a document type created without a document as it is inserted (DOM Level 3). @internal */
   override _insert(child: Node, before: Node | null): void {
-    if (child.nodeType === DOCUMENT_TYPE_NODE && child._owner === null) {
+    if (child.nodeType === NodeCode.DOCUMENT_TYPE_NODE && child._owner === null) {
       const doctype = child as DocumentType;
       for (const node of [doctype, ...doctype._entities, ...doctype._notations]) node._owner = this;
     }
@@ -148,8 +144,8 @@ export class Document extends Node {
   /** The checks a document makes on its own children: one element, one document type. @internal */
   _checkDocumentChild(child: Node, kinds: readonly number[], replacing: Node | undefined): void {
     for (const kind of kinds) {
-      if (kind !== ELEMENT_NODE && kind !== DOCUMENT_TYPE_NODE) continue;
-      const element = kind === ELEMENT_NODE;
+      if (kind !== NodeCode.ELEMENT_NODE && kind !== NodeCode.DOCUMENT_TYPE_NODE) continue;
+      const element = kind === NodeCode.ELEMENT_NODE;
       const existing = element ? this.documentElement : this.doctype;
       const taken = existing !== null && existing !== replacing && existing !== child;
       if (taken || kinds.filter((other) => other === kind).length > 1) {
@@ -233,7 +229,7 @@ export class Document extends Node {
   getElementById(id: string): Element | null {
     for (let node = following(this, this); node !== null; node = following(node, this)) {
       if (
-        node.nodeType === ELEMENT_NODE &&
+        node.nodeType === NodeCode.ELEMENT_NODE &&
         (node as Element)._attributes.some((attr) => attr._isId && attr.value === id)
       ) {
         return node as Element;
@@ -275,7 +271,7 @@ export class Document extends Node {
   }
 
   importNode<T extends Node>(node: T, deep = false): T {
-    if (node.nodeType === DOCUMENT_NODE || node.nodeType === DOCUMENT_TYPE_NODE) {
+    if (node.nodeType === NodeCode.DOCUMENT_NODE || node.nodeType === NodeCode.DOCUMENT_TYPE_NODE) {
       fail('NotSupportedError', 'Documents and document types cannot be imported');
     }
     const copy = this._import(node, deep);
@@ -285,22 +281,22 @@ export class Document extends Node {
 
   /** A copy of a node owned by this document; attributes come out specified. @internal */
   _import(node: Node, deep: boolean): Node {
-    if (node.nodeType === ATTRIBUTE_NODE) {
+    if (node.nodeType === NodeCode.ATTRIBUTE_NODE) {
       const copy = node._clone(this, true) as Attr;
       copy._specified = true;
       return copy;
     }
     const copy = this._importAlone(node);
-    if (deep && node.nodeType !== ENTITY_REFERENCE_NODE)
+    if (deep && node.nodeType !== NodeCode.ENTITY_REFERENCE_NODE)
       copyBelow(node, copy, (descendant) => this._importAlone(descendant));
-    if (node.nodeType === ENTITY_NODE) copy._setReadonly(true);
+    if (node.nodeType === NodeCode.ENTITY_NODE) copy._setReadonly(true);
     return copy;
   }
 
   /** A writable copy of a node without its children; an entity reference takes this document's expansion. @internal */
   _importAlone(node: Node): Node {
-    if (node.nodeType === ENTITY_REFERENCE_NODE) return this._entityReference(node.nodeName);
-    const copy = node.nodeType === ELEMENT_NODE ? this.#importElement(node as Element) : node._shallow(this);
+    if (node.nodeType === NodeCode.ENTITY_REFERENCE_NODE) return this._entityReference(node.nodeName);
+    const copy = node.nodeType === NodeCode.ELEMENT_NODE ? this.#importElement(node as Element) : node._shallow(this);
     copy._readonly = false;
     return copy;
   }
@@ -335,13 +331,13 @@ export class Document extends Node {
   }
 
   adoptNode<T extends Node>(node: T): T | null {
-    if (node.nodeType === DOCUMENT_NODE || node.nodeType === DOCUMENT_TYPE_NODE) {
+    if (node.nodeType === NodeCode.DOCUMENT_NODE || node.nodeType === NodeCode.DOCUMENT_TYPE_NODE) {
       fail('NotSupportedError', 'Documents and document types cannot be adopted');
     }
     if (node._readonly) fail('NoModificationAllowedError', 'A read-only node cannot be adopted');
     if (isDeclaration(node)) fail('NotSupportedError', 'Entities and notations cannot be adopted');
     node.remove();
-    if (node.nodeType === ATTRIBUTE_NODE) {
+    if (node.nodeType === NodeCode.ATTRIBUTE_NODE) {
       const attr = node as unknown as Attr;
       attr._ownerElement?.removeAttributeNode(attr);
       attr._specified = true;
@@ -355,13 +351,13 @@ export class Document extends Node {
   _adopt(node: Node): void {
     for (let current: Node | null = node; current !== null;) {
       current._owner = this;
-      if (current.nodeType === ENTITY_REFERENCE_NODE) {
+      if (current.nodeType === NodeCode.ENTITY_REFERENCE_NODE) {
         this.#adoptReference(current);
         // Its new children are this document's already.
         current = skipping(current, node);
         continue;
       }
-      if (current.nodeType === ELEMENT_NODE) this.#adoptAttributes(current as Element);
+      if (current.nodeType === NodeCode.ELEMENT_NODE) this.#adoptAttributes(current as Element);
       current = following(current, node);
     }
   }
@@ -389,7 +385,7 @@ export class Document extends Node {
   }
 
   renameNode<T extends Node>(node: T, namespaceURI: string | null, qualifiedName: string): T {
-    if (node.nodeType !== ELEMENT_NODE && node.nodeType !== ATTRIBUTE_NODE) {
+    if (node.nodeType !== NodeCode.ELEMENT_NODE && node.nodeType !== NodeCode.ATTRIBUTE_NODE) {
       fail('NotSupportedError', 'Only elements and attributes can be renamed');
     }
     if (node._owner !== this) fail('WrongDocumentError', 'The node belongs to another document');
@@ -397,13 +393,13 @@ export class Document extends Node {
     const named = node as unknown as Attr | Element;
     const uri = orNull(namespaceURI);
     const [, localName] = checkQualifiedName(uri, qualifiedName);
-    const owner = node.nodeType === ATTRIBUTE_NODE ? (named as Attr)._ownerElement : null;
+    const owner = node.nodeType === NodeCode.ATTRIBUTE_NODE ? (named as Attr)._ownerElement : null;
     owner?.removeAttributeNode(named as Attr);
     named._name = qualifiedName;
     named._namespaceURI = uri;
     named._localName = localName;
     if (owner !== null) owner.setAttributeNodeNS(named as Attr);
-    if (node.nodeType === ELEMENT_NODE) this._applyDefaults(named as Element);
+    if (node.nodeType === NodeCode.ELEMENT_NODE) this._applyDefaults(named as Element);
     this._version++;
     node._notify(UserDataOperation.NODE_RENAMED, node);
     return node;
@@ -441,6 +437,6 @@ function defaultNamespace(element: Element, name: string): string | null {
 /** Collects the elements below a node that match, in document order. */
 function collect(root: Node, matches: (element: Element) => boolean, found: Element[]): void {
   for (let node = following(root, root); node !== null; node = following(node, root)) {
-    if (node.nodeType === ELEMENT_NODE && matches(node as Element)) found.push(node as Element);
+    if (node.nodeType === NodeCode.ELEMENT_NODE && matches(node as Element)) found.push(node as Element);
   }
 }

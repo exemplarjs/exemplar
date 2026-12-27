@@ -1,7 +1,6 @@
 import { verdict } from '@test/helpers/lexical';
-import { errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
-import { ScanError } from '@/scan/scanner';
 import {
   couldStartDeclaration,
   type Declaration,
@@ -10,6 +9,7 @@ import {
   DeclarationParser,
   startsWithDeclaration,
 } from '@/tokenizer/declaration';
+import { ScanError } from '@/tokenizer/scanner';
 
 /** Parses a declaration at the start of text: what it says and where it ends, or the error's code and index. */
 function parse(text: string, kind: DeclarationKind = 'xml'): (Declaration & { end: number }) | string {
@@ -159,7 +159,7 @@ describe('the XML declaration in documents', () => {
   });
 
   it('accepts any 1.x version, and single quotes', () => {
-    expect(parseEveryWay("<?xml version='1.7'?><a/>")).toBe('<a></a>');
+    expect(parseAllModes("<?xml version='1.7'?><a/>")).toBe('<a></a>');
   });
 
   it('requires a version (§2.8 [23])', () => {
@@ -171,7 +171,7 @@ describe('the XML declaration in documents', () => {
   });
 
   it('allows whitespace before ?> and before the root, which is not text', () => {
-    expect(parseEveryWay('<?xml version="1.0" encoding="UTF-8" ?>\n\t <root/>')).toBe('<root></root>');
+    expect(parseAllModes('<?xml version="1.0" encoding="UTF-8" ?>\n\t <root/>')).toBe('<root></root>');
   });
 
   it('rejects a no-break space in the declaration, which is not whitespace (§2.3 [3])', () => {
@@ -194,11 +194,11 @@ describe('the XML declaration in documents', () => {
   });
 
   it('takes a PI whose target only starts with xml as a PI', () => {
-    expect(parseEveryWay('<?xml-stylesheet href="a.xsl"?><r/>')).toBe('<?xml-stylesheet href="a.xsl"?><r></r>');
+    expect(parseAllModes('<?xml-stylesheet href="a.xsl"?><r/>')).toBe('<?xml-stylesheet href="a.xsl"?><r></r>');
   });
 
-  it('reads a declaration split anywhere, as with stax-xml after <?xml', () => {
-    expect(parseEveryWay('<?xml version="1.0"?><root a = "x"></root   >')).toBe('<root a="x"></root>');
+  it('reads a declaration split at any character', () => {
+    expect(parseAllModes('<?xml version="1.0"?><root a = "x"></root   >')).toBe('<root a="x"></root>');
   });
 
   it('switches to XML 1.1 rules only for version 1.1 (§2.8, XML 1.1 §4.3.4)', () => {

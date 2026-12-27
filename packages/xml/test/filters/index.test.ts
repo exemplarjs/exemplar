@@ -3,7 +3,7 @@ import * as filters from '@/filters/index';
 import { createDelegatedReader, createFilteredReader, StreamReaderDelegate } from '@/filters/index';
 import { EventType, type XMLEvent, XMLInputFactory } from '@/index';
 
-const xml = new XMLInputFactory();
+const factory = new XMLInputFactory();
 const DOCUMENT = '<a><!--c--><?p d?><b>t</b></a>';
 
 /** The event types a reader gives. */
@@ -27,7 +27,7 @@ describe('@exemplarjs/xml/filters', () => {
 describe('filtered readers (StAX StreamFilter)', () => {
   it('pass on only the events the filter accepts', () => {
     const reader = createFilteredReader(
-      xml.createStreamReader(DOCUMENT),
+      factory.createStreamReader(DOCUMENT),
       (r) => r.eventType() !== EventType.COMMENT && r.eventType() !== EventType.PROCESSING_INSTRUCTION
     );
     expect(types(reader)).toEqual([
@@ -40,14 +40,14 @@ describe('filtered readers (StAX StreamFilter)', () => {
   });
 
   it('are the reader they were given, the filter running inside its next()', () => {
-    const cursor = xml.createStreamReader(DOCUMENT);
+    const cursor = factory.createStreamReader(DOCUMENT);
     expect(createFilteredReader(cursor, () => true)).toBe(cursor);
   });
 
   it('combine filters, which read the cursor directly', () => {
     const names: string[] = [];
     const reader = createFilteredReader(
-      createFilteredReader(xml.createStreamReader(DOCUMENT), (r) => r.eventType() === EventType.START_ELEMENT),
+      createFilteredReader(factory.createStreamReader(DOCUMENT), (r) => r.eventType() === EventType.START_ELEMENT),
       (r) => r.localName() !== 'a'
     );
     for (let e = reader.next(); e !== EventType.END_DOCUMENT; e = reader.next()) names.push(reader.localName());
@@ -56,7 +56,7 @@ describe('filtered readers (StAX StreamFilter)', () => {
 
   it('take several filters, each seeing only what those before it accepted', () => {
     const seen: EventType[] = [];
-    const cursor = xml.createStreamReader(DOCUMENT);
+    const cursor = factory.createStreamReader(DOCUMENT);
     const reader = createFilteredReader(
       cursor,
       (r) => r.eventType() === EventType.START_ELEMENT,
@@ -75,7 +75,7 @@ describe('filtered readers (StAX StreamFilter)', () => {
 
   it('always pass END_DOCUMENT, without asking the filter', () => {
     const asked: EventType[] = [];
-    const reader = createFilteredReader(xml.createStreamReader('<a/>'), (r) => {
+    const reader = createFilteredReader(factory.createStreamReader('<a/>'), (r) => {
       asked.push(r.eventType());
       return false;
     });
@@ -85,14 +85,14 @@ describe('filtered readers (StAX StreamFilter)', () => {
 
   it('leave the accessors describing the event the filter accepted', () => {
     const reader = createFilteredReader(
-      xml.createStreamReader('<a x="1"><b y="2"/></a>'),
+      factory.createStreamReader('<a x="1"><b y="2"/></a>'),
       (r) => r.localName() === 'b'
     );
     expect([reader.next(), reader.name(), reader.attributeValue(0)]).toEqual([EventType.START_ELEMENT, 'b', '2']);
   });
 
   it('see the events of a filtered asynchronous reader as they come', async () => {
-    const reader = createFilteredReader(xml.createAsyncStreamReader(), (r) => r.eventType() !== EventType.COMMENT);
+    const reader = createFilteredReader(factory.createAsyncStreamReader(), (r) => r.eventType() !== EventType.COMMENT);
     reader.feed(new TextEncoder().encode('<a><!--c-->'));
     const seen: EventType[] = [];
     for (let e = reader.next(); e !== EventType.NEED_INPUT; e = reader.next()) seen.push(e);
@@ -105,7 +105,7 @@ describe('filtered readers (StAX StreamFilter)', () => {
 
 describe('filtered event readers (StAX EventFilter)', () => {
   it('filter event readers, always passing END_DOCUMENT', () => {
-    const reader = createFilteredReader(xml.createEventReader(DOCUMENT), (e) => e.type === EventType.START_ELEMENT);
+    const reader = createFilteredReader(factory.createEventReader(DOCUMENT), (e) => e.type === EventType.START_ELEMENT);
     expect([...reader].map((e) => e.type)).toEqual([
       EventType.START_ELEMENT,
       EventType.START_ELEMENT,
@@ -115,7 +115,7 @@ describe('filtered event readers (StAX EventFilter)', () => {
 
   it('take several event filters, in order', () => {
     const reader = createFilteredReader(
-      xml.createEventReader(DOCUMENT),
+      factory.createEventReader(DOCUMENT),
       (e) => e.type === EventType.START_ELEMENT,
       (e) => e.type === EventType.START_ELEMENT && e.name.localName === 'b'
     );
@@ -123,13 +123,13 @@ describe('filtered event readers (StAX EventFilter)', () => {
   });
 
   it('are the event reader they were given', () => {
-    const reader = xml.createEventReader(DOCUMENT);
+    const reader = factory.createEventReader(DOCUMENT);
     expect(createFilteredReader(reader, () => true)).toBe(reader);
   });
 
   it('filter asynchronous event readers', async () => {
     const reader = createFilteredReader(
-      xml.createAsyncEventReader(DOCUMENT),
+      factory.createAsyncEventReader(DOCUMENT),
       (e: XMLEvent) => e.type === EventType.CHARACTERS
     );
     const texts: string[] = [];
@@ -154,7 +154,7 @@ describe('delegated readers (createDelegatedReader)', () => {
   }
 
   it('stack delegates on a reader, each reading through the one before it', () => {
-    const cursor = xml.createStreamReader('<a>t</a>');
+    const cursor = factory.createStreamReader('<a>t</a>');
     const [first, second] = [new Marked('1'), new Marked('2')];
     const reader = createDelegatedReader(cursor, first, second);
     expect([reader, first.parent, second.parent]).toEqual([second, cursor, first]);
@@ -166,7 +166,7 @@ describe('delegated readers (createDelegatedReader)', () => {
   });
 
   it('stack on a delegate too, and a single delegate reads the reader itself', () => {
-    const below = new StreamReaderDelegate(xml.createStreamReader('<a>t</a>'));
+    const below = new StreamReaderDelegate(factory.createStreamReader('<a>t</a>'));
     const reader = createDelegatedReader(below, new Marked('!'));
     expect([reader.parent, reader.next(), reader.next(), reader.text()]).toEqual([
       below,

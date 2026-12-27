@@ -141,9 +141,9 @@ export function decoderRegistry(options: InputOptions = {}): DecoderRegistry {
   let registry: DecoderRegistry | undefined;
   const inner = xincludeProcessor();
   const catching: XIncludeProcessor = {
-    createReader(source, opened, resolved, decoders, input) {
+    createReader(source, inputSource, resolved, decoders, input) {
       registry = decoders;
-      return inner.createReader(source, opened, resolved, decoders, input);
+      return inner.createReader(source, inputSource, resolved, decoders, input);
     },
   };
   new XMLInputFactory({ ...options, xinclude: catching }).createStreamReader('<a/>');

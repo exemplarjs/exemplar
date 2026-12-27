@@ -1,3 +1,4 @@
+import { omitUndefined } from '@/util/objects';
 import type { ErrorCode } from './codes.ts';
 
 /** Where something is in a document or one of its external entities. */
@@ -30,8 +31,8 @@ export class XMLError extends Error {
 
   /** An error whose message is `CODE: description (systemId line:column)`. */
   constructor(code: ErrorCode, description: string, location: Location, entities: readonly string[] = []) {
-    const place = location.systemId === undefined ? '' : `${location.systemId} `;
-    super(`${code}: ${description} (${place}${location.line}:${location.column})`);
+    const systemIdPrefix = location.systemId === undefined ? '' : `${location.systemId} `;
+    super(`${code}: ${description} (${systemIdPrefix}${location.line}:${location.column})`);
     this.name = 'XMLError';
     this.description = description;
     this.code = code;
@@ -44,12 +45,8 @@ export class XMLError extends Error {
 
   /** The error's location. */
   get location(): Location {
-    return {
-      line: this.line,
-      column: this.column,
-      offset: this.offset,
-      ...(this.systemId !== undefined && { systemId: this.systemId }),
-    };
+    const { line, column, offset, systemId } = this;
+    return { line, column, offset, ...omitUndefined({ systemId }) };
   }
 }
 

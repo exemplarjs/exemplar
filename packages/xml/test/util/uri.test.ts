@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   escapeAndResolveURI,
-  resolveEscapedTargetURI,
+  escapeAndResolveTargetURI,
   escapeURI,
   hasScheme,
   isURIReference,
@@ -124,11 +124,11 @@ describe('protocolOf', () => {
   });
 });
 
-describe('resolveTargetURI and resolveEscapedTargetURI', () => {
+describe('resolveTargetURI and escapeAndResolveTargetURI', () => {
   it('resolve a reference, or give it as written when it cannot be made absolute', () => {
     expect(resolveTargetURI('b', 'http://example.com/a')).toBe('http://example.com/b');
     expect(resolveTargetURI('b', undefined)).toBe('b');
-    expect(resolveEscapedTargetURI('b c', 'http://example.com/a')).toBe('http://example.com/b%20c');
-    expect(resolveEscapedTargetURI('b c', undefined)).toBe('b c');
+    expect(escapeAndResolveTargetURI('b c', 'http://example.com/a')).toBe('http://example.com/b%20c');
+    expect(escapeAndResolveTargetURI('b c', undefined)).toBe('b c');
   });
 });

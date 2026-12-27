@@ -1,17 +1,17 @@
-import * as events from '@exemplarjs/xml';
-import type { AttributeDeclaration, EntityDeclaration, NotationDeclaration } from '@exemplarjs/xml';
+import type { AttributeDeclaration, EntityDeclaration, EventType, NotationDeclaration } from '@exemplarjs/xml';
 import {
   cursorOf,
-  declarationName,
+  xmlnsAttributeName,
   declaredPrefixOf,
   DTD_ITEMS,
   type EntityListener,
   ErrorFactory,
   INCLUDED_DECLARATIONS,
-  LISTEN_ENTITIES,
+  SET_ENTITY_LISTENER,
   type StreamReader,
   XMLNS_NAMESPACE,
 } from '@exemplarjs/xml/internal';
+import { EventCode, NodeCode } from '@exemplarjs/xml/internal/constants';
 import {
   Attr,
   CDATASection,
@@ -23,31 +23,12 @@ import {
   EntityReference,
   NO_ATTRIBUTES,
   type Node,
-  NodeType,
   Notation,
   ProcessingInstruction,
   setEntityBase,
   Text,
   TypeInfo,
-} from './nodes/index.ts';
-
-type EventType = events.EventType;
-
-// Module-level constants, so V8 can inline them; an imported binding is read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  END_DOCUMENT,
-  ENTITY_REFERENCE,
-  DTD,
-  CDATA,
-} = events.EventType;
-const { ENTITY_REFERENCE_NODE, TEXT_NODE } = NodeType;
+} from '@/nodes';
 
 /** The map a key holds in a map of maps, added when missing. */
 function entry<K, V>(maps: Map<string, Map<K, V>>, key: string): Map<K, V> {
@@ -100,30 +81,30 @@ export class TreeBuilder implements EntityListener {
     this.document = document;
     this.#options = options;
     this.#current = document;
-    cursorOf(reader)[LISTEN_ENTITIES](this);
+    cursorOf(reader)[SET_ENTITY_LISTENER](this);
   }
 
   /** Adds what one event reports; returns true at the end of the document. */
   add(type: EventType): boolean {
     switch (type) {
-      case START_ELEMENT: {
+      case EventCode.START_ELEMENT: {
         this.#startElement();
         break;
       }
-      case END_ELEMENT: {
+      case EventCode.END_ELEMENT: {
         this.#current = this.#current._parent as Node;
         break;
       }
-      case CHARACTERS: {
+      case EventCode.CHARACTERS: {
         this.#characters('content');
         break;
       }
       // The reader reports whitespace in the element content the DTD declares as SPACE.
-      case SPACE: {
+      case EventCode.SPACE: {
         this.#characters('ignorable');
         break;
       }
-      case CDATA: {
+      case EventCode.CDATA: {
         if (this.#options.coalescing) this.#characters('content');
         else this.#current._append(new CDATASection(this.document, this.reader.text()));
         break;
@@ -139,27 +120,27 @@ export class TreeBuilder implements EntityListener {
   #otherEvent(type: EventType): boolean {
     const reader = this.reader;
     switch (type) {
-      case COMMENT: {
+      case EventCode.COMMENT: {
         if (!this.#options.ignoringComments) this.#current._append(new Comment(this.document, reader.text()));
         break;
       }
-      case PROCESSING_INSTRUCTION: {
+      case EventCode.PROCESSING_INSTRUCTION: {
         this.#current._append(new ProcessingInstruction(this.document, reader.piTarget(), reader.piData()));
         break;
       }
-      case ENTITY_REFERENCE: {
+      case EventCode.ENTITY_REFERENCE: {
         this.#current._append(entityReference(this.document, reader.name()));
         break;
       }
-      case START_DOCUMENT: {
+      case EventCode.START_DOCUMENT: {
         this.#startDocument();
         break;
       }
-      case DTD: {
+      case EventCode.DTD: {
         this.#dtd();
         break;
       }
-      case END_DOCUMENT: {
+      case EventCode.END_DOCUMENT: {
         this.#addIncluded();
         this.document._changed();
         return true;
@@ -263,7 +244,7 @@ export class TreeBuilder implements EntityListener {
     const declared = this.#declared.size === 0 ? undefined : this.#declared.get(name);
     for (let i = 0; i < declarations; i++) attributes[i] = this.#declaration(element, i);
     for (let i = declarations; i < count; i++) attributes[i] = this.#attribute(element, i - declarations, declared);
-    if (this.#current.nodeType === ENTITY_REFERENCE_NODE) this.#entityBase(element);
+    if (this.#current.nodeType === NodeCode.ENTITY_REFERENCE_NODE) this.#entityBase(element);
     this.#current._append(element);
     this.#current = element;
   }
@@ -307,7 +288,7 @@ export class TreeBuilder implements EntityListener {
   }
 
   /** Declares bindings on the element just added, as an element built on its own inherits them from its ancestors. */
-  inherit(bindings: ReadonlyMap<string, string>): void {
+  inheritNamespaces(bindings: ReadonlyMap<string, string>): void {
     const element = this.#current as Element;
     for (const [prefix, uri] of bindings) element.setAttributeNodeNS(xmlnsAttribute(this.document, prefix, uri));
   }
@@ -316,7 +297,7 @@ export class TreeBuilder implements EntityListener {
   #entityBase(element: Element): void {
     for (
       let ancestor: Node | null = this.#current;
-      ancestor?.nodeType === ENTITY_REFERENCE_NODE;
+      ancestor?.nodeType === NodeCode.ENTITY_REFERENCE_NODE;
       ancestor = ancestor._parent
     ) {
       if (this.#entities.get(ancestor.nodeName)?.systemId === undefined) continue;
@@ -348,7 +329,7 @@ export class TreeBuilder implements EntityListener {
     if (this.#current === this.document) return;
     const text = this.reader.text();
     const last = this.#current._last;
-    if (last?.nodeType === TEXT_NODE) {
+    if (last?.nodeType === NodeCode.TEXT_NODE) {
       (last as Text)._data += text;
       // Whitespace joined by other text is no longer element-content whitespace.
       if (!ignorable) (last as Text)._ignorable = false;
@@ -360,7 +341,7 @@ export class TreeBuilder implements EntityListener {
   }
 
   /** Records the encodings and version an external entity was first read with. */
-  readExternal(name: string, inputEncoding?: string, xmlEncoding?: string, xmlVersion?: string): void {
+  externalEntity(name: string, inputEncoding?: string, xmlEncoding?: string, xmlVersion?: string): void {
     const entity = this.#entityNode(name);
     if (entity?._inputEncoding !== null) return;
     entity._inputEncoding = inputEncoding?.toUpperCase() ?? null;
@@ -379,7 +360,7 @@ export class TreeBuilder implements EntityListener {
   /** Ends an entity reference: the entity node takes a copy of its first expansion, and the reference stays or gives way to it. */
   endEntity(name: string): void {
     const node = this.#current;
-    if (node.nodeType !== ENTITY_REFERENCE_NODE || node.nodeName !== name) return;
+    if (node.nodeType !== NodeCode.ENTITY_REFERENCE_NODE || node.nodeName !== name) return;
     this.#fillEntity(name, node);
     const parent = node._parent as Node;
     this.#current = parent;
@@ -405,7 +386,7 @@ export class TreeBuilder implements EntityListener {
 /** An `xmlns` attribute declaring a prefix, `''` for the default namespace. */
 export function xmlnsAttribute(document: Document, prefix: string, uri: string): Attr {
   const localName = prefix === '' ? 'xmlns' : prefix;
-  const attr = new Attr(document, declarationName(prefix), XMLNS_NAMESPACE, localName);
+  const attr = new Attr(document, xmlnsAttributeName(prefix), XMLNS_NAMESPACE, localName);
   attr._setParsed(uri, true);
   return attr;
 }
@@ -465,7 +446,8 @@ function replaceWithChildren(parent: Node, reference: Node): void {
   for (let child = reference._first; child !== null;) {
     const next = child._next;
     const last = parent._last;
-    if (last?.nodeType === TEXT_NODE && child.nodeType === TEXT_NODE) joinText(last as Text, child as Text);
+    if (last?.nodeType === NodeCode.TEXT_NODE && child.nodeType === NodeCode.TEXT_NODE)
+      joinText(last as Text, child as Text);
     else parent._append(child);
     child = next;
   }

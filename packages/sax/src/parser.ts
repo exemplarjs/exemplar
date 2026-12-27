@@ -4,7 +4,7 @@ import {
   type DtdItem,
   type EntityDeclaration,
   type ErrorHandler,
-  EventType,
+  type EventType,
   type Source,
   type SourceObject,
   type StreamReader as PublicStreamReader,
@@ -15,36 +15,21 @@ import type { StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import {
   CREATE_READER,
   cursorOf,
-  declareEntity,
+  reportEntity,
   DTD_ITEMS,
   INCLUDED_DECLARATIONS,
   isReader,
-  LISTEN_ENTITIES,
+  SET_ENTITY_LISTENER,
   READER_OPTIONS,
   ReaderInput,
   type ResolvedOptions,
   resolveTargetURI,
   StreamReader,
 } from '@exemplarjs/xml/internal';
+import { EventCode } from '@exemplarjs/xml/internal/constants';
 import { NoXmlnsURIAttributes, ReaderAttributes } from './attributes.ts';
 import { XMLFilterImpl } from './filter.ts';
 import type { Locator, SAXHandler } from './handler.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  CHARACTERS,
-  CDATA,
-  COMMENT,
-  PROCESSING_INSTRUCTION,
-  ENTITY_REFERENCE,
-  SPACE,
-  START_DOCUMENT,
-  DTD,
-  END_DOCUMENT,
-  NEED_INPUT,
-} = EventType;
 
 /** SAX hears of entity boundaries through startEntity and endEntity, not as events. */
 const READER_OVERRIDES = { reportEntityBoundaries: false } as const;
@@ -121,20 +106,20 @@ export class SAXParser {
     const reader = this.#reader(source, handler, true, reporting);
     const dispatcher = this.#dispatcher(reader, handler, this.factory.options, source, reporting);
     for (let type = dispatcher.reader.eventType(); ; type = dispatcher.reader.next()) {
-      if (type === NEED_INPUT) await dispatcher.reader.fill();
+      if (type === EventCode.NEED_INPUT) await dispatcher.reader.fill();
       else if (dispatcher.dispatch(type)) return;
     }
   }
 
   /** Reads a reader from where it stands. */
   #parseReader(reader: StreamReader, handler: SAXHandler): void {
-    const input = new ReaderInput(reader, { consumer: 'SAXParser.parse', mode: 'sync' });
+    const input = new ReaderInput(reader, { method: 'SAXParser.parse', mode: 'sync' });
     input.read(new InheritingDispatch(input, this.#readerDispatcher(reader, handler), handler));
   }
 
   /** Reads a reader from where it stands, awaiting input as it arrives. */
   async #parseReaderAsync(reader: StreamReader, handler: SAXHandler): Promise<void> {
-    const input = new ReaderInput(reader, { consumer: 'SAXParser.parseAsync', mode: 'async' });
+    const input = new ReaderInput(reader, { method: 'SAXParser.parseAsync', mode: 'async' });
     await input.readAsync(new InheritingDispatch(input, this.#readerDispatcher(reader, handler), handler));
   }
 
@@ -177,7 +162,7 @@ export class SAXParser {
   /** Has the reader tell the handler where expanded entities start and end, if it wants to hear. */
   #listen(reader: StreamReader, handler: SAXHandler): void {
     if (handler.startEntity !== undefined || handler.endEntity !== undefined) {
-      cursorOf(reader)[LISTEN_ENTITIES]({
+      cursorOf(reader)[SET_ENTITY_LISTENER]({
         startEntity: (name) => handler.startEntity?.(name),
         endEntity: (name) => handler.endEntity?.(name),
       });
@@ -203,12 +188,13 @@ class InheritingDispatch {
   /** Calls the handler for one event; returns true at the end of the input. */
   add(type: EventType): boolean {
     const handler = this.#handler;
-    const { depth, inherited } = this.#input;
-    if (type === START_ELEMENT && depth === 1) {
-      for (const [prefix, uri] of inherited) handler.startPrefixMapping?.(prefix, uri);
+    const { depth, inheritedNamespaces } = this.#input;
+    if (type === EventCode.START_ELEMENT && depth === 1) {
+      for (const [prefix, uri] of inheritedNamespaces) handler.startPrefixMapping?.(prefix, uri);
     }
     const ended = this.#dispatcher.dispatch(type);
-    if (type === END_ELEMENT && depth === 0) for (const prefix of inherited.keys()) handler.endPrefixMapping?.(prefix);
+    if (type === EventCode.END_ELEMENT && depth === 0)
+      for (const prefix of inheritedNamespaces.keys()) handler.endPrefixMapping?.(prefix);
     return ended;
   }
 }
@@ -341,38 +327,38 @@ class ReaderDispatcher {
     const handler = this.#handler;
     const reader = this.reader;
     switch (type) {
-      case START_ELEMENT: {
+      case EventCode.START_ELEMENT: {
         if (this.#including) this.#reportIncluded();
         this.#startElement();
         break;
       }
-      case END_ELEMENT: {
+      case EventCode.END_ELEMENT: {
         this.#endElement();
         break;
       }
-      case CHARACTERS: {
+      case EventCode.CHARACTERS: {
         if (handler.characters !== undefined) handler.characters(reader.text());
         break;
       }
-      case CDATA: {
+      case EventCode.CDATA: {
         handler.startCDATA?.();
         if (handler.characters !== undefined) handler.characters(reader.text());
         handler.endCDATA?.();
         break;
       }
-      case COMMENT: {
+      case EventCode.COMMENT: {
         if (handler.comment !== undefined) handler.comment(reader.text());
         break;
       }
-      case PROCESSING_INSTRUCTION: {
+      case EventCode.PROCESSING_INSTRUCTION: {
         handler.processingInstruction?.(reader.piTarget(), reader.piData());
         break;
       }
-      case ENTITY_REFERENCE: {
+      case EventCode.ENTITY_REFERENCE: {
         handler.skippedEntity?.(reader.name());
         break;
       }
-      case SPACE: {
+      case EventCode.SPACE: {
         // Inside the root, SPACE is whitespace in the element content the DTD declares.
         if (this.#depth > 0) handler.ignorableWhitespace?.(reader.text());
         break;
@@ -387,15 +373,15 @@ class ReaderDispatcher {
   /** Calls the handler for the events that come once: the start and end of the document, and the DTD; true at the end. */
   #dispatchDocumentEvent(type: EventType): boolean {
     const handler = this.#handler;
-    if (type === START_DOCUMENT) {
+    if (type === EventCode.START_DOCUMENT) {
       handler.setDocumentLocator?.(this.#locator);
       handler.startDocument?.();
-    } else if (type === DTD) {
+    } else if (type === EventCode.DTD) {
       const doctype = this.reader.doctype();
       handler.startDTD?.(doctype.name, doctype.publicId, doctype.systemId);
       for (const item of cursorOf(this.reader)[DTD_ITEMS]()) this.#dtdItem(item);
       handler.endDTD?.();
-    } else if (type === END_DOCUMENT) {
+    } else if (type === EventCode.END_DOCUMENT) {
       handler.endDocument?.();
       return true;
     }
@@ -522,7 +508,7 @@ class ReaderDispatcher {
   #entityDeclaration(entity: EntityDeclaration): void {
     const name = entity.isParameterEntity ? `%${entity.name}` : entity.name;
     const systemId = entity.value === undefined ? this.#resolvedSystemId(entity.systemId ?? '', entity.baseURI) : '';
-    declareEntity(this.#handler, name, entity, systemId);
+    reportEntity(this.#handler, name, entity, systemId);
   }
 }
 

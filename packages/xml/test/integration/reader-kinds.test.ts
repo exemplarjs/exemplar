@@ -23,7 +23,7 @@ const FILTER_PLACEMENTS = createFilterPlacements<StreamReader, StreamReaderDeleg
 );
 
 /** The error a reader gives for CUT_SHORT. */
-const CUT = expect.objectContaining({ code: ErrorCode.WF_UNEXPECTED_END, line: 1, column: 22 }) as unknown;
+const CUT_SHORT_ERROR = expect.objectContaining({ code: ErrorCode.WF_UNEXPECTED_END, line: 1, column: 22 }) as unknown;
 
 const factory = new XMLInputFactory();
 
@@ -45,15 +45,15 @@ function throughEvents(reader: AnyReader): string {
   return [...factory.createEventReader(reader)].map((event) => writeEvent(event)).join('');
 }
 
-describe.each(DROPPING)('a reader behind a filter that drops %s', (_dropped, filter, xml, reads) => {
+describe.each(DROPPING)('a reader behind a filter that drops %s', (_dropped, filter, xml, expectedXml) => {
   it.each(FILTER_PLACEMENTS)('on %s, reads through the cursor as the document without them', (_placement, place) => {
-    const expected = throughCursor(factory.createStreamReader(reads));
+    const expected = throughCursor(factory.createStreamReader(expectedXml));
     const reader = place(factory.createStreamReader(xml), filter());
     expect(throughCursor(reader)).toBe(expected);
   });
 
   it.each(FILTER_PLACEMENTS)('on %s, gives the events of the document without them', (_placement, place) => {
-    const expected = canonicalOf(factory.createStreamReader(reads));
+    const expected = canonicalOf(factory.createStreamReader(expectedXml));
     const reader = place(factory.createStreamReader(xml), filter());
     expect(throughEvents(reader)).toBe(expected);
   });
@@ -75,7 +75,7 @@ describe.each(DROPPING)('a reader behind a filter that drops %s', (_dropped, fil
         }
         return out;
       };
-      const expected = children(factory.createStreamReader(reads));
+      const expected = children(factory.createStreamReader(expectedXml));
       const reader = place(factory.createStreamReader(xml), filter());
       expect(children(reader)).toEqual(expected);
     }
@@ -87,8 +87,8 @@ describe.each(UNBALANCING)('a reader behind a filter that drops %s', (_dropped, 
     'on %s, gives events whose end tags are named as the cursor names them',
     (_placement, place) => {
       const events = factory.createEventReader(place(factory.createStreamReader(xml), filter()));
-      const again = place(factory.createStreamReader(xml), filter());
-      expect(eventTagsOf(events)).toEqual(tagsOf(again));
+      const cursor = place(factory.createStreamReader(xml), filter());
+      expect(eventTagsOf(events)).toEqual(tagsOf(cursor));
     }
   );
 });
@@ -101,7 +101,7 @@ describe.each([
     'behind a filter on %s, fails with the reader’s error, where the document ends',
     (_placement, place) => {
       const [, filter] = DROPPING[0] as (typeof DROPPING)[number];
-      expect(() => read(place(factory.createStreamReader(CUT_SHORT), filter()))).toThrow(CUT);
+      expect(() => read(place(factory.createStreamReader(CUT_SHORT), filter()))).toThrow(CUT_SHORT_ERROR);
     }
   );
 });

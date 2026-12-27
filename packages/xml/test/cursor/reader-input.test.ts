@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { LISTEN_ENTITIES } from '@/cursor/internal';
+import { SET_ENTITY_LISTENER } from '@/cursor/internal';
 import { ReaderInput } from '@/cursor/reader-input';
 import type { StreamReader as Cursor } from '@/cursor/stream-reader';
 import { createFilteredReader, type StreamFilter, StreamReaderDelegate } from '@/filters/index';
 import { InvalidArgumentError } from '@/index';
 import { EventType, type InputOptions, type StreamReader, XMLInputFactory } from '@/index';
 
-const SYNC = { consumer: 'test', mode: 'sync' } as const;
-const ASYNC = { consumer: 'test', mode: 'async' } as const;
+const SYNC = { method: 'test', mode: 'sync' } as const;
+const ASYNC = { method: 'test', mode: 'async' } as const;
 
 /** A cursor over a document. */
 function cursorOver(xml: string, options: InputOptions = {}): StreamReader {
@@ -71,20 +71,20 @@ describe('ReaderInput', () => {
     const input = new ReaderInput(reader as unknown as Cursor, SYNC);
     input.first();
     expect(input.isElement).toBe(true);
-    expect([...input.inherited]).toEqual([['', 'urn:d']]);
+    expect([...input.inheritedNamespaces]).toEqual([['', 'urn:d']]);
     expect([input.next(), input.depth]).toEqual([EventType.START_ELEMENT, 1]);
   });
 
   it('gives a whole document, and an element read with namespaces off, no namespaces to declare', () => {
     const whole = new ReaderInput(cursorOver('<a xmlns:p="urn:p"/>') as unknown as Cursor, SYNC);
     whole.first();
-    expect([whole.isElement, whole.inherited.size]).toEqual([false, 0]);
+    expect([whole.isElement, whole.inheritedNamespaces.size]).toEqual([false, 0]);
     const reader = cursorOver('<a xmlns:p="urn:p"><b/></a>', { namespaceAware: false });
     reader.nextTag();
     reader.nextTag();
     const element = new ReaderInput(reader as unknown as Cursor, SYNC);
     element.first();
-    expect(element.inherited.size).toBe(0);
+    expect(element.inheritedNamespaces.size).toBe(0);
   });
 
   it('settles where an asynchronous reader starts once it has input, from the document or an element', async () => {
@@ -112,7 +112,7 @@ describe('ReaderInput', () => {
     ]);
   });
 
-  it('settles on a fed reader whose start is an element', () => {
+  it('reads an element from a fed reader already at its start tag', () => {
     const fed = new XMLInputFactory().createAsyncStreamReader();
     fed.feed(new TextEncoder().encode('<a><b/></a>'));
     fed.endOfInput();
@@ -161,9 +161,9 @@ describe('ReaderInput', () => {
     ],
     ['text outside the root', '<a>t<b/></a>', 'a', 'WF_CONTENT_OUTSIDE_ROOT', 'Text outside the root element'],
     ['no root', '<a/>', 'a', 'WF_EMPTY_DOCUMENT', 'No root element'],
-  ])('fails on %s', (_case, xml, dropped, code, message) => {
+  ])('fails on %s', (fault, xml, dropped, code, message) => {
     const filter: StreamFilter =
-      _case === 'no root'
+      fault === 'no root'
         ? (r) => r.eventType() !== EventType.START_ELEMENT && r.eventType() !== EventType.END_ELEMENT
         : dropStartTags(dropped);
     const reader = createFilteredReader(cursorOver(xml), filter);
@@ -237,9 +237,9 @@ describe('ReaderInput', () => {
 describe('ReaderInput: the options a consumer needs', () => {
   it('passes a reader with the options asked for, and names the first it lacks', () => {
     const reader = cursorOver('<a/>', { coalescing: true }) as unknown as Cursor;
-    const needs = { consumer: 'Builder', mode: 'sync', needs: { coalescing: true, namespaceAware: true } } as const;
-    expect(() => new ReaderInput(reader, needs)).not.toThrow();
-    expect(() => new ReaderInput(reader, { ...SYNC, consumer: 'Builder', needs: { coalescing: false } })).toThrow(
+    const options = { method: 'Builder', mode: 'sync', needs: { coalescing: true, namespaceAware: true } } as const;
+    expect(() => new ReaderInput(reader, options)).not.toThrow();
+    expect(() => new ReaderInput(reader, { ...SYNC, method: 'Builder', needs: { coalescing: false } })).toThrow(
       new InvalidArgumentError('Builder needs a reader with coalescing: false')
     );
   });
@@ -247,8 +247,8 @@ describe('ReaderInput: the options a consumer needs', () => {
 
 describe('ReaderInput.read', () => {
   /** A consumer that records each event and the bindings it is given; it ends at END_DOCUMENT. */
-  function recording(): {
-    consumer: { add(type: EventType): boolean; inherit(b: ReadonlyMap<string, string>): void };
+  function recorder(): {
+    consumer: { add(type: EventType): boolean; inheritNamespaces(b: ReadonlyMap<string, string>): void };
     seen: string[];
   } {
     const seen: string[] = [];
@@ -259,7 +259,7 @@ describe('ReaderInput.read', () => {
           seen.push(String(type));
           return type === EventType.END_DOCUMENT;
         },
-        inherit: (bindings) => void seen.push(`inherit ${[...bindings.keys()].join(',')}`),
+        inheritNamespaces: (bindings) => void seen.push(`inherit ${[...bindings.keys()].join(',')}`),
       },
     };
   }
@@ -268,14 +268,14 @@ describe('ReaderInput.read', () => {
     const reader = cursorOver('<a xmlns:p="urn:p"><b/></a>');
     reader.nextTag();
     reader.nextTag();
-    const { consumer, seen } = recording();
+    const { consumer, seen } = recorder();
     new ReaderInput(reader as unknown as Cursor, SYNC).read(consumer);
     expect(seen).toEqual(['7', '1', 'inherit p', '2', '8']);
   });
 
   it('awaits input as it is needed', async () => {
     const reader = new XMLInputFactory().createAsyncStreamReader(new TextEncoder().encode('<a/>'));
-    const { consumer, seen } = recording();
+    const { consumer, seen } = recorder();
     await new ReaderInput(reader as unknown as Cursor, ASYNC).readAsync(consumer);
     expect(seen).toEqual(['7', '1', 'inherit ', '2', '8']);
   });
@@ -286,7 +286,7 @@ describe('ReaderInput.read', () => {
       yield new TextEncoder().encode('</a>');
     }
     const reader = new XMLInputFactory().createAsyncStreamReader(pieces());
-    const { consumer, seen } = recording();
+    const { consumer, seen } = recorder();
     const drain = (): Promise<void> => {
       seen.push('drain');
       return Promise.resolve();
@@ -298,16 +298,16 @@ describe('ReaderInput.read', () => {
 
   it('stops the reader telling of entities once read, even when reading fails', () => {
     const reader = cursorOver('<!DOCTYPE a [<!ENTITY e "x">]><a><b>&e;</b>&e;</a>') as unknown as Cursor;
-    const heard: string[] = [];
-    reader[LISTEN_ENTITIES]({ startEntity: (name) => heard.push(name), endEntity: () => undefined });
+    const calls: string[] = [];
+    reader[SET_ENTITY_LISTENER]({ startEntity: (name) => calls.push(name), endEntity: () => undefined });
     const failing = {
       add: (): boolean => {
         throw new Error('stop');
       },
-      inherit: () => undefined,
+      inheritNamespaces: () => undefined,
     };
     expect(() => new ReaderInput(reader, SYNC).read(failing)).toThrow('stop');
     while (reader.next() !== EventType.END_DOCUMENT);
-    expect(heard).toEqual([]);
+    expect(calls).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { isAtomicValue, isNode, type XdmItem, type XdmValue, XS } from '@exemplarjs/xdm';
 import { sameKeyOf } from '@exemplarjs/xdm/internal';
-import { abandon } from '@exemplarjs/xml/internal';
+import { ignoreRejection } from '@exemplarjs/xml/internal';
 import {
   after,
   type Awaitable,
@@ -28,7 +28,7 @@ export function forEachIndex(count: number, step: (index: number) => Awaitable<v
 /** A value needed at once; PROMISE_NOT_AWAITED for a promise, which is silenced. */
 export function requireSynchronous<Value>(value: Awaitable<Value>): Value {
   if (!(value instanceof Promise)) return value;
-  abandon(value);
+  ignoreRejection(value);
   return dynamicError(
     ExemplarErrorCode.PROMISE_NOT_AWAITED,
     'This value is needed synchronously, so a promise cannot be awaited'

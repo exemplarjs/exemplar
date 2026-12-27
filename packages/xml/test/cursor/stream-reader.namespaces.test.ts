@@ -1,4 +1,4 @@
-import { errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { EventType, type InputOptions, XMLInputFactory } from '@/index';
 
@@ -7,7 +7,7 @@ const XMLNS = 'http://www.w3.org/2000/xmlns/';
 
 /** Each start tag as `{uri}local` followed by its attributes the same way, every way the document can be read. */
 function expanded(xml: string, options: InputOptions = {}): string[] {
-  parseEveryWay(xml, options);
+  parseAllModes(xml, options);
   const r = reader(xml, options);
   const out: string[] = [];
   for (let e = r.next(); e !== EventType.END_DOCUMENT; e = r.next()) {
@@ -133,13 +133,19 @@ describe('namespace scope through the cursor (Namespaces §6)', () => {
     expect(errorOf('<?xml version="1.1"?><r xmlns:p="u"><s xmlns:p=""><p:x/></s></r>').code).toBe('NS_UNBOUND_PREFIX');
   });
 
+  it("lets an entity's text undeclare a prefix in XML 1.1 alone (Namespaces 1.1 §5)", () => {
+    const xml = `<!DOCTYPE r [<!ENTITY e "<s xmlns:p=''/>">]><r xmlns:p="u">&e;<p:x/></r>`;
+    expect(expanded(`<?xml version="1.1"?>${xml}`)).toEqual(['{}r', '{}s', '{u}x']);
+    expect(errorOf(xml).code).toBe('NS_UNDECLARED_PREFIX');
+  });
+
   it('uses the normalized attribute value as the namespace name', () => {
     expect(expanded('<r xmlns:p="a&amp;b"><p:x/></r>')).toEqual(['{}r', '{a&b}x']);
     expect(expanded('<!DOCTYPE r [<!ENTITY u "x">]><r xmlns:p="urn:&u;"><p:a/></r>')).toEqual(['{}r', '{urn:x}a']);
   });
 
-  it('reads thousands of nested scopes in linear time', () => {
-    const depth = 3000;
+  it('reads many nested scopes in linear time', () => {
+    const depth = 100_000;
     const open = Array.from({ length: depth }, (_, i) => `<p${i}:e xmlns:p${i}="urn:${i}">`).join('');
     const close = Array.from({ length: depth }, (_, i) => `</p${depth - 1 - i}:e>`).join('');
     const r = reader(`${open}${close}`, { limits: { elementDepth: depth } });
@@ -222,11 +228,11 @@ describe('namespace declarations through the cursor', () => {
 
   it('accepts what only namespaces forbid when namespaceAware is off', () => {
     const off = { namespaceAware: false };
-    expect(parseEveryWay('<r xmlns:x="u" xmlns:y="u"><c x:a="" y:a=""/></r>', off)).toBe(
+    expect(parseAllModes('<r xmlns:x="u" xmlns:y="u"><c x:a="" y:a=""/></r>', off)).toBe(
       '<r xmlns:x="u" xmlns:y="u"><c x:a="" y:a=""></c></r>'
     );
-    expect(parseEveryWay('<_a><:b></:b><?a:b?></_a>', off)).toBe('<_a><:b></:b><?a:b ?></_a>');
-    expect(parseEveryWay('<!DOCTYPE r [<!ENTITY a:b "x">]><r>&a:b;</r>', off)).toBe('<r>x</r>');
+    expect(parseAllModes('<_a><:b></:b><?a:b?></_a>', off)).toBe('<_a><:b></:b><?a:b ?></_a>');
+    expect(parseAllModes('<!DOCTYPE r [<!ENTITY a:b "x">]><r>&a:b;</r>', off)).toBe('<r>x</r>');
   });
 });
 
@@ -295,12 +301,12 @@ describe('attributes with the same expanded name (NSC: Attributes Unique)', () =
       const attributes = Array.from({ length: 15 + n }, (_, i) => ` p:a${i}="1" a${i}="2"`).join('');
       return `<e${attributes}/>`;
     });
-    expect(() => parseEveryWay(`<r xmlns:p="u">${elements.join('')}</r>`)).not.toThrow();
+    expect(() => parseAllModes(`<r xmlns:p="u">${elements.join('')}</r>`)).not.toThrow();
   });
 
   it('accepts names whose hashes collide', () => {
     const attributes = Array.from({ length: 20 }, (_, i) => ` x${i}="1"`).join('');
-    expect(() => parseEveryWay(`<r${attributes} aahorqvqp="1" aupstazkt="2"/>`)).not.toThrow();
+    expect(() => parseAllModes(`<r${attributes} aahorqvqp="1" aupstazkt="2"/>`)).not.toThrow();
   });
 
   it('accepts the same local name in no namespace and in a namespace', () => {
@@ -341,7 +347,7 @@ describe('declarations checked in start tags read from spans (Namespaces §3)', 
   it.each([[`<r xmlns:xml="${XML}"/>`], ['<r xmlns:xm="u" xmlns:xmlx="v" xmlns:x="w"/>'], ['<r xmlns:p="u&#x20;"/>']])(
     'accepts %s',
     (xml) => {
-      expect(() => parseEveryWay(xml)).not.toThrow();
+      expect(() => parseAllModes(xml)).not.toThrow();
     }
   );
 

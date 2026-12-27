@@ -227,6 +227,16 @@ describe('the validation context', () => {
     ]);
   });
 
+  it('lists an xml:id as an ID, its value normalized', () => {
+    const { validator, context } = recorder();
+    const xml = '<!DOCTYPE a [<!ATTLIST a xml:id CDATA #FIXED "i">]><a xml:id=" i "/>';
+    const reader = new XMLInputFactory({ validator }).createStreamReader(xml);
+    reader.next();
+    reader.next();
+    const list = context().attributes();
+    expect([list.names[0], list.values[0], list.types[0]]).toEqual(['xml:id', 'i', 'ID']);
+  });
+
   it('says whether the reader is namespace-aware and the document standalone', () => {
     const aware = recorder();
     new XMLInputFactory({ validator: aware.validator }).createStreamReader(
@@ -289,7 +299,7 @@ describe('the validation context', () => {
 
 describe('validity constraints the DTD parser reports when validating', () => {
   /** The validity errors a document reports with a validator present, or without one. */
-  function invalid(xml: string, validating = true, options: InputOptions = {}): string[] {
+  function validityErrors(xml: string, validating = true, options: InputOptions = {}): string[] {
     const codes: string[] = [];
     const validator = validating ? recorder().validator : undefined;
     read(xml, { ...options, ...(validator && { validator }), errorHandler: { error: (e) => codes.push(e.code) } });
@@ -298,14 +308,14 @@ describe('validity constraints the DTD parser reports when validating', () => {
 
   it('reports an element type declared twice (VC: Unique Element Type Declaration)', () => {
     const xml = '<!DOCTYPE a [<!ELEMENT a ANY><!ELEMENT a EMPTY>]><a/>';
-    expect(invalid(xml)).toEqual(['VC_UNIQUE_ELEMENT_TYPE']);
-    expect(invalid(xml, false)).toEqual([]);
+    expect(validityErrors(xml)).toEqual(['VC_UNIQUE_ELEMENT_TYPE']);
+    expect(validityErrors(xml, false)).toEqual([]);
   });
 
   it('reports a notation declared twice (VC: Unique Notation Name)', () => {
     const xml = '<!DOCTYPE a [<!NOTATION n SYSTEM "a"><!NOTATION n SYSTEM "b">]><a/>';
-    expect(invalid(xml)).toEqual(['VC_UNIQUE_NOTATION']);
-    expect(invalid(xml, false)).toEqual([]);
+    expect(validityErrors(xml)).toEqual(['VC_UNIQUE_NOTATION']);
+    expect(validityErrors(xml, false)).toEqual([]);
   });
 
   it('reports markup that starts and ends in different entities (VC: Proper Declaration/PE Nesting)', () => {
@@ -314,8 +324,11 @@ describe('validity constraints the DTD parser reports when validating', () => {
       accessExternalDTD: 'all',
       entityResolver: { resolveEntity: () => ({ systemId: 'urn:dtd', text: dtd }) },
     };
-    expect(invalid('<!DOCTYPE a SYSTEM "a.dtd"><a/>', true, options)).toEqual(['VC_PE_NESTING', 'VC_PE_NESTING']);
-    expect(invalid('<!DOCTYPE a SYSTEM "a.dtd"><a/>', false, options)).toEqual([]);
+    expect(validityErrors('<!DOCTYPE a SYSTEM "a.dtd"><a/>', true, options)).toEqual([
+      'VC_PE_NESTING',
+      'VC_PE_NESTING',
+    ]);
+    expect(validityErrors('<!DOCTYPE a SYSTEM "a.dtd"><a/>', false, options)).toEqual([]);
   });
 
   it('reports a conditional section that ends in another entity (VC: Proper Conditional Section/PE Nesting)', () => {
@@ -324,6 +337,6 @@ describe('validity constraints the DTD parser reports when validating', () => {
       accessExternalDTD: 'all',
       entityResolver: { resolveEntity: () => ({ systemId: 'urn:dtd', text: dtd }) },
     };
-    expect(invalid('<!DOCTYPE a SYSTEM "a.dtd"><a/>', true, options)).toEqual(['VC_PE_NESTING']);
+    expect(validityErrors('<!DOCTYPE a SYSTEM "a.dtd"><a/>', true, options)).toEqual(['VC_PE_NESTING']);
   });
 });

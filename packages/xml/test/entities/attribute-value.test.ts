@@ -5,7 +5,7 @@ import { DeclarationStore } from '@/dtd/store';
 import {
   expandAttributeValue,
   type ExpansionContext,
-  lookupGeneral,
+  lookupGeneralEntity,
   normalizeTokens,
 } from '@/entities/attribute-value';
 import { EntityCounter } from '@/entities/limits';
@@ -19,7 +19,7 @@ function storeOf(...entities: EntityDeclaration[]): DeclarationStore {
 }
 
 /** An internal general entity. */
-const internal = (name: string, value: string): EntityDeclaration => ({
+const internalEntity = (name: string, value: string): EntityDeclaration => ({
   name,
   isParameterEntity: false,
   value,
@@ -29,12 +29,12 @@ const internal = (name: string, value: string): EntityDeclaration => ({
 /** An expansion context whose fail throws an error carrying the code, and whose error records it. */
 function contextOf(
   store: DeclarationStore,
-  { version11 = false, namespaceAware = true, limits = {} as Partial<Limits>, known = {} } = {}
+  { version11 = false, namespaceAware = true, limits = {} as Partial<Limits>, configuredEntities = {} } = {}
 ): ExpansionContext & { errors: string[] } {
   const errors: string[] = [];
   return {
     store,
-    known: new Map(Object.entries(known)),
+    configuredEntities: new Map(Object.entries(configuredEntities)),
     counter: new EntityCounter({ ...DEFAULT_LIMITS, ...limits }),
     version11,
     namespaceAware,
@@ -56,14 +56,14 @@ function expand(raw: string, ...entities: EntityDeclaration[]): string {
   return expandAttributeValue(raw, contextOf(storeOf(...entities)));
 }
 
-describe('lookupGeneral (the Entity Declared rules, §4.1)', () => {
+describe('lookupGeneralEntity (the Entity Declared rules, §4.1)', () => {
   it('finds an entity the DTD declares, before one known in advance', () => {
-    const store = storeOf(internal('e', 'dtd'));
-    expect(lookupGeneral(store, new Map([['e', 'known']]), 'e')).toEqual(internal('e', 'dtd'));
+    const store = storeOf(internalEntity('e', 'dtd'));
+    expect(lookupGeneralEntity(store, new Map([['e', 'known']]), 'e')).toEqual(internalEntity('e', 'dtd'));
   });
 
   it('finds an entity known in advance when the DTD does not declare it', () => {
-    expect(lookupGeneral(storeOf(), new Map([['nbsp', '\u00A0']]), 'nbsp')).toEqual({
+    expect(lookupGeneralEntity(storeOf(), new Map([['nbsp', '\u00A0']]), 'nbsp')).toEqual({
       name: 'nbsp',
       isParameterEntity: false,
       value: '\u00A0',
@@ -72,22 +72,22 @@ describe('lookupGeneral (the Entity Declared rules, §4.1)', () => {
   });
 
   it('makes an undeclared entity fatal with no DTD, or one read in full with no parameter-entity references', () => {
-    expect(lookupGeneral(new DeclarationStore(), new Map(), 'u')).toBe('fatal');
-    expect(lookupGeneral(storeOf(), new Map(), 'u')).toBe('fatal');
+    expect(lookupGeneralEntity(new DeclarationStore(), new Map(), 'u')).toBe('fatal');
+    expect(lookupGeneralEntity(storeOf(), new Map(), 'u')).toBe('fatal');
   });
 
   it('makes an undeclared entity a validity error when the DTD has parts it may not have read', () => {
     const read = Object.assign(storeOf(), { hasParameterReferences: true });
-    expect(lookupGeneral(read, new Map(), 'u')).toBe('undeclared');
+    expect(lookupGeneralEntity(read, new Map(), 'u')).toBe('undeclared');
     const unread = Object.assign(storeOf(), { hasExternalSubset: true, hasUnreadDeclarations: true });
-    expect(lookupGeneral(unread, new Map(), 'u')).toBe('unread');
+    expect(lookupGeneralEntity(unread, new Map(), 'u')).toBe('unread');
   });
 
   it('does not count an external declaration in a standalone document', () => {
     const store = storeOf({ name: 'x', isParameterEntity: false, value: 'v', declaredExternally: true });
     store.hasExternalSubset = true;
     store.isStandalone = true;
-    expect(lookupGeneral(store, new Map(), 'x')).toBe('fatal');
+    expect(lookupGeneralEntity(store, new Map(), 'x')).toBe('fatal');
   });
 });
 
@@ -119,15 +119,15 @@ describe('expandAttributeValue (attribute-value normalization, §3.3.3)', () => 
   });
 
   it('expands entities, normalizing the whitespace in their replacement text', () => {
-    expect(expand('[&e;]', internal('e', 'a\tb&f;'), internal('f', '\nc'))).toBe('[a b c]');
+    expect(expand('[&e;]', internalEntity('e', 'a\tb&f;'), internalEntity('f', '\nc'))).toBe('[a b c]');
   });
 
   it('keeps whitespace an entity holds as a character reference', () => {
-    expect(expand('[&e;]', internal('e', '&#10;'))).toBe('[\n]');
+    expect(expand('[&e;]', internalEntity('e', '&#10;'))).toBe('[\n]');
   });
 
   it('takes the entities known in advance', () => {
-    expect(expandPlain('&copy;', { known: { copy: '©' } })).toBe('©');
+    expect(expandPlain('&copy;', { configuredEntities: { copy: '©' } })).toBe('©');
   });
 
   it.each([
@@ -149,11 +149,11 @@ describe('expandAttributeValue (attribute-value normalization, §3.3.3)', () => 
     ['&#X41;', 'WF_CHARACTER_REFERENCE'],
   ])('rejects %s', (raw, code) => {
     const store = storeOf(
-      internal('e', '<'),
+      internalEntity('e', '<'),
       { name: 'unparsed', isParameterEntity: false, systemId: 'u.gif', notation: 'gif', declaredExternally: false },
       { name: 'ext', isParameterEntity: false, systemId: 'x.xml', declaredExternally: false },
-      internal('loop', '&loop2;'),
-      internal('loop2', '&loop;')
+      internalEntity('loop', '&loop2;'),
+      internalEntity('loop2', '&loop;')
     );
     expect(() => expandAttributeValue(raw, contextOf(store))).toThrow(expect.objectContaining({ code }));
   });
@@ -163,7 +163,7 @@ describe('expandAttributeValue (attribute-value normalization, §3.3.3)', () => 
   });
 
   it('looks an entity name with a colon up when not namespace-aware', () => {
-    const context = contextOf(storeOf(internal('a:b', 'x')), { namespaceAware: false });
+    const context = contextOf(storeOf(internalEntity('a:b', 'x')), { namespaceAware: false });
     expect(expandAttributeValue('&a:b;', context)).toBe('x');
   });
 
@@ -178,7 +178,7 @@ describe('expandAttributeValue (attribute-value normalization, §3.3.3)', () => 
   });
 
   it('counts each expansion against the limits', () => {
-    const context = contextOf(storeOf(internal('e', 'xx')), { limits: { entityExpansions: 2 } });
+    const context = contextOf(storeOf(internalEntity('e', 'xx')), { limits: { entityExpansions: 2 } });
     expect(expandAttributeValue('&e;&e;', context)).toBe('xxxx');
     expect(() => expandAttributeValue('&e;', context)).toThrow(
       expect.objectContaining({ code: 'LIMIT_ENTITY_EXPANSIONS' })

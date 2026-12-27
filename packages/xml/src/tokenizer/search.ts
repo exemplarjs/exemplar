@@ -1,26 +1,7 @@
-/** The strings the cache can search for, which the XML 1.0 fast paths and the line counter look for with `indexOf`. */
-export const Needle = {
-  /** `<` */
-  LESS_THAN: 0,
-  /** `&` */
-  AMPERSAND: 1,
-  /** A CR, `\r` */
-  CARRIAGE_RETURN: 2,
-  /** An LF, `\n` */
-  LINE_FEED: 3,
-  /** `]]>`, which ends a CDATA section */
-  CDATA_END: 4,
-  /** `--`, which may only appear in a comment as part of the `-->` that ends it */
-  DOUBLE_HYPHEN: 5,
-  /** `?>`, which ends a PI */
-  PI_END: 6,
-} as const;
-
-/** Each needle's text, in `Needle`'s order. */
-const NEEDLES = ['<', '&', '\r', '\n', ']]>', '--', '?>'];
+import { NEEDLES } from './needles.ts';
 
 /** Where a needle hasn't been searched for since the buffer last changed: before any index, so no search reuses it. */
-const NOT_SEARCHED = -1;
+export const NOT_SEARCHED = -1;
 /**
  * The position given when a needle isn't in the buffer. It is larger than any string index, so
  * a caller compares it with an end position just as it would a real one. It is 2^30 - 1, the
@@ -33,6 +14,13 @@ const SLOTS_PER_NEEDLE = 2;
 
 /** The searches of a new cache, none made yet, copied for each. */
 const NO_SEARCHES: readonly number[] = NEEDLES.flatMap(() => [NOT_SEARCHED, NOT_SEARCHED]);
+
+/** The index of `needle` in `text` at or after `from`, or -1. */
+function search(text: string, needle: string | RegExp, from: number): number {
+  if (typeof needle === 'string') return text.indexOf(needle, from);
+  needle.lastIndex = from;
+  return needle.exec(text)?.index ?? -1;
+}
 
 /**
  * Remembers where the tokenizer's searches found each needle, so that a repeated search can be
@@ -60,7 +48,7 @@ export class SearchCache {
     const foundAtSlot = needle * SLOTS_PER_NEEDLE;
     const foundAt = searches[foundAtSlot] as number;
     if ((searches[foundAtSlot + 1] as number) <= from && from <= foundAt) return foundAt;
-    const found = text.indexOf(NEEDLES[needle] as string, from);
+    const found = search(text, NEEDLES[needle] as string | RegExp, from);
     const answer = found === -1 ? NOT_FOUND : found;
     searches[foundAtSlot] = answer;
     searches[foundAtSlot + 1] = from;

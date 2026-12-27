@@ -19,8 +19,8 @@ import {
   type ResolvedOptions,
   resolverMissingError,
   resolveURI,
-  sourceObjectOf,
-  unmatchedByCatalog,
+  asSourceObject,
+  handleCatalogMiss,
 } from '@exemplarjs/xml/internal';
 
 // Module-level constants, so V8 can inline them; imported bindings are read again on every use.
@@ -68,7 +68,7 @@ export function contentOf(source: Source | undefined): ResolvedSource | undefine
   if (typeof source === 'string') return { text: source };
   if (source instanceof Uint8Array) return { bytes: source };
   // A stream may have text and bytes methods of its own, so it is ruled out first.
-  const object = sourceObjectOf(source);
+  const object = asSourceObject(source);
   if (object?.text !== undefined) return { text: object.text };
   if (object?.bytes !== undefined) return { bytes: object.bytes };
   return undefined;
@@ -116,7 +116,7 @@ function askCatalog(
   const mapped = catalog.matchURI(href, base || undefined);
   if (mapped === undefined) {
     // A target nothing matches is a resource error, unless the catalog is strict.
-    if (catalog.resolution === 'strict') unmatchedByCatalog(catalog, undefined, resolveURI(href, base || undefined));
+    if (catalog.resolution === 'strict') handleCatalogMiss(catalog, undefined, resolveURI(href, base || undefined));
     return undefined;
   }
   return orElse(askResolvers(options, mapped, '', headers), () => {
