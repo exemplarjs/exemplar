@@ -1,7 +1,7 @@
 import { isNode, NodeKind, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
-import { type Awaitable, locateRejection } from '@exemplarjs/xpath/internal';
+import { type Awaitable, type DynamicContext } from '@exemplarjs/xpath/internal';
 import { dynamicError, isCatchableError } from '@/errors';
-import { errorAtInstruction } from '@/instructions/instruction';
+import { runInstruction } from '@/instructions/instruction';
 import { createFrame, FINISHED } from '@/runtime/core';
 import { qualifiedName } from '@/runtime/names';
 import { type Output } from '@/runtime/output/output';
@@ -34,43 +34,32 @@ function checkMultipleMatch(rule: TemplateRule, item: XdmItem, mode: Mode, calle
   transform.warn('XTDE0540', message);
 }
 
-/** Runs the rule a mode has for an item, or its built-in rule, with the item as the focus, in a call of its own. */
-export function applyRule(
-  rule: TemplateRule | undefined,
-  item: XdmItem,
-  position: number,
-  size: number,
-  mode: Mode,
-  caller: TemplateCall,
-  out: Output,
-  args: Arguments
-): Awaitable<void> {
-  // A tick for each item and each next-match or apply-imports, as `xsl:call-template` counts one.
-  const pendingYield = caller.transform.tick(out);
-  if (pendingYield !== undefined)
-    return pendingYield.then(() => applyRule(rule, item, position, size, mode, caller, out, args));
+/** Raises XTTE3100 for a node in a typed mode, warns of an item no rule matches, and raises or warns of one that several match, as the mode asks. */
+export function checkMatch(rule: TemplateRule | undefined, item: XdmItem, mode: Mode, caller: TemplateCall): void {
   if (mode.isTyped && isNode(item) && (item.kind === ELEMENT || item.kind === ATTRIBUTE))
     dynamicError('XTTE3100', `The mode ${mode.name} takes typed nodes, and ${describeItemByName(item)} is untyped`);
   // The checks that only warn are made only where something hears warnings.
   if (rule === undefined) {
     if (mode.warnsOnNoMatch && caller.transform.hasWarningListener)
       caller.transform.warn('XTDE0555', `No template rule in mode ${mode.name} matches ${describeItemByName(item)}`);
-    return mode.builtInRule.apply(item, mode, caller, out, args);
-  }
-  if (mode.failsOnMultipleMatch || (mode.warnsOnMultipleMatch && caller.transform.hasWarningListener))
+  } else if (mode.failsOnMultipleMatch || (mode.warnsOnMultipleMatch && caller.transform.hasWarningListener))
     checkMultipleMatch(rule, item, mode, caller);
-  const call = caller.deriveCall(rule, mode, args);
-  const { template } = rule;
-  const body = template.body;
-  const focus = call.context(item, position, size, createFrame(template.frameSize));
-  try {
-    return locateRejection(body.run(focus, out), errorAtInstruction, body);
-  } catch (error) {
-    throw errorAtInstruction(error, body);
-  }
 }
 
-/** `xsl:apply-templates`: each item in turn, from an index on, is given to the best rule of the mode that matches it, each waited for before the next. */
+/** Makes the focus a rule runs in for an item, in a call of its own. */
+export function createRuleFocus(
+  rule: TemplateRule,
+  item: XdmItem,
+  position: number,
+  size: number,
+  mode: Mode,
+  caller: TemplateCall,
+  args: Arguments
+): DynamicContext {
+  return caller.deriveCall(rule, mode, args).context(item, position, size, createFrame(rule.template.frameSize));
+}
+
+/** `xsl:apply-templates`: each item in turn, from an index on, is given to the best rule of the mode that matches it, or its built-in rule, each waited for before the next. */
 export function applyTemplates(
   items: XdmValue,
   mode: Mode,
@@ -79,12 +68,24 @@ export function applyTemplates(
   args: Arguments,
   from = 0
 ): Awaitable<void> {
-  const size = items.length;
-  const { transform } = caller;
-  for (let index = from; index < size; index++) {
+  // Outside the loop, whose closures would otherwise copy it for each item.
+  let index = from;
+  for (; index < items.length; index++) {
+    const pendingYield = caller.transform.tick(out);
+    if (pendingYield !== undefined)
+      return pendingYield.then(() => applyTemplates(items, mode, caller, out, args, index));
     const item = items.at(index) as XdmItem;
-    const rule = mode.router.findRule(item, transform);
-    const pending = applyRule(rule, item, index + 1, size, mode, caller, out, args);
+    const rule = mode.router.findRule(item, caller.transform);
+    checkMatch(rule, item, mode, caller);
+    // The built-in rule runs from this frame, as a helper call costs recursion depth.
+    const pending =
+      rule === undefined
+        ? mode.builtInRule.apply(item, mode, caller, out, args)
+        : runInstruction(
+            rule.template.body,
+            createRuleFocus(rule, item, index + 1, items.length, mode, caller, args),
+            out
+          );
     if (pending !== undefined) return pending.then(() => applyTemplates(items, mode, caller, out, args, index + 1));
   }
   return FINISHED;

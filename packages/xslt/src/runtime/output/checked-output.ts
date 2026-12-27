@@ -1,4 +1,4 @@
-import { NodeKind, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
+import { type NamespaceBinding, NodeKind, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import { countAllowed } from '@exemplarjs/xdm/internal';
 import type { Location } from '@exemplarjs/xml';
 import { ErrorFactory } from '@exemplarjs/xml/internal';
@@ -121,6 +121,10 @@ export class CheckedOutput extends Output {
   startElement(qualifiedName: string, namespaceURI: string): void {
     if (this.#depth++ === 0) this.#checkNode(ELEMENT);
     this.#inner.startElement(qualifiedName, namespaceURI);
+  }
+
+  copyNamespaces(namespaces: readonly NamespaceBinding[]): void {
+    this.#inner.copyNamespaces(namespaces);
   }
 
   endElement(): void {
