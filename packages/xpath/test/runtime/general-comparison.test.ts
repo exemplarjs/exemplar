@@ -13,8 +13,10 @@ import { byCodePoint } from '@exemplarjs/xml/internal';
 import { GeneralComparer, type StringComparer } from '@/runtime/general-comparison';
 import { parse } from '../helpers/evaluate.ts';
 
-const [r] = parse('<r><x>1</x><x>b</x><x>true</x><x>2020-01-01</x></r>').children();
-const [one, b, truth, day] = (r?.children() ?? []).map((node) => [node]) as [
+const [r] = parse('<r><x>1</x><x>b</x><x>true</x><x>2020-01-01</x><x> b </x><!-- b --></r>').children();
+const [one, b, truth, day, spaced, spacedComment] = (r?.children() ?? []).map((node) => [node]) as [
+  XdmNode[],
+  XdmNode[],
   XdmNode[],
   XdmNode[],
   XdmNode[],
@@ -24,6 +26,9 @@ const untyped = (text: string) => [XdmAtomicValue.untypedAtomic(text)];
 const text = (value: string) => [XdmAtomicValue.string(value)];
 const integer = (value: number) => [XdmAtomicValue.integer(value)];
 const DATE = [castAs(XdmAtomicValue.string('2020-01-01'), XS.date)];
+const TWO_HOURS = [castAs(XdmAtomicValue.string('PT2H'), XS.dayTimeDuration)];
+const TWELVE_MONTHS = [castAs(XdmAtomicValue.string('P12M'), XS.duration)];
+const URI = [castAs(XdmAtomicValue.string('b'), XS.anyURI)];
 const TRUE = [XdmAtomicValue.boolean(true)];
 const reversed = { compareStrings: (first: string, second: string) => second.localeCompare(first) };
 
@@ -48,6 +53,23 @@ describe('a general comparison of values', () => {
     expect(compares(TRUE, 'eq', untyped('true'))).toBe(true);
     expect(compares([...text('a'), ...b], 'eq', untyped('b'))).toBe(true);
     expect(compares(integer(1), 'eq', integer(2))).toBe(false);
+  });
+
+  it('compares an untyped value with a duration as one of its own type, which has an order', () => {
+    expect(compares(untyped('PT1H'), 'lt', TWO_HOURS)).toBe(true);
+    expect(compares(TWO_HOURS, 'eq', untyped('PT120M'))).toBe(true);
+    expect(() => compares(untyped('P1Y'), 'eq', TWO_HOURS)).toThrow('FORG0001');
+    expect(compares(untyped('P1Y'), 'eq', TWELVE_MONTHS)).toBe(true);
+  });
+
+  it('trims an untyped value to compare it with an xs:anyURI, and no string', () => {
+    expect(compares(untyped(' b '), 'eq', URI)).toBe(true);
+    expect(compares(URI, 'ne', untyped(' b '))).toBe(false);
+    expect(compares(spaced, 'eq', URI)).toBe(true);
+    expect(compares(spaced, 'eq', [XdmArray.of([URI])])).toBe(true);
+    expect(compares(text(' b '), 'eq', URI)).toBe(false);
+    expect(compares(spacedComment, 'eq', URI)).toBe(false);
+    expect(compares(spaced, 'eq', text('b'))).toBe(false);
   });
 
   it('compares the text of nodes with nodes, by code points or a collation', () => {

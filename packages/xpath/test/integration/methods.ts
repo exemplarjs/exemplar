@@ -1,5 +1,5 @@
 import type { XdmItem } from '@exemplarjs/xdm';
-import type { EvaluationOptions, XPathExecutable } from '@/index';
+import { type EvaluationOptions, type XPathCompiler, XPathException, type XPathExecutable } from '@/index';
 import { ASYNC, SYNCHRONOUS } from '@/runtime/awaitable';
 import { fixtureOptions } from './fixtures.ts';
 
@@ -64,3 +64,26 @@ export const METHODS: readonly Methods[] = [
       executable[`${method}Async`](contextItem, optionsOf(ASYNC, options)) as Promise<ResultOf<typeof method>>,
   },
 ];
+
+/** What an expression is compiled and evaluated with. */
+interface Evaluation {
+  readonly compiler: XPathCompiler;
+  readonly contextItem: XdmItem | null;
+  readonly variables: Readonly<Record<string, unknown>>;
+}
+
+/** What a method gives of an expression, or the code of the error it raises. */
+export async function resultOrCode<Method extends MethodName>(
+  methods: Methods,
+  method: Method,
+  { compiler, contextItem, variables }: Evaluation,
+  expression: string
+): Promise<ResultOf<Method> | string> {
+  try {
+    const executable = compiler.compile(expression, { variables: Object.keys(variables) });
+    return await methods.call(method, executable, contextItem, { variables });
+  } catch (error) {
+    if (error instanceof XPathException) return error.code;
+    throw error;
+  }
+}

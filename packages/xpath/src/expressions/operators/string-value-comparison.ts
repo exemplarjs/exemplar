@@ -6,13 +6,13 @@ import {
   type XdmValue,
   XS,
 } from '@exemplarjs/xdm';
-import { isStringLike, SingletonSequence } from '@exemplarjs/xdm/internal';
+import { SingletonSequence } from '@exemplarjs/xdm/internal';
 import type { QName } from '@exemplarjs/xml';
 import { byCodePoint } from '@exemplarjs/xml/internal';
 import { errorAt } from '@/api/xpath-exception';
 import { type ComparisonOperands, GeneralComparisonBase } from '@/expressions/operators/general-comparison';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { allCompareAsText, type GeneralComparer, textValueOf } from '@/runtime/general-comparison';
+import { allCompareAsText, comparesUncast, type GeneralComparer, textValueOf } from '@/runtime/general-comparison';
 
 /**
  * A general comparison of at most one string with a value that reads nothing of the focus, as
@@ -60,7 +60,7 @@ export class StringValueComparison extends GeneralComparisonBase {
   #plainEqualityString(value: XdmValue): string | undefined {
     if (!this.#isPlainEquality || value.length !== 1) return undefined;
     const only = value.at(0) as XdmItem;
-    return isAtomicValue(only) && isStringLike(only.type) ? (only.value as string) : undefined;
+    return isAtomicValue(only) && comparesUncast(this.#isUntyped, only.type) ? (only.value as string) : undefined;
   }
 
   /** Whether the string compares true with some item of the value; in XPath 1.0 compatibility mode by its rules against anything but text, no string included. */

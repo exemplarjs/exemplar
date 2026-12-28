@@ -1,10 +1,12 @@
 import {
+  type AtomicType,
   castAs,
   type CastOptions,
   derivesFrom,
   type ComparisonOperator as ValueOperator,
   type ComparisonOptions,
   isAtomicValue,
+  isDurationType,
   isNode,
   isNumericType,
   valueCompare,
@@ -55,6 +57,11 @@ export function doubleOfText(text: string): number {
 /** A text as an untyped value or a string. */
 export function textValueOf(text: string, untyped: boolean): XdmAtomicValue {
   return untyped ? XdmAtomicValue.untypedAtomic(text) : XdmAtomicValue.string(text);
+}
+
+/** Whether a text compares with a value of a type as it is, with no cast: any type held as text, but for an untyped text with an `xs:anyURI`. */
+export function comparesUncast(untyped: boolean, type: AtomicType): boolean {
+  return isStringLike(type) && !(untyped && type.primitive === XS.anyURI);
 }
 
 /** Whether a value holds only nodes. */
@@ -147,7 +154,7 @@ export class GeneralComparer {
   #textComparesWithAtomic(operand: TextOperand, atomic: XdmAtomicValue, options: ComparisonOptions): boolean {
     const { text, untyped, onLeft } = operand;
     // A string-like value holds its text, which is its string value.
-    if (isStringLike(atomic.type)) return this.#textComparesWithText(operand, atomic.value as string);
+    if (comparesUncast(untyped, atomic.type)) return this.#textComparesWithText(operand, atomic.value as string);
     if (untyped && isNumericType(atomic.type)) {
       const [number, other] = [doubleOfText(text), toDouble(atomic)];
       return onLeft ? numbersCompare(number, other, this.operator) : numbersCompare(other, number, this.operator);
@@ -186,11 +193,11 @@ export class GeneralComparer {
     return valueCompare(a, b, this.operator, options);
   }
 
-  /** An untyped value cast to compare with another value: to a double for a number, kept for text, else the other's primitive type. */
-  #castFor(untyped: XdmAtomicValue, other: XdmAtomicValue): XdmAtomicValue {
-    if (isNumericType(other.type)) return castAs(untyped, XS.double);
-    const isText = isStringLike(other.type);
-    return isText ? untyped : castAs(untyped, other.type.primitive, this.casts);
+  /** An untyped value cast to compare with another: to a double for a number, kept for text, else to its primitive type, or a duration's own. */
+  #castFor(untyped: XdmAtomicValue, { type }: XdmAtomicValue): XdmAtomicValue {
+    if (isNumericType(type)) return castAs(untyped, XS.double);
+    if (isTextType(type)) return untyped;
+    return castAs(untyped, isDurationType(type) ? type : type.primitive, this.casts);
   }
 
   /** Whether some pair of strings, the string values of nodes, compares true, by code points or `compareStrings`. */

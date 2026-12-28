@@ -24,6 +24,12 @@ export const COMPILER_OPTIONS: XPathCompilerOptions = {
   decimalFormats: { de: { decimalSeparator: ',', groupingSeparator: '.' } },
 };
 
+/** The two ways a compiler reads expressions, by name, each with whether it is XPath 1.0 compatibility mode. */
+export const COMPATIBILITY_MODES = [
+  ['XPath 3.1', false],
+  ['XPath 1.0 compatibility mode', true],
+] as const;
+
 /**
  * One way of compiling and running an expression: the full or the lean compiler, and the
  * synchronous methods with resolvers that answer at once or the asynchronous ones with resolvers
@@ -106,7 +112,7 @@ function memberText(value: XdmValue): string {
  * An item as a test reads it: an atomic value as its type and text, a node as its kind and name,
  * a map's entries in key order, an array's members, and a function by its name and arity.
  */
-function itemText(item: XdmItem): string {
+export function itemText(item: XdmItem): string {
   if (isAtomicValue(item)) return `${item.type.toString()} ${String(castAs(item, XS.string).value)}`;
   if (isNode(item)) return nodeText(item);
   if (isMap(item)) {
