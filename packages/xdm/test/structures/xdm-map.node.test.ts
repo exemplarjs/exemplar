@@ -26,7 +26,10 @@ describe.skipIf(hasNoCollector)('an entry added by put', () => {
   it('is not retained once another put replaces it', () => {
     const before = memoryInUse();
     const map = putLargeText(XdmMap.EMPTY).put(KEY, []);
-    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
+    // Checked before measuring too, which clears any stale reference to the text from the stack on Bun.
     expect(map.size).toBe(1);
+    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
+    // The map is still in use here.
+    expect(map.get(KEY)?.length).toBe(0);
   });
 });
