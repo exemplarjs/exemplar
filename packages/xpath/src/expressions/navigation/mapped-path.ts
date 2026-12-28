@@ -70,7 +70,10 @@ export class MappedPath extends StreamedExpression {
   evaluate(context: DynamicContext): XdmValue {
     if (this.#mapsToStrings) return stringSequenceOf(this.evaluateAsStrings(context));
     const nodes = this.#nodes.evaluate(context);
-    if (nodes.length === 1 && this.#stepIsOrdered) return this.#step.evaluate(this.#focusOnSingleNode(nodes, context));
+    if (nodes.length === 1) {
+      const value = this.#step.evaluate(this.#focusOnSingleNode(nodes, context));
+      return this.#stepIsOrdered ? value : this.#ordered(itemsOf(value));
+    }
     return this.#flatMapNodes(nodes, context);
   }
 

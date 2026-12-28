@@ -60,6 +60,17 @@ describe('an attribute step after //', () => {
     );
   });
 
+  it('puts the attributes in document order, each once, whatever the nodes before it are', () => {
+    expectOutcomes(
+      [
+        ['(/r/x[2], /r/x[1], /r/@k)//@n/string()', 'xs:string 1, xs:string 2, xs:string 3, xs:string 4, xs:string 5'],
+        ['count((/r, /r/x, /r/@k)//@n)', 'xs:integer 6'],
+        ['count(($other/o/x[2], /r, $other, /r/x)//@n)', 'xs:integer 9'],
+      ],
+      SETTING
+    );
+  });
+
   it('reads nothing from an attribute, and raises for an item that is no node', () => {
     expectOutcomes(
       [

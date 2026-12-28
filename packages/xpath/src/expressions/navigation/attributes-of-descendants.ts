@@ -1,4 +1,4 @@
-import type { XdmItem, XdmValue } from '@exemplarjs/xdm';
+import { inDocumentOrder, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import { appendItems, hasNodeIndex, orderedIndexesOf, sequenceOf, sharedTree } from '@exemplarjs/xdm/internal';
 import { type Expression, StreamedExpression } from '@/expressions/expression';
 import { after, type Awaitable } from '@/runtime/awaitable';
@@ -45,14 +45,14 @@ export class AttributesOfDescendants extends StreamedExpression {
   #attributesWithin(nodes: XdmValue, context: DynamicContext): ItemStream {
     const tree = sharedTree(nodes);
     if (tree !== undefined) return this.#step.attributesWithin(tree, orderedIndexesOf(nodes), context);
-    // Attributes and namespace nodes have no subtree, and nodes of several trees are taken one tree at a time.
-    const found: XdmItem[] = [];
+    // Attributes and namespace nodes have no subtree; any other node is taken by itself, and what they all give is ordered.
+    const found: XdmNode[] = [];
     for (let position = 0; position < nodes.length; position++) {
       const node = stepNode(nodes.at(position) as XdmItem);
       if (!hasNodeIndex(node)) continue;
       const attributes = allItems(this.#step.attributesWithin(node.tree, [node.index], context));
-      appendItems(found, attributes);
+      appendItems(found, attributes as XdmValue<XdmNode>);
     }
-    return new ArrayStream(sequenceOf(found));
+    return new ArrayStream(sequenceOf(inDocumentOrder(found)));
   }
 }

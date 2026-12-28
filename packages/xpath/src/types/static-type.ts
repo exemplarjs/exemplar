@@ -68,6 +68,11 @@ export function withCardinality(type: StaticType, cardinality: Cardinality): Sta
   return type.cardinality === cardinality ? type : { ...type, cardinality };
 }
 
+/** The type of a loop's value, given its body's: nodes in document order in each turn may not be so once joined. */
+export function typeOfLoop(body: StaticType): StaticType {
+  return body.isOrdered === true ? nodesOfKind('many', body.nodeKind) : withCardinality(body, 'many');
+}
+
 /** The type of a value that is of one type or of another, as the two branches of `if` give. */
 export function unionOfTypes(first: StaticType, second: StaticType): StaticType {
   const items = first.items === second.items ? first.items : 'any';

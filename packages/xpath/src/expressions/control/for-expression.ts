@@ -4,7 +4,7 @@ import { clearSlots } from '@/expressions/control/cached-expression';
 import { type Binding, Expression, readsOfBindings } from '@/expressions/expression';
 import { after, anyIndexMatches, type Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { withCardinality } from '@/types/static-type';
+import { typeOfLoop } from '@/types/static-type';
 
 /**
  * Whether a test holds for any combination of the items of bindings, in the asynchronous form: each
@@ -35,7 +35,7 @@ export class ForExpression extends Expression {
 
   /** Bindings, a body, and the slots of what is the same for every item of the bindings after the first; undefined for none. */
   constructor(bindings: readonly Binding[], body: Expression, slots?: readonly number[]) {
-    super(withCardinality(body.type, 'many'), readsOfBindings(bindings, body));
+    super(typeOfLoop(body.type), readsOfBindings(bindings, body));
     this.#slots = slots;
     this.#bindings = bindings;
     this.#body = body;

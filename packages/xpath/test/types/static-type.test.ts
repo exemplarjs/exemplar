@@ -5,6 +5,7 @@ import {
   mayBeNumeric,
   nodesOfKind,
   StaticTypes,
+  typeOfLoop,
   typeOfSequenceType,
   unionOfTypes,
   withCardinality,
@@ -47,6 +48,12 @@ describe('a static type', () => {
   it('takes another cardinality, and is itself when it has it already', () => {
     expect(withCardinality(NODES, 'one')).toEqual(ONE_NODE);
     expect(withCardinality(NODES, 'many')).toBe(NODES);
+  });
+
+  it('is not ordered for a loop, though each part of its value is', () => {
+    expect(typeOfLoop(StaticTypes.ORDERED_NODES)).toEqual(NODES);
+    expect(typeOfLoop(ONE_NODE)).toEqual(NODES);
+    expect(typeOfLoop(NODES)).toBe(NODES);
   });
 
   it('may be a number unless its items are nodes or of a type that is not numeric', () => {
