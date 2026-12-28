@@ -35,6 +35,19 @@ describe('a set operation', () => {
     );
   });
 
+  it('gives the children of several names in document order', () => {
+    const titlesAndPrices = 'element dc:title #3, element price #5, element dc:title #8, element price #10';
+    expectOutcomes(
+      [
+        ['//book/(price | *:title | none)', titlesAndPrices],
+        ['//(price | *:title)', titlesAndPrices],
+        ['//book/(price | *:title)[1]', 'element dc:title #3, element dc:title #8'],
+        ['//book/(none | absent)', ''],
+      ],
+      SETTING
+    );
+  });
+
   it('combine nodes of one tree by their indexes', () => {
     const doc = parse('<r><a/><b/><c/></r>');
     const evaluated = (expression: string) => new XPathCompiler().compile(expression).evaluate(doc);

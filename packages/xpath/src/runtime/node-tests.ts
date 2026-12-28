@@ -1,6 +1,7 @@
 import {
   ANY_KIND,
   ANY_NAME,
+  type ExpandedName,
   type NameTable,
   NameWildcard,
   NO_NAME,
@@ -61,18 +62,21 @@ class ConstantStepTest implements StepTest {
 }
 
 /**
- * A test whose node test depends on the tree's name table: kept for the last table, and found
- * again when the table changes or, if it lacked the name, has since gained names.
+ * A test of a name, `para` or `@id`, or of a wildcard, `p:*` or `*:local`, by name code. Its node
+ * test depends on the tree's name table: kept for the last table, and found again when the table
+ * changes or, if it lacked the name, has since gained names.
  */
-abstract class TableStepTest implements StepTest {
+class NameStepTest implements StepTest {
   readonly kind: number;
   readonly refine = undefined;
+  readonly name: ExpandedName | NameWildcard;
   #lastNames: NameTable | undefined;
   #lastSize = 0;
   #lastTest: NodeTest | undefined;
 
-  constructor(kind: number) {
+  constructor(kind: number, name: ExpandedName | NameWildcard) {
     this.kind = kind;
+    this.name = name;
   }
 
   forTree({ names }: Tree): NodeTest {
@@ -81,47 +85,24 @@ abstract class TableStepTest implements StepTest {
       return last;
     this.#lastNames = names;
     this.#lastSize = names.size;
-    const test = this.testFor(names);
+    const test = this.#testFor(names);
     this.#lastTest = test;
     return test;
   }
 
-  /** The node test for a name table. */
-  protected abstract testFor(names: NameTable): NodeTest;
-}
-
-/** A name test, `para` or `@id`: the kind with the name's code in the tree's name table. */
-class NameStepTest extends TableStepTest {
-  readonly #name: ResolvedName;
-
-  constructor(kind: number, name: ResolvedName) {
-    super(kind);
-    this.#name = name;
-  }
-
-  protected testFor(names: NameTable): NodeTest {
-    return { kind: this.kind, name: names.lookup(this.#name.namespaceURI, this.#name.localName) };
+  /** The node test for a name table, which passes nothing when the table holds no such name. */
+  #testFor(names: NameTable): NodeTest {
+    const { kind, name } = this;
+    if (!(name instanceof NameWildcard)) return { kind, name: names.lookup(name.namespaceURI, name.localName) };
+    return name.anyNameMatches(names) ? { kind, name: ANY_NAME, wildcard: name } : { kind, name: NO_NAME };
   }
 }
 
-/**
- * A wildcard name test, `p:*` or `*:local`: the principal kind with any name that matches the
- * wildcard, which the tree's axes test by name code. A tree whose name table holds no such name
- * gets a test that passes nothing.
- */
-class WildcardStepTest extends TableStepTest {
-  readonly #wildcard: NameWildcard;
-  readonly #anyNameTest: NodeTest;
-
-  constructor(kind: number, wildcard: NameWildcard) {
-    super(kind);
-    this.#wildcard = wildcard;
-    this.#anyNameTest = { kind, name: ANY_NAME, wildcard };
-  }
-
-  protected testFor(names: NameTable): NodeTest {
-    return this.#wildcard.anyNameMatches(names) ? this.#anyNameTest : { kind: this.kind, name: NO_NAME };
-  }
+/** One test for the nodes that pass either of two; undefined unless both test names, of one kind of node. */
+export function unionOfTests(first: StepTest, second: StepTest): StepTest | undefined {
+  if (!(first instanceof NameStepTest && second instanceof NameStepTest) || first.kind !== second.kind)
+    return undefined;
+  return new NameStepTest(first.kind, NameWildcard.anyOf([first.name, second.name]));
 }
 
 /** How many step tests a compiler shares, so that one compiling many expressions stays bounded. */
@@ -148,7 +129,7 @@ function wildcardTest(context: NodeTestContext, kind: number, key: string, makeW
     const wildcard = makeWildcard();
     return kind === NodeKind.NAMESPACE
       ? new ConstantStepTest({ kind, name: ANY_NAME, wildcard })
-      : new WildcardStepTest(kind, wildcard);
+      : new NameStepTest(kind, wildcard);
   });
 }
 

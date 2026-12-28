@@ -487,6 +487,8 @@ Paths are built to use the tree's indexes:
   code, with no node made: each code is asked the first time a node with it is met and its answer kept for the table, so
   no table is read through. The child walk and the attribute streams compare name codes too, and an attribute stream for
   a name the tree lacks reads no attributes at all.
+- **A union of names is one step.** Child steps that differ only by name, as `a | b | p:*`, are built as one step with a
+  wildcard of all the names, so the children are walked once, with no lists of nodes to merge.
 - **A path that ends in something other than a step** is a `MappedPath`: `//title/string()`. When its last step gives
   one string or integer for each node, the path gives them plain.
 - **Document order is checked before it is made.** Steps and set operations sort and remove duplicates only after
