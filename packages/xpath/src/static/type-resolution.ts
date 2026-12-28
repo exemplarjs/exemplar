@@ -185,7 +185,7 @@ function atomicMatcher({ name }: AtomicOrUnionTypeSyntax, context: NamespaceCont
  * The local name of the schema type an element or attribute test names, `fallback` when it names
  * none; raises XPST0008 for a type that is not known at all.
  */
-function testedType(typeName: UnresolvedName | undefined, fallback: string, context: NamespaceContext): string {
+function testedTypeName(typeName: UnresolvedName | undefined, fallback: string, context: NamespaceContext): string {
   if (typeName === undefined) return fallback;
   const resolved = resolveElementName(typeName, context);
   const isSchemaName = resolved.namespaceURI === XS_NAMESPACE;
@@ -207,7 +207,7 @@ function elementOrAttributeMatcher(syntax: ElementOrAttributeTestSyntax, context
   const resolveName = isElement ? resolveElementName : resolvePlainName;
   const name = syntax.name === undefined ? undefined : resolveName(syntax.name, context);
   const text = printElementOrAttributeTest(syntax);
-  const typeName = testedType(syntax.typeName, isElement ? 'anyType' : 'anyAtomicType', context);
+  const typeName = testedTypeName(syntax.typeName, isElement ? 'anyType' : 'anyAtomicType', context);
   // Without a schema every element is of xs:untyped and every attribute of xs:untypedAtomic.
   if (!schemaTypeDerivesFrom(isElement ? 'untyped' : 'untypedAtomic', typeName)) return { text, ...ItemTypes.NOTHING };
   // `element(a)` is `element(a, xs:anyType?)`, which may be nilled.

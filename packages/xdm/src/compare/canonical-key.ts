@@ -33,33 +33,33 @@ function numericKey(value: XdmAtomicValue, kind: NumericKind): string {
   return `${KeyTag.NUMBER}${exactDecimal(value).toString()}`;
 }
 
-/** The key of a date or time on the timeline, by its primitive type, the implicit timezone in minutes given it when it has none. */
-function timelineKey(value: XMLGregorianCalendar, implicitTimezone: number): string {
+/**
+ * The key of a date or time, by its primitive type: on the timeline when it has a timezone or takes the implicit one,
+ * else by its local time.
+ */
+function calendarKey(value: XMLGregorianCalendar, implicitTimezone: number | undefined): string {
   const type = value.xmlSchemaType.primitive.name.localName;
-  return `${KeyTag.TIMELINE_TIME}${type} ${timelineSeconds(value, implicitTimezone).toString()}`;
-}
-
-/** The key of a date or time: by its primitive type, on the timeline when it has a timezone, else by its local time. */
-function calendarKey(value: XMLGregorianCalendar): string {
-  if (value.timezone !== undefined) return timelineKey(value, 0);
-  return `${KeyTag.LOCAL_TIME}${value.xmlSchemaType.primitive.name.localName} ${localSeconds(value).toString()}`;
+  const timezone = value.timezone ?? implicitTimezone;
+  if (timezone === undefined) return `${KeyTag.LOCAL_TIME}${type} ${localSeconds(value).toString()}`;
+  return `${KeyTag.TIMELINE_TIME}${type} ${timelineSeconds(value, timezone).toString()}`;
 }
 
 /**
  * A string that two atomic values share exactly when they are the same key (F&O §14.1.1,
  * `op:same-key`): strings, URIs and untyped values by their code points; numbers by their exact
  * value as a decimal, NaN equal to NaN; dates and times only when both or neither have a timezone;
- * durations by their months and seconds; anything else by its type and value.
+ * durations by their months and seconds; anything else by its type and value. With an implicit
+ * timezone, in minutes, a date or time without one takes it, as `eq` compares them.
  *
  * @example
- * sameKeyOf(XdmAtomicValue.integer(1n)) === sameKeyOf(XdmAtomicValue.double(1)); // true
+ * canonicalKeyOf(XdmAtomicValue.integer(1n)) === canonicalKeyOf(XdmAtomicValue.double(1)); // true
  */
-export function sameKeyOf(value: XdmAtomicValue): string {
+export function canonicalKeyOf(value: XdmAtomicValue, implicitTimezone?: number): string {
   const type = value.type;
   if (isStringLike(type)) return `${KeyTag.STRING}${value.value as string}`;
   const kind = numericKind(value);
   if (kind !== undefined) return numericKey(value, kind);
-  if (isCalendarType(type)) return calendarKey(value.value as XMLGregorianCalendar);
+  if (isCalendarType(type)) return calendarKey(value.value as XMLGregorianCalendar, implicitTimezone);
   if (isDurationType(type)) {
     const duration = value.value as Duration;
     return `${KeyTag.DURATION}${duration.totalMonths} ${duration.totalSeconds.toString()}`;
@@ -71,15 +71,4 @@ export function sameKeyOf(value: XdmAtomicValue): string {
   }
   if (value.value instanceof Uint8Array) return `${KeyTag.BINARY}${primitive.name.localName} ${formatHex(value.value)}`;
   return `${KeyTag.OTHER}${String(value.value)}`;
-}
-
-/**
- * A string that two atomic values share exactly when `eq` finds them equal, as keys and grouping
- * compare: as `sameKeyOf` gives it, but a date or time without a timezone has the implicit one, in
- * minutes, so that it lies on the timeline with those that have one.
- */
-export function eqKeyOf(value: XdmAtomicValue, implicitTimezone: number): string {
-  return isCalendarType(value.type)
-    ? timelineKey(value.value as XMLGregorianCalendar, implicitTimezone)
-    : sameKeyOf(value);
 }

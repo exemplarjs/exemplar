@@ -2,14 +2,14 @@ import { decimal, value } from '@test/helpers/values';
 import { describe, expect, it } from 'vitest';
 import { QName } from '@exemplarjs/xml';
 import { type AtomicType, castAs, XdmAtomicValue, XS } from '@/index';
-import { eqKeyOf, sameKeyOf, uncheckedAtomicValue } from '@/internal';
+import { canonicalKeyOf, uncheckedAtomicValue } from '@/internal';
 
 /** Whether two values are the same key. */
 function same(first: XdmAtomicValue, second: XdmAtomicValue): boolean {
-  return sameKeyOf(first) === sameKeyOf(second);
+  return canonicalKeyOf(first) === canonicalKeyOf(second);
 }
 
-describe('sameKeyOf', () => {
+describe('canonicalKeyOf', () => {
   it('keys strings, URIs and untyped values by their text', () => {
     expect(same(XdmAtomicValue.string('a'), XdmAtomicValue.untypedAtomic('a'))).toBe(true);
     expect(same(XdmAtomicValue.string('a'), value(XS.anyURI, 'a'))).toBe(true);
@@ -76,18 +76,19 @@ describe('sameKeyOf', () => {
   });
 });
 
-describe('eqKeyOf', () => {
+describe('canonicalKeyOf with an implicit timezone', () => {
   /** Minutes east of UTC of the implicit timezone the tests use. */
   const PLUS_ONE_HOUR = 60;
 
   it('keys a date or time without a timezone as if it had the implicit one, as eq compares it', () => {
-    const key = (text: string, type: AtomicType = XS.dateTime): string => eqKeyOf(value(type, text), PLUS_ONE_HOUR);
+    const key = (text: string, type: AtomicType = XS.dateTime): string =>
+      canonicalKeyOf(value(type, text), PLUS_ONE_HOUR);
     expect(key('2020-01-01T01:00:00')).toBe(key('2020-01-01T00:00:00Z'));
     expect(key('2020-01-01T00:00:00')).not.toBe(key('2020-01-01T00:00:00Z'));
     expect(key('2020-01-01', XS.date)).toBe(key('2020-01-01+01:00', XS.date));
   });
 
-  it('keys any other value as sameKeyOf does', () => {
-    expect(eqKeyOf(XdmAtomicValue.integer(1n), PLUS_ONE_HOUR)).toBe(sameKeyOf(XdmAtomicValue.double(1)));
+  it('does not change the key of any other value', () => {
+    expect(canonicalKeyOf(XdmAtomicValue.integer(1n), PLUS_ONE_HOUR)).toBe(canonicalKeyOf(XdmAtomicValue.double(1)));
   });
 });

@@ -1,5 +1,5 @@
 import { isNumericType, type XdmAtomicValue, XS } from '@exemplarjs/xdm';
-import { eqKeyOf, formatHex, isStringLike, KeyTag, toDouble, toFloat } from '@exemplarjs/xdm/internal';
+import { canonicalKeyOf, formatHex, isStringLike, KeyTag, toDouble, toFloat } from '@exemplarjs/xdm/internal';
 import { type Collation, codepointCollation } from '@/functions/collations/collation';
 import { CollationKeys } from '@/functions/collations/collation-keys';
 import { atomicEqual } from '@/runtime/atomic-equality';
@@ -194,8 +194,8 @@ export class AtomicKeyIndex<Entry> {
   }
 }
 
-// The marks of index keys, from KeyTag so they never collide with those `eqKeyOf` makes; module-level constants, so V8
-// can inline them.
+// The marks of index keys, from KeyTag so they never collide with those `canonicalKeyOf` makes; module-level constants,
+// so V8 can inline them.
 const { NUMBER: NUMBER_MARK, COLLATED: COLLATED_MARK } = KeyTag;
 
 /** What tells values apart: the index key each is held under. */
@@ -210,8 +210,9 @@ export type CollatedKeyFunction = (text: string) => string;
  */
 export function createIndexKeyFunction(collation: Collation, implicitTimezone: number): IndexKeyFunction {
   const collatedKeyOf = createCollatedKeyFunction(collation);
-  if (collatedKeyOf === undefined) return (value) => eqKeyOf(value, implicitTimezone);
-  return (value) => (isStringLike(value.type) ? collatedKeyOf(value.stringValue) : eqKeyOf(value, implicitTimezone));
+  if (collatedKeyOf === undefined) return (value) => canonicalKeyOf(value, implicitTimezone);
+  return (value) =>
+    isStringLike(value.type) ? collatedKeyOf(value.stringValue) : canonicalKeyOf(value, implicitTimezone);
 }
 
 /**

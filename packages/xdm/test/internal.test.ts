@@ -27,6 +27,7 @@ describe('@exemplarjs/xdm/internal', () => {
       'attributeNameCode',
       'attributePasses',
       'canBeOnAxis',
+      'canonicalKeyOf',
       'compareBytes',
       'concatenated',
       'copyDeclarations',
@@ -39,7 +40,6 @@ describe('@exemplarjs/xdm/internal', () => {
       'createNamespaceNode',
       'createTextNode',
       'dayNumber',
-      'eqKeyOf',
       'fieldsOf',
       'filterIndexes',
       'firstOrigin',
@@ -67,7 +67,6 @@ describe('@exemplarjs/xdm/internal', () => {
       'powerOfTen',
       'removedAt',
       'reversed',
-      'sameKeyOf',
       'scientific',
       'sequenceOf',
       'sharedTree',
@@ -82,7 +81,7 @@ describe('@exemplarjs/xdm/internal', () => {
       'tryCastAs',
       'twoDigits',
       'uncheckedAtomicValue',
-      'valueForSameKey',
+      'valueForCanonicalKey',
     ]);
   });
 });

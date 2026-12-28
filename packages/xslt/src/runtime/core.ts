@@ -1,5 +1,5 @@
 import { isAtomicValue, isNode, type XdmItem, type XdmValue, XS } from '@exemplarjs/xdm';
-import { sameKeyOf } from '@exemplarjs/xdm/internal';
+import { canonicalKeyOf } from '@exemplarjs/xdm/internal';
 import { ignoreRejection } from '@exemplarjs/xml/internal';
 import {
   after,
@@ -75,7 +75,7 @@ export function valuesKeyOf(values: readonly XdmValue[]): string | undefined {
         // Its type and canonical text, which tell apart values that are equal but differ, as 0 and -0 do; a name adds its namespace.
         const primitive = item.type.primitive;
         const isName = primitive === QNAME_TYPE || primitive === NOTATION_TYPE;
-        const text = isName ? `${stringValueOf(item)} ${sameKeyOf(item)}` : stringValueOf(item);
+        const text = isName ? `${stringValueOf(item)} ${canonicalKeyOf(item)}` : stringValueOf(item);
         key += `a${item.type.name}.${text.length}.${text},`;
       } else return undefined;
     }
