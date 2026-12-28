@@ -40,7 +40,7 @@ import {
   FilteredNodeIterator,
   streamOf,
 } from '@/runtime/node-streams';
-import { stepNodeKind, type StepTest } from '@/runtime/node-tests';
+import { stepNodeKind, type StepTest, unionOfTests } from '@/runtime/node-tests';
 import type { AxisName } from '@/syntax/syntax-tree';
 import { nodesOfKind } from '@/types/static-type';
 import { contextNode } from './context-node.ts';
@@ -137,17 +137,24 @@ export class AxisStep extends StreamedExpression {
     this.isAsync = conditions.some((part) => part.isAsync) || predicates.some((part) => part.isAsync);
   }
 
-  /** The same step along another axis, as `//para` is `descendant::para`. */
-  onAxis(axis: AxisName): AxisStep {
+  /** The same step along another axis, as `//para` is `descendant::para`, or with another test. */
+  onAxis(axis: AxisName, test = this.#test): AxisStep {
     return new AxisStep({
       axis,
-      test: this.#test,
+      test,
       conditions: this.#conditions,
       position: this.position,
       predicates: this.#predicates,
       atMostOne: false,
       conditionSlots: this.#conditionSlots,
     });
+  }
+
+  /** The child step that selects what this one or another does, as `a | b`; undefined unless they differ only by name. */
+  unionWith(step: AxisStep): AxisStep | undefined {
+    if (!this.canChainChildren || !step.canChainChildren || this.#hasChecks || step.#hasChecks) return undefined;
+    const test = unionOfTests(this.#test, step.#test);
+    return test && this.onAxis('child', test);
   }
 
   // A focus held by index is answered by index; any other focus, an attribute or a namespace node, by its node.

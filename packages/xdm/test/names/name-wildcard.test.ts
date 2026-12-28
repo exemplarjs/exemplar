@@ -34,6 +34,17 @@ describe('NameWildcard', () => {
     expect([title.matches(names, later), title.matches(other, 0)]).toEqual([true, false]);
   });
 
+  it('matches any of several names and wildcards, among them those of another union', () => {
+    const union = NameWildcard.anyOf([
+      { localName: 'para', namespaceURI: '' },
+      NameWildcard.anyOf([NameWildcard.withLocalName('title'), NameWildcard.inNamespace('urn:a')]),
+    ]);
+    const names = new NameTable();
+    const matches = (name: string, namespaceURI: string) => union.matches(names, names.code(name, namespaceURI));
+    expect([matches('para', ''), matches('b:title', 'urn:b'), matches('a:x', 'urn:a')]).toEqual([true, true, true]);
+    expect([matches('b:para', 'urn:b'), matches('x', '')]).toEqual([false, false]);
+  });
+
   it('says whether any name of a table matches', () => {
     const names = new NameTable();
     names.code('a:title', 'urn:a');
@@ -43,5 +54,8 @@ describe('NameWildcard', () => {
       NameWildcard.inNamespace('urn:a').anyNameMatches(names),
       NameWildcard.inNamespace('urn:b').anyNameMatches(names),
     ]).toEqual([true, false, true, false]);
+    const note = { localName: 'note', namespaceURI: 'urn:a' };
+    expect(NameWildcard.anyOf([note, { ...note, localName: 'title' }]).anyNameMatches(names)).toBe(true);
+    expect(NameWildcard.anyOf([note, NameWildcard.withLocalName('para')]).anyNameMatches(names)).toBe(false);
   });
 });

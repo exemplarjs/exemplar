@@ -3,6 +3,7 @@ import { CachedExpression } from '@/expressions/control/cached-expression';
 import { IfExpression } from '@/expressions/control/if-expression';
 import { LetExpression } from '@/expressions/control/let-expression';
 import type { Expression } from '@/expressions/expression';
+import { AxisStep } from '@/expressions/navigation/axis-step';
 import { RootExpression } from '@/expressions/navigation/root-expression';
 import { LogicalExpression } from '@/expressions/operators/logical-expression';
 import { SetOperation } from '@/expressions/operators/set-operation';
@@ -61,8 +62,13 @@ const KIND_BUILDERS: SyntaxCompilers<ExpressionSyntax, BuildContext, Expression>
   range: buildRange,
   'string-concatenation': (syntax, context) =>
     new StringConcatenation(build(syntax.left, context), build(syntax.right, context)),
-  'set-operation': (syntax, context) =>
-    new SetOperation(build(syntax.left, context), syntax.operator, build(syntax.right, context)),
+  'set-operation': (syntax, context) => {
+    const left = build(syntax.left, context);
+    const right = build(syntax.right, context);
+    const isUnionOfSteps = syntax.operator === 'union' && left instanceof AxisStep && right instanceof AxisStep;
+    const mergedStep = isUnionOfSteps ? left.unionWith(right) : undefined;
+    return mergedStep ?? new SetOperation(left, syntax.operator, right);
+  },
   comparison: buildComparison,
   arithmetic: buildArithmetic,
   unary: buildUnary,
