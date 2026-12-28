@@ -46,6 +46,9 @@ describe('a general comparison of one string with a value that reads nothing of 
         ['//*[local-name() = 1]', 'error XPTY0004'],
         ['//*[local-name() = [$name]]/@n/string()', 'xs:string 2'],
         ['"b" = $mixed', 'xs:boolean true'],
+        ['//*[local-name() = xs:anyURI("b")]/@n/string()', 'xs:string 2'],
+        ['xs:untypedAtomic(" b ") = xs:anyURI("b")', 'xs:boolean true'],
+        ['" b " = xs:anyURI("b")', 'xs:boolean false'],
         ['"a" = "b"', 'xs:boolean false'],
       ],
       SETTING

@@ -4,7 +4,7 @@ import {
   isIntegerType,
   isNumericType,
 } from '@exemplarjs/xdm';
-import { isStringLike, isTextType } from '@exemplarjs/xdm/internal';
+import { isTextType } from '@exemplarjs/xdm/internal';
 import type { Expression } from '@/expressions/expression';
 import { CountCall } from '@/expressions/functions/count-call';
 import { FilterExpression } from '@/expressions/navigation/filter-expression';
@@ -69,15 +69,14 @@ function smallInteger(expression: Expression): number | undefined {
   return integer >= 0 && integer <= MAXIMUM_BOUND ? integer : undefined;
 }
 
-/** Whether an expression reads nothing of the focus and gives nodes or text, which nodes are compared with as strings, as `'a'` and `$person/@id` do. */
-function isInvariantText({ type, reads }: Expression): boolean {
-  if (reads !== READS_NOTHING) return false;
-  return type.items === 'nodes' || (type.atomicType !== undefined && isStringLike(type.atomicType));
-}
-
 /** Whether an expression gives only nodes or only text values, which XPath 1.0 compatibility mode compares as any comparison does. */
 function comparesAsText({ type: { items, atomicType } }: Expression): boolean {
   return items === 'nodes' || (atomicType !== undefined && isTextType(atomicType));
+}
+
+/** Whether an expression reads nothing of the focus and gives nodes or text, which nodes are compared with as strings, as `'a'` and `$person/@id` do. */
+function isInvariantText(expression: Expression): boolean {
+  return expression.reads === READS_NOTHING && comparesAsText(expression);
 }
 
 /** Whether a general comparison in XPath 1.0 compatibility mode needs that mode's rules: any but `=` and `!=` between text. */

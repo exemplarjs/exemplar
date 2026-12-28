@@ -32,13 +32,13 @@ const DEFINITIONS: readonly FunctionDefinition[] = [
 ];
 
 /** A number of arguments a function takes: each one it can have, a variadic function's being the fewest. */
-interface FunctionArity {
+export interface FunctionArity {
   readonly definition: FunctionDefinition;
   readonly arity: number;
 }
 
 /** Every number of arguments every function takes. */
-const ARITIES: readonly FunctionArity[] = DEFINITIONS.flatMap((definition) => {
+export const ARITIES: readonly FunctionArity[] = DEFINITIONS.flatMap((definition) => {
   const { minArity, parameterTypes } = definition;
   const minimumArity = minArity ?? parameterTypes.length;
   return Array.from({ length: parameterTypes.length - minimumArity + 1 }, (_, index) => ({
@@ -47,10 +47,15 @@ const ARITIES: readonly FunctionArity[] = DEFINITIONS.flatMap((definition) => {
   }));
 });
 
+/** A function's name with the prefix its namespace has by default, such as `fn:concat`. */
+export function prefixedName(definition: FunctionDefinition): string {
+  const prefix = Object.keys(DEFAULT_NAMESPACES).find((key) => DEFAULT_NAMESPACES[key] === definition.namespaceURI);
+  return `${prefix ?? expandedKey(definition)}:${definition.localName}`;
+}
+
 /** A function's name and arity as a test reads it, such as `fn:concat#2+` for a variadic one. */
 function signatureKey({ definition, arity }: FunctionArity): string {
-  const prefix = Object.keys(DEFAULT_NAMESPACES).find((key) => DEFAULT_NAMESPACES[key] === definition.namespaceURI);
-  return `${prefix ?? expandedKey(definition)}:${definition.localName}#${arity}${definition.variadic ? '+' : ''}`;
+  return `${prefixedName(definition)}#${arity}${definition.variadic ? '+' : ''}`;
 }
 
 /** A call written in an expression: the function's expanded name and the number of arguments. */

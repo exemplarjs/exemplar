@@ -12,7 +12,14 @@ const SETTING = {
 
 describe('a general comparison of nodes with a value that reads nothing of the focus', () => {
   it('is built for nodes against a value that is not text, either way round', () => {
-    for (const text of ['@n = 1', '1 < @n', 'x/@n > 4 + 1', '@n = xs:date("2020-01-01")', '@n = (1, "a")'])
+    for (const text of [
+      '@n = 1',
+      '1 < @n',
+      'x/@n > 4 + 1',
+      '@n = xs:date("2020-01-01")',
+      '@n = (1, "a")',
+      '@n = xs:anyURI("a")',
+    ])
       expect(built(text).constructor.name, text).toBe('NodeValueComparison');
     for (const text of ['@n = count(x)', '@n = position()', '. >= 1', '1 = 2'])
       expect(built(text).constructor.name, text).not.toBe('NodeValueComparison');

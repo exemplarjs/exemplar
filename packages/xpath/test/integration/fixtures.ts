@@ -1,6 +1,12 @@
 import { XdmAtomicValue, XdmDocumentBuilder, type XdmNode } from '@exemplarjs/xdm';
 import { type ResolvedSource, type URIResolver, XMLInputFactory } from '@exemplarjs/xml';
-import { type CollectionResolver, collectionMap, type EvaluationOptions, type ResourceOptions } from '@/index';
+import {
+  type CollectionResolver,
+  collectionMap,
+  type EvaluationOptions,
+  type ResourceOptions,
+  XPathCompiler,
+} from '@/index';
 import { resolverOf } from '../helpers/resources.ts';
 
 /** The base URI every fixture lives under, and the compilers' static base URI. */
@@ -105,3 +111,9 @@ export const TEMPORAL = { currentDateTime: new Date('2026-11-28T10:15:30.250Z'),
 export function fixtureOptions(isAsync: boolean): EvaluationOptions {
   return { temporal: TEMPORAL, resources: fixtureResources(isAsync) };
 }
+
+/** A function that gives back what it is given. The compiler knows nothing of it, and so nothing of what it gives. */
+export const SAME = new XPathCompiler().compile('function($items) { $items }').evaluate(null);
+
+/** Holds an expression back until a resource is known, when the evaluation is asynchronous. */
+export const awaited = (expression: string): string => `(${expression})[unparsed-text-available('no' || 'tes.txt')]`;

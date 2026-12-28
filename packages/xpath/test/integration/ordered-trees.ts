@@ -1,7 +1,7 @@
 import { isNode, NodeKind, type XdmItem, type XdmNode, type XdmValue } from '@exemplarjs/xdm';
 import { byCodePoint } from '@exemplarjs/xml/internal';
 import { describeItem } from '../helpers/evaluate.ts';
-import { BASE_URI, parse } from './fixtures.ts';
+import { BASE_URI, parse, SAME } from './fixtures.ts';
 import type { Regime } from './regimes.ts';
 
 /** What the label of a node that is no element adds to its element's, each sorting where XPath §2.4.1 puts the node. */
@@ -23,8 +23,11 @@ const OTHER = parse(
   `${BASE_URI}other.xml`
 );
 
-/** The variables of the expressions: each tree's document. */
-const VARIABLES = { tree: TREE, other: OTHER };
+/** The root element of the first tree. */
+export const ROOT = TREE.children()[0] as XdmNode;
+
+/** The variables of the expressions: each tree's document, and the function. */
+const VARIABLES = { tree: TREE, other: OTHER, same: SAME };
 
 /** A node's label: `b` for an element, `b@n` for an attribute, `b!xml` for a namespace node, `b~` for text, `/` for a document. */
 function labelOf(node: XdmNode): string {
@@ -41,10 +44,10 @@ export function labelsOf(value: XdmValue): string[] {
     .map((item: XdmItem) => (isNode(item) ? labelOf(item) : (describeItem(item).split(' ')[1] ?? '')));
 }
 
-/** The labels of what an expression gives in a regime, from the first tree's document. */
-export async function labelsIn(regime: Regime, expression: string): Promise<string[]> {
+/** The labels of what an expression gives in a regime, from the first tree's document unless another node is given. */
+export async function labelsIn(regime: Regime, expression: string, contextItem = TREE): Promise<string[]> {
   const executable = await regime.compile(expression, Object.keys(VARIABLES));
-  return labelsOf(await regime.evaluate(executable, TREE, VARIABLES));
+  return labelsOf(await regime.evaluate(executable, contextItem, VARIABLES));
 }
 
 /** Labels in document order, each once: the order a path gives its nodes in (XPath §3.3.1.1). */
