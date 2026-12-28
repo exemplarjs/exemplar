@@ -1,5 +1,5 @@
 import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmItem, XdmMap, type XdmValue } from '@exemplarjs/xdm';
-import { sameKeyOf, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
+import { canonicalKeyOf, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { Radix } from '@exemplarjs/xml/internal';
 import { doubleResult, optionalAtomic } from '@/functions/core/values';
 import type { FunctionDefinition } from '@/functions/function-library';
@@ -85,7 +85,7 @@ export const RANDOM_FUNCTIONS: readonly FunctionDefinition[] = [
     'fn:random-number-generator($seed? as xs:anyAtomicType?) as map(xs:string, item())',
     ([seed], context) => {
       const value = optionalAtomic(seed);
-      const text = value === undefined ? String(context.environment.currentDateTime.getTime()) : sameKeyOf(value);
+      const text = value === undefined ? String(context.environment.currentDateTime.getTime()) : canonicalKeyOf(value);
       return new SingletonSequence(generatorAt(hash(text)));
     }
   ),

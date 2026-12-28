@@ -1,5 +1,11 @@
 import { EMPTY_SEQUENCE, isArray, isMap, type XdmAtomicValue, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
-import { appendItems, sameKeyOf, sequenceOf, SingletonSequence, valueForSameKey } from '@exemplarjs/xdm/internal';
+import {
+  appendItems,
+  canonicalKeyOf,
+  sequenceOf,
+  SingletonSequence,
+  valueForCanonicalKey,
+} from '@exemplarjs/xdm/internal';
 import { dynamicError, errorAt, XPathErrorCode } from '@/api/xpath-exception';
 import { Expression } from '@/expressions/expression';
 import { Literal } from '@/expressions/values/literal';
@@ -32,24 +38,24 @@ function lookUpKeys(item: XdmItem, keys: readonly XdmAtomicValue[], results: Xdm
 export class Lookup extends Expression {
   readonly #base: Expression;
   readonly #key: Expression | undefined;
-  /** The same-key string of a key written as a literal, as `?name` is, made once; else undefined. */
-  readonly #sameKey: string | undefined;
+  /** The canonical key of a key written as a literal, as `?name` is, made once; else undefined. */
+  readonly #canonicalKey: string | undefined;
 
   /** A lookup in what a base gives, by a key or, with none, of everything. */
   constructor(base: Expression, key: Expression | undefined) {
     super(StaticTypes.ANY_ITEMS, base.reads | (key?.reads ?? 0));
     this.#base = base;
     this.#key = key;
-    this.#sameKey = key instanceof Literal ? sameKeyOf(key.value) : undefined;
+    this.#canonicalKey = key instanceof Literal ? canonicalKeyOf(key.value) : undefined;
   }
 
   evaluate(context: DynamicContext): XdmValue {
     try {
       const items = this.#base.evaluate(context);
       // One map and a literal key, as `$map?name` has: its value as it is.
-      if (this.#sameKey !== undefined && items.length === 1) {
+      if (this.#canonicalKey !== undefined && items.length === 1) {
         const only = items.at(0) as XdmItem;
-        if (isMap(only)) return valueForSameKey(only, this.#sameKey) ?? EMPTY_SEQUENCE;
+        if (isMap(only)) return valueForCanonicalKey(only, this.#canonicalKey) ?? EMPTY_SEQUENCE;
       }
       const keys = this.#key === undefined ? undefined : atomize(this.#key.evaluate(context));
       const results: XdmItem[] = [];
