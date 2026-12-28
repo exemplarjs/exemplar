@@ -4,7 +4,7 @@ import { clearSlots } from '@/expressions/control/cached-expression';
 import { BinaryExpression, type Expression } from '@/expressions/expression';
 import { after, type Awaitable, flatMapIndexes } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { withCardinality } from '@/types/static-type';
+import { typeOfLoop } from '@/types/static-type';
 
 /** `a ! b`: `b` evaluated with each item of `a` as the focus, its values one after another in that order. */
 export class SimpleMap extends BinaryExpression {
@@ -12,7 +12,7 @@ export class SimpleMap extends BinaryExpression {
 
   /** Two sides, and the slots of the parts of the right that are the same for every item; undefined for none. */
   constructor(left: Expression, right: Expression, slots?: readonly number[]) {
-    super(withCardinality(right.type, 'many'), left, right, left.reads);
+    super(typeOfLoop(right.type), left, right, left.reads);
     this.#slots = slots;
   }
 

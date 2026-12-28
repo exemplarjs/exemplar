@@ -50,6 +50,20 @@ describe('a path whose last step is not an axis step', () => {
     );
   });
 
+  it('puts in order the nodes a loop in the step joins, each part of which is in order', () => {
+    expectOutcomes(
+      [
+        ['/r/((x[2], x[1]) ! .//@n)', 'attribute n #0, attribute n #1'],
+        ['/r/(for $i in (2, 1) return x[$i]//@n)', 'attribute n #0, attribute n #1'],
+        ['/r/((., .) ! .//x[1])', 'element x #2'],
+        ['count(/r/(for $i in (1, 2) return .//x[1]))', 'xs:integer 1'],
+        ['(/r/((x[2], x[1]) ! .//@n))[1]', 'attribute n #0'],
+        ['let $found := /r/x[2] ! (., ..) ! .//@n return /r/$found', 'attribute n #0, attribute n #1'],
+      ],
+      SETTING
+    );
+  });
+
   it('asks a step that gives one string or one integer for each node for it as a plain value', () => {
     expectOutcomes(
       [
