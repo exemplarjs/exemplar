@@ -1,9 +1,9 @@
-import { eventsEveryWay, parseAsyncEveryWay, parseAtEverySplit, parseEveryWay } from '@test/helpers/parse';
+import { eventsAllModes, parseAsyncAllModes, parseAtEverySplit, parseAllModes } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { type InputOptions, XMLError } from '@/index';
 
 /** What reading a document every synchronous way gives: `accepted <canonical form>` or `rejected <code> at <line>:<column>`. */
-function everyWay(read: () => string): string {
+function verdict(read: () => string): string {
   try {
     return `accepted ${read()}`;
   } catch (error) {
@@ -157,17 +157,17 @@ const REJECTED: readonly (readonly [string, string])[] = [
 
 describe('every API agrees on documents the reader accepts', () => {
   it.each(ACCEPTED)('%j', async (xml, expected) => {
-    expect(everyWay(() => parseEveryWay(xml))).toBe(`accepted ${expected}`);
-    expect(everyWay(() => parseAtEverySplit(xml))).toBe(`accepted ${expected}`);
-    expect(await parseAsyncEveryWay(xml)).toBe(`accepted ${expected}`);
+    expect(verdict(() => parseAllModes(xml))).toBe(`accepted ${expected}`);
+    expect(verdict(() => parseAtEverySplit(xml))).toBe(`accepted ${expected}`);
+    expect(await parseAsyncAllModes(xml)).toBe(`accepted ${expected}`);
   });
 });
 
 describe('every API agrees on the error, and where it is, in documents the reader rejects', () => {
   it.each(REJECTED)('%j', async (xml, expected) => {
-    expect(everyWay(() => parseEveryWay(xml))).toBe(`rejected ${expected}`);
-    expect(everyWay(() => parseAtEverySplit(xml))).toBe(`rejected ${expected}`);
-    expect(await parseAsyncEveryWay(xml)).toBe(`rejected ${expected}`);
+    expect(verdict(() => parseAllModes(xml))).toBe(`rejected ${expected}`);
+    expect(verdict(() => parseAtEverySplit(xml))).toBe(`rejected ${expected}`);
+    expect(await parseAsyncAllModes(xml)).toBe(`rejected ${expected}`);
   });
 });
 
@@ -183,16 +183,16 @@ describe('every API agrees under each option that changes how events are deliver
     [{ copyStrings: true }],
     [{ coalescing: true, reportEntityBoundaries: true }],
   ] as readonly [InputOptions][])('with %o', async (options) => {
-    expect(parseEveryWay(xml, options)).toBe(expected);
+    expect(parseAllModes(xml, options)).toBe(expected);
     expect(parseAtEverySplit(xml, options)).toBe(expected);
-    expect(await parseAsyncEveryWay(xml, options)).toBe(`accepted ${expected}`);
+    expect(await parseAsyncAllModes(xml, options)).toBe(`accepted ${expected}`);
   });
 
   it('when not namespace-aware, reporting the declarations as attributes', async () => {
     const plain = '<r p:a="T" xmlns:p="urn:p">xyT<i>T</i><p:e></p:e>z</r>';
-    expect(parseEveryWay(xml, { namespaceAware: false })).toBe(plain);
+    expect(parseAllModes(xml, { namespaceAware: false })).toBe(plain);
     expect(parseAtEverySplit(xml, { namespaceAware: false })).toBe(plain);
-    expect(await parseAsyncEveryWay(xml, { namespaceAware: false })).toBe(`accepted ${plain}`);
+    expect(await parseAsyncAllModes(xml, { namespaceAware: false })).toBe(`accepted ${plain}`);
   });
 });
 
@@ -219,6 +219,6 @@ describe('every event, with its details and its location, is the same at every c
   const documents = [...ACCEPTED.map(([xml]) => xml), ...REJECTED.map(([xml]) => xml), ...MARKUP];
 
   it.each(OPTIONS)('with %o', (options) => {
-    for (const xml of documents) expect(() => eventsEveryWay(xml, options), xml).not.toThrow();
+    for (const xml of documents) expect(() => eventsAllModes(xml, options), xml).not.toThrow();
   });
 });

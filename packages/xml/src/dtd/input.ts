@@ -1,43 +1,42 @@
+import type { ErrorReporter } from '@/cursor/core/error-reporter';
 import type { ExpansionContext } from '@/entities/attribute-value';
-import type { ExceededLimit } from '@/entities/limits';
 import { ErrorCode } from '@/errors/codes';
 import type { Location } from '@/errors/xml-error';
 import { ResolutionError } from '@/resolvers/resolver';
-import { NAME_CLASSES, NameClass } from '@/scan/classes';
-import { Char } from '@/util/chars';
+import { Char, isQuote } from '@/util/chars';
 import { ErrorFactory } from '@/util/errors';
-import { isNcName, isNmtoken, isXmlName, splitQName } from '@/util/names';
+import { NAME_CLASSES } from '@/util/names/name-chars';
+import * as NameClass from '@/util/names/name-classes';
+import { isNmtoken, isXmlName, splitLexicalQName } from '@/util/names/names';
 import { normalizeLineEnds } from '@/util/normalize';
 import { isWhitespaceChar } from '@/util/whitespace';
 import type { EntityDeclaration } from './declarations.ts';
 import type { DeclarationStore } from './store.ts';
 
-// Module-level constants, so V8 can inline them.
-const { NONE: NOT_IN_NAMES, NAME_START_CHAR } = NameClass;
-const {
-  APOSTROPHE,
-  CARRIAGE_RETURN,
-  DOUBLE_QUOTE,
-  LINE_FEED,
-  LINE_SEPARATOR,
-  NEXT_LINE,
-  NON_ASCII,
-  PERCENT,
-  SEMICOLON,
-  SPACE,
-  TAB,
-} = Char;
-
 /** Why a parameter-entity reference inside a declaration fails in the internal subset (WFC: PEs in Internal Subset). */
 export const PE_IN_INTERNAL_SUBSET =
   'Parameter-entity references are not allowed inside declarations in the internal subset';
 
-/**
- * One stretch of DTD text being read: a subset, or the replacement text of a parameter entity.
- * Reading a parameter-entity reference pushes a frame for its text; reaching the frame's end pops it.
- */
-export interface Frame {
+/** Text for the DTD parser to read: a subset, or a parameter entity's replacement text. */
+export interface DtdText {
+  /** The text; an external entity's comes after its text declaration, with line ends normalized. */
   readonly text: string;
+  /** The URI its references resolve against, which for external text is where it was read from. */
+  readonly baseURI: string | undefined;
+  /** The location of an index in `text`; undefined for an internal entity, whose errors are at its reference. */
+  readonly locate: ((index: number) => Location) | undefined;
+}
+
+/** Text whose places have locations of their own: a subset, or an external parameter entity. */
+export interface LocatedText extends DtdText {
+  readonly locate: (index: number) => Location;
+}
+
+/**
+ * One stretch of DTD text being read. Reading a parameter-entity reference pushes a frame for its
+ * replacement text; reaching the frame's end pops it.
+ */
+export interface Frame extends LocatedText {
   /** Where reading has got to in `text`. */
   pos: number;
   /** Where the frame's text ends in `text`. */
@@ -46,84 +45,37 @@ export interface Frame {
   readonly entityName: string | undefined;
   /** Whether the frame is the external subset or an external parameter entity, where references may occur inside declarations. */
   readonly isExternal: boolean;
-  /** Whether the frame is document text read in place, whose literals still need their line ends normalized. */
-  readonly isDocumentText: boolean;
   /** Whether the frame was referenced between declarations, so it must hold whole declarations (WFC: PE Between Declarations). */
   readonly betweenDeclarations: boolean;
-  readonly baseURI: string | undefined;
-  /** The location of an index in this frame. */
-  readonly locate: (index: number) => Location;
 }
 
-/** A quoted literal read from a frame: its content, and where it starts, for errors found in it later. */
-export interface Literal {
-  /** The content between the quotes, with line ends normalized. */
-  readonly value: string;
+/** A position in a frame's text, for errors found once reading has moved on. */
+export interface FramePosition {
   readonly frame: Frame;
-  /** Where the opening quote is in `frame`'s text. */
+  /** The index in `frame`'s text. */
   readonly start: number;
 }
 
-/** External text a resolver supplied, its text declaration already read. */
-export interface ExternalText {
-  /** The text after its text declaration, line ends normalized. */
-  readonly text: string;
-  /** The URI it was read from. */
-  readonly systemId: string | undefined;
-  /** The location of an index in `text`. */
-  readonly locate: (index: number) => Location;
+/** A quoted literal, at its opening quote. */
+export interface Literal extends FramePosition {
+  /** The content between the quotes, with line ends normalized. */
+  readonly value: string;
 }
 
 /** What the DTD parser needs from its reader. */
 export interface DtdContext extends Omit<ExpansionContext, 'fail' | 'error'> {
-  /** Throws a fatal error at a location, naming the entities that led there. */
-  fail(code: ErrorCode, message: string, location: Location, entities: readonly string[]): never;
-
-  /** Reports a recoverable error. */
-  error(code: ErrorCode, message: string, location: Location): void;
+  readonly errors: Pick<ErrorReporter, 'warn' | 'error' | 'fatal'>;
+  /** Whether to report the validity constraints the DTD breaks. */
+  readonly isValidating: boolean;
 
   /** Reads an external parameter entity, or returns undefined when it is not read. */
-  readParameterEntity(entity: EntityDeclaration): ExternalText | undefined;
-
-  /** Reports a warning about the DTD; absent when nothing listens for warnings. */
-  warn?(code: ErrorCode, message: string, location: Location): void;
-
-  /** Reports a validity constraint the DTD breaks; present only when validating. */
-  invalid?(code: ErrorCode, message: string, location: Location): void;
+  readParameterEntity(entity: EntityDeclaration): DtdText | undefined;
 }
 
-/** A parameter entity's replacement text, and where it came from. */
-export interface Replacement {
-  readonly text: string;
-  /** Whether it came from an external entity, whose declarations count as external. */
-  readonly isExternal: boolean;
-  /** The base URI the entity's own references resolve against. */
-  readonly baseURI: string | undefined;
-  /** The location of an index in `text`, for an external entity; an internal one reports its reference. */
-  readonly locate?: (index: number) => Location;
-}
-
-/** The frame a parameter entity expands into, with a space either side of its text (§4.4.8). */
-function expansionFrame(
-  entityName: string,
-  replacement: Replacement,
-  from: Frame,
-  referenceStart: number,
-  betweenDeclarations: boolean
-): Frame {
-  const text = ` ${replacement.text} `;
-  return {
-    text,
-    pos: 0,
-    end: text.length,
-    entityName,
-    isExternal: replacement.isExternal || from.isExternal,
-    isDocumentText: false,
-    betweenDeclarations,
-    baseURI: replacement.baseURI,
-    // The padding space before the text maps to its first character.
-    locate: (index) => (replacement.locate ? replacement.locate(Math.max(0, index - 1)) : from.locate(referenceStart)),
-  };
+/** The frame that reads a subset, from `pos` to `end` in a text: the internal one is read in place in the document's. */
+export function subsetFrame(source: LocatedText, isExternal: boolean, pos = 0, end = source.text.length): Frame {
+  const { text, baseURI, locate } = source;
+  return { text, pos, end, entityName: undefined, isExternal, betweenDeclarations: false, baseURI, locate };
 }
 
 /**
@@ -155,11 +107,6 @@ export class DtdInput {
     this.#frame = frame;
   }
 
-  /** How many frames are being read. */
-  get depth(): number {
-    return this.#frames.length;
-  }
-
   /** Whether the document is XML 1.1. */
   get version11(): boolean {
     return this.#context.version11;
@@ -179,51 +126,66 @@ export class DtdInput {
     return frame.pos < frame.end ? frame.text.charCodeAt(frame.pos) : -1;
   }
 
+  /** Moves past `expected` if the current frame goes on with it; returns whether it did. */
+  accept(expected: string): boolean {
+    const found = this.startsWith(expected);
+    if (found) this.advance(expected.length);
+    return found;
+  }
+
   /** Whether the current frame goes on with `expected`. */
   startsWith(expected: string): boolean {
     const frame = this.currentFrame();
     return frame.pos + expected.length <= frame.end && frame.text.startsWith(expected, frame.pos);
   }
 
-  /** Moves past `n` characters of the current frame. */
-  advance(n = 1): void {
-    this.currentFrame().pos += n;
+  /** Moves past `count` characters of the current frame. */
+  advance(count = 1): void {
+    this.currentFrame().pos += count;
   }
 
-  /** The location of the current position. */
-  location(): Location {
+  /** Moves past the delimiter that must come next, or fails. */
+  expect(delimiter: number, code: ErrorCode, message: string): void {
+    if (this.currentChar() !== delimiter) this.fail(code, message);
+    this.advance();
+  }
+
+  /** Moves past the delimiter that must come next, or fails; it must be in `startFrame`, the entity the construct began in. */
+  expectInSameEntity(delimiter: number, code: ErrorCode, message: string, startFrame: Frame, construct: string): void {
+    if (this.currentChar() === delimiter) this.checkSameEntity(startFrame, construct);
+    this.expect(delimiter, code, message);
+  }
+
+  /** The current position. */
+  currentPosition(): FramePosition {
     const frame = this.currentFrame();
-    return frame.locate(frame.pos);
+    return { frame, start: frame.pos };
   }
 
-  /** The parameter entities being read, outermost first, for errors. */
-  openEntityNames(): string[] {
-    return this.#frames.flatMap((frame) => (frame.entityName === undefined ? [] : [frame.entityName]));
+  /** The location of a position, by default the current one. */
+  location({ frame, start } = this.currentPosition()): Location {
+    return frame.locate(start);
   }
 
-  /** Throws a fatal error at the current position. */
-  fail(code: ErrorCode, message: string): never {
-    return this.failAt(code, message, this.location());
+  /** Throws a fatal error at a position, by default the current one, naming the parameter entities being read, outermost first. */
+  fail(code: ErrorCode, message: string, at?: FramePosition): never {
+    const openEntities = this.#frames.flatMap((frame) => frame.entityName ?? []);
+    return this.#context.errors.fatal(code, message, this.location(at), openEntities);
   }
 
-  /** Throws a fatal error at a location, naming the parameter entities being read. */
-  failAt(code: ErrorCode, message: string, location: Location): never {
-    return this.#context.fail(code, message, location, this.openEntityNames());
-  }
-
-  /** Throws a fatal error at a literal read earlier, naming the parameter entities being read. */
-  failAtLiteral(code: ErrorCode, message: string, literal: Literal): never {
-    return this.failAt(code, message, literal.frame.locate(literal.start));
+  /** Reports a recoverable error at a position, by default the current one. */
+  reportError(code: ErrorCode, message: string, at?: FramePosition): void {
+    this.#context.errors.error(code, message, this.location(at));
   }
 
   /** Reports a warning here. */
   reportWarning(code: ErrorCode, message: string): void {
-    this.#context.warn?.(code, message, this.location());
+    this.#context.errors.warn(code, message, this.location());
   }
 
   /** Reports a validity constraint broken here, when validating. */
   reportInvalid(code: ErrorCode, message: string): void {
-    this.#context.invalid?.(code, message, this.location());
+    if (this.#context.isValidating) this.reportError(code, message);
   }
 
   /** Reports when markup that began in one entity ends in another (the PE nesting constraints). */
@@ -233,44 +195,49 @@ export class DtdInput {
   }
 
   /** Whether declarations read here count as external, which `standalone="yes"` does not count. */
-  isInExternal(): boolean {
+  isExternalMarkup(): boolean {
     // Every frame above the subset's is a parameter entity's, whose declarations count as external too.
     return this.#frames.length > 1 || this.currentFrame().isExternal;
   }
 
   // Between declarations
 
-  /** Skips whitespace and parameter-entity references between declarations, leaving entities that end, down to `minDepth` frames. */
-  skipSeparators(minDepth: number): void {
+  /** Skips whitespace and parameter-entity references between declarations, leaving entities that end, but not the subset. */
+  skipSeparators(): void {
     for (;;) {
       this.skipWhitespace();
       const char = this.currentChar();
-      if (char === -1 && this.#frames.length > minDepth) {
-        this.pop();
-        continue;
-      }
-      if (char !== PERCENT) return;
-      this.#expandParameterReference(true);
+      if (char === -1 && this.#frames.length > 1) this.pop();
+      else if (char === Char.PERCENT) this.#expandParameterReference(true);
+      else return;
     }
   }
 
-  /** Leaves the current frame, noting the end of a parameter entity. */
+  /** Leaves the current frame, noting the end of a parameter entity; one referenced between declarations can't end inside one. */
   pop(): void {
-    const frame = this.#frames.pop() as Frame;
+    const { entityName, betweenDeclarations } = this.currentFrame();
+    const message = 'A parameter entity between declarations must hold whole declarations';
+    if (betweenDeclarations && this.inDeclaration) this.fail(ErrorCode.WF_PE_BETWEEN_DECLARATIONS, message);
+    this.#frames.pop();
     this.#frame = this.#frames.at(-1);
-    if (frame.entityName !== undefined) this.#store.items.push({ kind: 'endEntity', name: frame.entityName });
+    if (entityName !== undefined) this.#store.items.push({ kind: 'endEntity', name: entityName });
   }
 
-  /** Whether NEL and LS are whitespace in the current frame: only document text still holds them, elsewhere line ends are normalized. */
+  /** Whether a frame reads the document's own text in place, whose line ends are not normalized yet, as elsewhere. */
+  #isDocumentText(frame: Frame): boolean {
+    return !frame.isExternal && frame.entityName === undefined;
+  }
+
+  /** Whether NEL and LS are whitespace in the current frame: only document text still holds them. */
   #hasVersion11LineEnds(): boolean {
-    return this.#context.version11 && this.currentFrame().isDocumentText;
+    return this.#context.version11 && this.#isDocumentText(this.currentFrame());
   }
 
   /** Whether a code unit ends a name or keyword in the current frame: a delimiter, or whitespace. */
   #isDelimiter(char: number): boolean {
-    if (char < NON_ASCII) return DELIMITERS[char] === 1;
+    if (char < Char.NON_ASCII) return DELIMITERS[char] === 1;
     // Past ASCII only the XML 1.1 line ends are whitespace.
-    return (char === NEXT_LINE || char === LINE_SEPARATOR) && this.#hasVersion11LineEnds();
+    return (char === Char.NEXT_LINE || char === Char.LINE_SEPARATOR) && this.#hasVersion11LineEnds();
   }
 
   /** Skips whitespace in the current frame; returns how much there was. */
@@ -290,82 +257,73 @@ export class DtdInput {
    * read, which stops later declarations.
    */
   #expandParameterReference(betweenDeclarations: boolean): boolean {
-    const frame = this.currentFrame();
-    const referenceStart = frame.pos;
-    frame.pos++;
+    const reference = this.currentPosition();
+    this.advance();
     const name = this.readName('a parameter entity name');
-    if (this.currentChar() !== SEMICOLON)
-      this.fail(ErrorCode.WF_REFERENCE, 'Expected ; after the parameter entity name');
-    frame.pos++;
-    if (!this.isInExternal()) this.#store.hasParameterReferences = true;
-    const replacement = this.replacementOf(name, frame, referenceStart);
+    this.expect(Char.SEMICOLON, ErrorCode.WF_REFERENCE, 'Expected ; after the parameter entity name');
+    if (!this.isExternalMarkup()) this.#store.hasParameterReferences = true;
+    const replacement = this.resolveParameterEntity(name, reference);
     if (replacement === undefined) return false;
     // An entity inside a declaration does not count toward the total, as in the JDK.
-    const exceeded = this.countExpansion(replacement, betweenDeclarations);
-    if (exceeded) this.fail(exceeded.code, exceeded.message);
-    const entity = `%${name}`;
-    this.#store.items.push({ kind: 'startEntity', name: entity });
-    this.push(expansionFrame(entity, replacement, frame, referenceStart, betweenDeclarations));
+    this.countExpansion(replacement, betweenDeclarations);
+    const { baseURI, locate } = replacement;
+    // The text gets a space either side (§4.4.8); the one before it maps to its first character.
+    const text = ` ${replacement.text} `;
+    const entityName = `%${name}`;
+    this.#store.items.push({ kind: 'startEntity', name: entityName });
+    this.push({
+      text,
+      pos: 0,
+      end: text.length,
+      entityName,
+      isExternal: locate !== undefined || reference.frame.isExternal,
+      betweenDeclarations,
+      baseURI,
+      locate: (index) => (locate === undefined ? this.location(reference) : locate(Math.max(0, index - 1))),
+    });
     return true;
   }
 
-  /** Counts an expansion of a parameter entity against the limits; returns the limit it goes over. */
-  countExpansion(replacement: Replacement, countsTowardTotal: boolean): ExceededLimit | undefined {
-    const counter = this.#context.counter;
-    return replacement.isExternal
-      ? counter.countExternalExpansion()
-      : counter.countParameterExpansion(replacement.text.length, countsTowardTotal);
-  }
-
-  /** Finds the declared parameter entity `entity`, referred to at `referenceStart` in `frame`, failing on recursion; undefined when not declared. */
-  #findParameterEntity(
-    name: string,
-    entity: string,
-    frame: Frame,
-    referenceStart: number
-  ): EntityDeclaration | undefined {
-    if (this.#frames.some((open) => open.entityName === entity)) {
-      this.failAt(ErrorCode.WF_RECURSIVE_ENTITY, `The entity %${name}; refers to itself`, frame.locate(referenceStart));
-    }
-    const declaration = this.#store.parameterEntities.get(name);
-    if (declaration === undefined) {
-      const location = frame.locate(referenceStart);
-      if (this.#store.isStandalone) {
-        this.failAt(ErrorCode.WF_UNDECLARED_ENTITY, `The entity %${name}; is not declared`, location);
-      }
-      this.#context.error(ErrorCode.VC_ENTITY_DECLARED, `The entity %${name}; is not declared`, location);
-    }
-    return declaration;
+  /** Counts an expansion of a parameter entity, failing at a place, by default here, when it goes over a limit. */
+  countExpansion({ text, locate }: DtdText, countsTowardTotal: boolean, at?: FramePosition): void {
+    const { counter } = this.#context;
+    const problem =
+      locate === undefined ? counter.countParameterExpansion(text.length, countsTowardTotal) : counter.countExpansion();
+    if (problem) this.fail(problem.code, problem.message, at);
   }
 
   /** The replacement text of a parameter entity, reading an external one; undefined when it is not read. */
-  #readReplacement(entity: EntityDeclaration): Replacement | undefined {
+  #readReplacement(entity: EntityDeclaration): DtdText | undefined {
     if (entity.value !== undefined)
-      return { text: entity.value, isExternal: false, baseURI: this.currentFrame().baseURI };
-    let external;
+      return { text: entity.value, baseURI: this.currentFrame().baseURI, locate: undefined };
     try {
-      external = this.#context.readParameterEntity(entity);
+      return this.#context.readParameterEntity(entity);
     } catch (error) {
       // A read the access lists refuse is reported and skipped; any other refusal fails the DTD at the reference.
       const refusal = ErrorFactory.expect(error, ResolutionError);
       if (refusal.code !== ErrorCode.ACCESS_REFUSED) this.fail(refusal.code, refusal.message);
-      this.#context.error(refusal.code, refusal.message, this.location());
+      this.reportError(refusal.code, refusal.message);
       return undefined;
     }
-    if (external === undefined) return undefined;
-    return { text: external.text, isExternal: true, baseURI: external.systemId, locate: external.locate };
   }
 
-  /** The replacement text of a parameter entity referred to at `referenceStart`; undefined, and noted as skipped, when it is not read. */
-  replacementOf(name: string, frame: Frame, referenceStart: number): Replacement | undefined {
-    const entity = `%${name}`;
-    const declaration = this.#findParameterEntity(name, entity, frame, referenceStart);
-    const replacement = declaration === undefined ? undefined : this.#readReplacement(declaration);
+  /** The replacement text of the parameter entity referred to at `reference`; undefined, and noted as skipped, when not read. */
+  resolveParameterEntity(name: string, reference: FramePosition): DtdText | undefined {
+    const entityName = `%${name}`;
+    if (this.#frames.some((open) => open.entityName === entityName))
+      this.fail(ErrorCode.WF_RECURSIVE_ENTITY, `The entity %${name}; refers to itself`, reference);
+    const declaration = this.#store.parameterEntities.get(name);
+    if (declaration === undefined) {
+      const message = `The entity %${name}; is not declared`;
+      if (this.#store.isStandalone) this.fail(ErrorCode.WF_UNDECLARED_ENTITY, message, reference);
+      this.reportError(ErrorCode.VC_ENTITY_DECLARED, message, reference);
+    }
+    const replacement = declaration && this.#readReplacement(declaration);
     if (replacement !== undefined) return replacement;
-    this.#store.items.push({ kind: 'skippedEntity', name: entity });
+    this.#store.items.push({ kind: 'skippedEntity', name: entityName });
     // Declarations after an entity that is not read are not applied, unless the document is standalone (§5.1).
     this.#store.hasUnreadDeclarations = true;
-    if (!this.#store.isStandalone) this.#store.stoppedApplying = true;
+    if (!this.#store.isStandalone) this.#store.ignoresDeclarations = true;
     return undefined;
   }
 
@@ -373,7 +331,7 @@ export class DtdInput {
 
   /** Skips whitespace inside a declaration, which must be there. */
   requireWhitespace(): void {
-    if (this.optionalWhitespace() === 0) this.fail(ErrorCode.WF_DECLARATION, 'Expected whitespace');
+    if (this.acceptWhitespace() === 0) this.fail(ErrorCode.WF_DECLARATION, 'Expected whitespace');
   }
 
   /**
@@ -381,15 +339,15 @@ export class DtdInput {
    * frame allows them; returns how much it skipped. The end of an entity counts as a space, and so
    * does a reference to an entity that is not read, so the declaration can still be parsed.
    */
-  optionalWhitespace(): number {
+  acceptWhitespace(): number {
     let skipped = 0;
     for (;;) {
       skipped += this.skipWhitespace();
       const char = this.currentChar();
       if (char === -1 && this.#frames.length > 1) {
-        this.#leaveEndedFrame();
+        this.pop();
         skipped++;
-      } else if (char === PERCENT && this.#startsReference()) {
+      } else if (char === Char.PERCENT && this.#startsReference()) {
         if (!this.currentFrame().isExternal) this.fail(ErrorCode.WF_PE_IN_INTERNAL_SUBSET, PE_IN_INTERNAL_SUBSET);
         if (!this.#expandParameterReference(false)) skipped++;
       } else {
@@ -397,18 +355,6 @@ export class DtdInput {
       }
     }
     return skipped;
-  }
-
-  /** Leaves an ended frame inside a declaration; one referenced between declarations must not end inside one. */
-  #leaveEndedFrame(): void {
-    const frame = this.currentFrame();
-    if (frame.betweenDeclarations && this.inDeclaration) {
-      this.fail(
-        ErrorCode.WF_PE_BETWEEN_DECLARATIONS,
-        'A parameter entity between declarations must hold whole declarations'
-      );
-    }
-    this.pop();
   }
 
   /** Whether `%` here starts a reference rather than the `%` of a parameter-entity declaration. */
@@ -438,12 +384,13 @@ export class DtdInput {
     const start = frame.pos;
     // eslint-disable-next-line prefer-code-point -- ASCII names only; others take the full check
     const first = text.charCodeAt(start);
-    if (start >= end || first >= NON_ASCII || (NAME_CLASSES[first] as number) < NAME_START_CHAR) return undefined;
+    if (start >= end || first >= Char.NON_ASCII || (NAME_CLASSES[first] as number) < NameClass.NAME_START_CHAR)
+      return undefined;
     let pos = start + 1;
     while (pos < end) {
       // eslint-disable-next-line prefer-code-point -- ASCII names only
       const char = text.charCodeAt(pos);
-      if (char >= NON_ASCII || NAME_CLASSES[char] === NOT_IN_NAMES) break;
+      if (char >= Char.NON_ASCII || NAME_CLASSES[char] === NameClass.NONE) break;
       pos++;
     }
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
@@ -452,10 +399,19 @@ export class DtdInput {
     return text.slice(start, pos);
   }
 
-  /** Reads a name and checks it against Namespaces: a QName when `isQName`, for elements and attributes, and no colon for the others. */
-  readCheckedName(expected: string, isQName: boolean): string {
+  /** Reads the name of an element or attribute, which must be a QName when namespaces are on. */
+  readQName(expected: string): string {
     const name = this.readName(expected);
-    this.checkNamespaceName(name, isQName);
+    if (this.#context.namespaceAware && name.includes(':') && splitLexicalQName(name) === undefined)
+      this.fail(ErrorCode.NS_QNAME, `${name} is not a qualified name`);
+    return name;
+  }
+
+  /** Reads the name of an entity, notation or processing instruction, which must not hold a colon when namespaces are on. */
+  readNcName(expected: string): string {
+    const name = this.readName(expected);
+    if (this.#context.namespaceAware && name.includes(':'))
+      this.fail(ErrorCode.NS_COLON, `${name} must not contain a colon`);
     return name;
   }
 
@@ -479,10 +435,10 @@ export class DtdInput {
   readKeyword(word: string): boolean {
     if (!this.startsWith(word)) return false;
     const frame = this.currentFrame();
+    const wordEnd = frame.pos + word.length;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const after = frame.text.charCodeAt(frame.pos + word.length);
-    if (frame.pos + word.length < frame.end && !this.#isDelimiter(after)) return false;
-    frame.pos += word.length;
+    if (wordEnd < frame.end && !this.#isDelimiter(frame.text.charCodeAt(wordEnd))) return false;
+    frame.pos = wordEnd;
     return true;
   }
 
@@ -493,9 +449,7 @@ export class DtdInput {
   readLiteral(literalKind: string): Literal {
     const frame = this.currentFrame();
     const quote = this.currentChar();
-    if (quote !== DOUBLE_QUOTE && quote !== APOSTROPHE) {
-      this.fail(ErrorCode.WF_DECLARATION, `Expected a quoted ${literalKind}`);
-    }
+    if (!isQuote(quote)) this.fail(ErrorCode.WF_DECLARATION, `Expected a quoted ${literalKind}`);
     // eslint-disable-next-line prefer-code-point -- a quote character
     const closingQuote = frame.text.indexOf(String.fromCharCode(quote), frame.pos + 1);
     if (closingQuote === -1 || closingQuote >= frame.end)
@@ -508,23 +462,12 @@ export class DtdInput {
 
   /** Text read from a frame, with its line ends normalized if it is document text read in place (§2.11). */
   normalizeLineEndsOf(frame: Frame, text: string): string {
-    return frame.isDocumentText ? normalizeLineEnds(text, this.#context.version11) : text;
-  }
-
-  /** Checks a name against Namespaces: a QName when `isQName`, for elements and attributes, and no colon for the others. */
-  checkNamespaceName(name: string, isQName: boolean): void {
-    // A name without a colon is an NCName, so it passes either way.
-    if (!this.#context.namespaceAware || !name.includes(':')) return;
-    if (!isQName) this.fail(ErrorCode.NS_COLON, `${name} must not contain a colon`);
-    const qName = splitQName(name);
-    if (qName === undefined || (qName[0] !== '' && !isNcName(qName[1]))) {
-      this.fail(ErrorCode.NS_QNAME, `${name} is not a qualified name`);
-    }
+    return this.#isDocumentText(frame) ? normalizeLineEnds(text, this.#context.version11) : text;
   }
 }
 
 /** Which ASCII code units end a name or keyword in a declaration: whitespace, and these delimiters. */
-const DELIMITERS = new Uint8Array(NON_ASCII);
+const DELIMITERS = new Uint8Array(Char.NON_ASCII);
 // eslint-disable-next-line prefer-code-point -- ASCII delimiters
 for (const char of Array.from('>()|,%"\'?*+[;', (delimiter) => delimiter.charCodeAt(0))) DELIMITERS[char] = 1;
-for (const char of [SPACE, TAB, LINE_FEED, CARRIAGE_RETURN]) DELIMITERS[char] = 1;
+for (const char of [Char.SPACE, Char.TAB, Char.LINE_FEED, Char.CARRIAGE_RETURN]) DELIMITERS[char] = 1;

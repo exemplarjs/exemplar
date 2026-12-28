@@ -10,7 +10,7 @@ import {
 } from '@/index';
 import { CREATE_READER, type StreamReader as Cursor } from '@/internal';
 
-/** The chunk sizes `parseEveryWay` feeds bytes in. */
+/** The chunk sizes `parseAllModes` feeds bytes in. */
 const CHUNK_SIZES = [1, 2, 3, 7, 64];
 
 /** Creates a reader typed as `@exemplarjs/xml/internal` has it, with the members exemplar's own packages read. */
@@ -44,7 +44,7 @@ function fed(bytes: Uint8Array, size: number, options: InputOptions): string {
 }
 
 /** Reads a document as event objects; returns the canonical form. */
-function events(source: Source, options: InputOptions): string {
+function canonicalFromEvents(source: Source, options: InputOptions): string {
   let out = '';
   for (const event of new XMLInputFactory(options).createEventReader(source)) out += writeEvent(event);
   return out;
@@ -64,21 +64,21 @@ function outcome(read: () => string): { summary: string; error?: XMLError } {
  * Parses a document as a string, as UTF-8 bytes, in chunks, fed to an async reader and as events; all must agree.
  * Returns the canonical form or throws the XMLError.
  */
-export function parseEveryWay(xml: string, options: InputOptions = {}): string {
+export function parseAllModes(xml: string, options: InputOptions = {}): string {
   const bytes = new TextEncoder().encode(xml);
   const first = outcome(() => canonical(xml, options));
-  const ways: [string, () => string][] = [
+  const modes: [string, () => string][] = [
     ['bytes', () => canonical(bytes, options)],
     ...CHUNK_SIZES.map((size): [string, () => string] => [
       `chunks of ${size}`,
       () => canonical(chunks(bytes, size), options),
     ]),
     ...[1, 7].map((size): [string, () => string] => [`fed in chunks of ${size}`, () => fed(bytes, size, options)]),
-    ['events', () => events(bytes, options)],
+    ['events', () => canonicalFromEvents(bytes, options)],
   ];
-  for (const [way, read] of ways) {
+  for (const [mode, read] of modes) {
     const { summary } = outcome(read);
-    if (summary !== first.summary) throw new Error(`As ${way}: ${summary}, but as a string: ${first.summary}`);
+    if (summary !== first.summary) throw new Error(`As ${mode}: ${summary}, but as a string: ${first.summary}`);
   }
   if (first.error) throw first.error;
   return first.summary.slice('accepted '.length);
@@ -176,10 +176,10 @@ function eventsFed(bytes: Uint8Array, size: number, options: InputOptions): stri
  * Reads a document's UTF-8 bytes whole, in chunks, split in two at every offset, and fed to an async reader;
  * every event, its details and its location must agree. Returns the events, with the error last if it fails.
  */
-export function eventsEveryWay(xml: string, options: InputOptions = {}): string[] {
+export function eventsAllModes(xml: string, options: InputOptions = {}): string[] {
   const bytes = new TextEncoder().encode(xml);
   const first = eventsFrom([bytes], options);
-  const ways: [string, () => string[]][] = [
+  const modes: [string, () => string[]][] = [
     ...CHUNK_SIZES.map((size): [string, () => string[]] => [
       `chunks of ${size}`,
       () => eventsFrom(chunks(bytes, size), options),
@@ -189,22 +189,23 @@ export function eventsEveryWay(xml: string, options: InputOptions = {}): string[
       () => eventsFed(bytes, size, options),
     ]),
   ];
-  for (let at = 1; at < bytes.length; at++) ways.push([`split at ${at}`, () => eventsFrom(halves(bytes, at), options)]);
-  for (const [way, read] of ways) {
+  for (let at = 1; at < bytes.length; at++)
+    modes.push([`split at ${at}`, () => eventsFrom(splitAt(bytes, at), options)]);
+  for (const [mode, read] of modes) {
     const got = read();
     const differs = got.findIndex((event, i) => event !== first[i]);
     if (differs !== -1 || got.length !== first.length) {
       const i = differs === -1 ? Math.min(got.length, first.length) : differs;
-      throw new Error(`As ${way}, event ${i} is ${got[i]}, but read whole it is ${first[i]}`);
+      throw new Error(`As ${mode}, event ${i} is ${got[i]}, but read whole it is ${first[i]}`);
     }
   }
   return first;
 }
 
-/** Returns the XMLError a document raises, read every way. */
+/** Returns the XMLError a document raises, read in every mode. */
 export function errorOf(xml: string, options: InputOptions = {}): XMLError {
   try {
-    parseEveryWay(xml, options);
+    parseAllModes(xml, options);
   } catch (error) {
     if (error instanceof XMLError) return error;
     throw error;
@@ -213,7 +214,7 @@ export function errorOf(xml: string, options: InputOptions = {}): XMLError {
 }
 
 /** Splits bytes in two at one offset. */
-function* halves(bytes: Uint8Array, at: number): Generator<Uint8Array> {
+function* splitAt(bytes: Uint8Array, at: number): Generator<Uint8Array> {
   yield bytes.subarray(0, at);
   yield bytes.subarray(at);
 }
@@ -226,14 +227,14 @@ export function parseAtEverySplit(xml: string, options: InputOptions = {}): stri
   const bytes = new TextEncoder().encode(xml);
   const first = outcome(() => canonical(xml, options));
   for (let at = 1; at < bytes.length; at++) {
-    const split = outcome(() => canonical(halves(bytes, at), options)).summary;
+    const split = outcome(() => canonical(splitAt(bytes, at), options)).summary;
     const fedSplit = outcome(() => fedAt(bytes, at, options)).summary;
-    for (const [way, summary] of [
+    for (const [mode, summary] of [
       ['bytes', split],
       ['fed', fedSplit],
     ]) {
       if (summary !== first.summary)
-        throw new Error(`As ${way} split at ${at}: ${summary}, but as a string: ${first.summary}`);
+        throw new Error(`As ${mode} split at ${at}: ${summary}, but as a string: ${first.summary}`);
     }
   }
   if (first.error) throw first.error;
@@ -243,7 +244,7 @@ export function parseAtEverySplit(xml: string, options: InputOptions = {}): stri
 /** Feeds bytes to an async reader in two chunks split at one offset; returns the canonical form. */
 function fedAt(bytes: Uint8Array, at: number, options: InputOptions): string {
   const r = new XMLInputFactory(options).createAsyncStreamReader();
-  const pieces = [...halves(bytes, at)];
+  const pieces = [...splitAt(bytes, at)];
   let out = '';
   for (let event = r.next(); event !== EventType.END_DOCUMENT; event = r.next()) {
     if (event !== EventType.NEED_INPUT) out += write(r, event);
@@ -285,7 +286,7 @@ async function outcomeAsync(read: () => Promise<string>): Promise<string> {
 }
 
 /** Reads an asynchronous cursor to its end, awaiting input; returns the canonical form. */
-async function cursorAsync(source: Source, options: InputOptions): Promise<string> {
+async function canonicalAsync(source: Source, options: InputOptions): Promise<string> {
   const r = new XMLInputFactory(options).createAsyncStreamReader(source);
   let out = '';
   for (let event = r.next(); event !== EventType.END_DOCUMENT; event = r.next()) {
@@ -300,18 +301,18 @@ async function cursorAsync(source: Source, options: InputOptions): Promise<strin
  * Reads a document asynchronously from streams and async iterables, with the cursor and as event objects; all must
  * agree with the synchronous reader. Returns `accepted <canonical form>` or `rejected <code> at <line>:<column>`.
  */
-export async function parseAsyncEveryWay(xml: string, options: InputOptions = {}): Promise<string> {
+export async function parseAsyncAllModes(xml: string, options: InputOptions = {}): Promise<string> {
   const bytes = new TextEncoder().encode(xml);
   const first = outcome(() => canonical(xml, options)).summary;
   const factory = new XMLInputFactory(options);
-  const ways: [string, () => Promise<string>][] = [];
+  const modes: [string, () => Promise<string>][] = [];
   for (const size of [1, 5, 4096]) {
-    ways.push(
-      [`a stream in chunks of ${size}`, () => cursorAsync(byteStream(bytes, size), options)],
-      [`an async iterable in chunks of ${size}`, () => cursorAsync(byteIterable(bytes, size), options)]
+    modes.push(
+      [`a stream in chunks of ${size}`, () => canonicalAsync(byteStream(bytes, size), options)],
+      [`an async iterable in chunks of ${size}`, () => canonicalAsync(byteIterable(bytes, size), options)]
     );
   }
-  ways.push(
+  modes.push(
     [
       'async events',
       async () => {
@@ -339,8 +340,8 @@ export async function parseAsyncEveryWay(xml: string, options: InputOptions = {}
       },
     ]
   );
-  const summaries = await Promise.all(ways.map(async ([, read]) => outcomeAsync(read)));
-  for (const [index, [way]] of ways.entries())
-    if (summaries[index] !== first) throw new Error(`As ${way}: ${summaries[index]}, but synchronously: ${first}`);
+  const summaries = await Promise.all(modes.map(async ([, read]) => outcomeAsync(read)));
+  for (const [index, [mode]] of modes.entries())
+    if (summaries[index] !== first) throw new Error(`As ${mode}: ${summaries[index]}, but synchronously: ${first}`);
   return first;
 }

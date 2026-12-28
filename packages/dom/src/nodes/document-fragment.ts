@@ -1,9 +1,6 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import type { Document } from './document.ts';
 import { Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { DOCUMENT_FRAGMENT_NODE } = NodeType;
 
 /** A document fragment. */
 export class DocumentFragment extends Node {
@@ -13,7 +10,7 @@ export class DocumentFragment extends Node {
   }
 
   get nodeType(): number {
-    return DOCUMENT_FRAGMENT_NODE;
+    return NodeCode.DOCUMENT_FRAGMENT_NODE;
   }
 
   get nodeName(): string {

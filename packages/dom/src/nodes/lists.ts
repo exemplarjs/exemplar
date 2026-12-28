@@ -1,11 +1,8 @@
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { fail, orNull } from '@/names';
-import { NodeType } from '@/node-type';
 import type { Attr } from './attr.ts';
 import type { Element } from './element.ts';
 import type { Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { ATTRIBUTE_NODE } = NodeType;
 
 /** Walks a list as it is at each step, as `Array.prototype.values` does. */
 class ListIterator<T> implements IterableIterator<T> {
@@ -172,13 +169,15 @@ export class NamedNodeMap implements Iterable<Node> {
 
   setNamedItem(node: Node): Node | null {
     if (this._owner === undefined) fail('NoModificationAllowedError', 'This map is read-only');
-    if (node.nodeType !== ATTRIBUTE_NODE) fail('HierarchyRequestError', 'An attributes map holds only attributes');
+    if (node.nodeType !== NodeCode.ATTRIBUTE_NODE)
+      fail('HierarchyRequestError', 'An attributes map holds only attributes');
     return this._owner.setAttributeNode(node as Attr);
   }
 
   setNamedItemNS(node: Node): Node | null {
     if (this._owner === undefined) fail('NoModificationAllowedError', 'This map is read-only');
-    if (node.nodeType !== ATTRIBUTE_NODE) fail('HierarchyRequestError', 'An attributes map holds only attributes');
+    if (node.nodeType !== NodeCode.ATTRIBUTE_NODE)
+      fail('HierarchyRequestError', 'An attributes map holds only attributes');
     return this._owner.setAttributeNodeNS(node as Attr);
   }
 

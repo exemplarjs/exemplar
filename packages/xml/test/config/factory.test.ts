@@ -142,8 +142,8 @@ describe('XMLInputFactory internals', () => {
   it('CREATE_READER applies the same overrides again to each cursor, and others apart', () => {
     const factory = new XMLInputFactory();
     const overrides = { coalescing: true };
-    const texts = [overrides, overrides, { coalescing: false }].map((given) => {
-      const reader = factory[CREATE_READER]('<a>x<![CDATA[y]]></a>', given, false);
+    const texts = [overrides, overrides, { coalescing: false }].map((options) => {
+      const reader = factory[CREATE_READER]('<a>x<![CDATA[y]]></a>', options, false);
       reader.next();
       reader.next();
       return reader.text();
@@ -174,9 +174,9 @@ describe('XMLInputFactory internals', () => {
   it('hands every reader to the XInclude processor when one is set', () => {
     const calls: unknown[][] = [];
     const xinclude: XIncludeProcessor = {
-      createReader(source, opened, options, registry, input) {
+      createReader(source, inputSource, options, registry, input) {
         calls.push([source, options.coalescing, input === undefined]);
-        return new StreamReader(opened, options, registry, input);
+        return new StreamReader(inputSource, options, registry, input);
       },
     };
     const factory = new XMLInputFactory({ xinclude, coalescing: true });

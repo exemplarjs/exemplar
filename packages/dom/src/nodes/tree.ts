@@ -1,21 +1,10 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import type { Document } from './document.ts';
 import type { Element } from './element.ts';
 import type { Entity } from './entity.ts';
 import type { Node } from './node.ts';
 import type { Notation } from './notation.ts';
 import type { Text } from './text.ts';
-
-// Module-level constants, so V8 can inline them.
-const {
-  ELEMENT_NODE,
-  TEXT_NODE,
-  CDATA_SECTION_NODE,
-  ENTITY_REFERENCE_NODE,
-  ENTITY_NODE,
-  DOCUMENT_NODE,
-  NOTATION_NODE,
-} = NodeType;
 
 /** Whether two property values are the same, taking undefined as null. */
 export function same(value: unknown, other: unknown): boolean {
@@ -24,17 +13,17 @@ export function same(value: unknown, other: unknown): boolean {
 
 /** The document a node belongs to: itself, for a document. */
 export function documentOf(node: Node): Document | null {
-  return node.nodeType === DOCUMENT_NODE ? (node as Document) : node._owner;
+  return node.nodeType === NodeCode.DOCUMENT_NODE ? (node as Document) : node._owner;
 }
 
 /** Whether a node is text: a text node or a CDATA section. */
 export function isText(node: Node): node is Text {
-  return node.nodeType === TEXT_NODE || node.nodeType === CDATA_SECTION_NODE;
+  return node.nodeType === NodeCode.TEXT_NODE || node.nodeType === NodeCode.CDATA_SECTION_NODE;
 }
 
 /** Whether a node is an entity or notation the DTD declares. */
 export function isDeclaration(node: Node): node is Entity | Notation {
-  return node.nodeType === ENTITY_NODE || node.nodeType === NOTATION_NODE;
+  return node.nodeType === NodeCode.ENTITY_NODE || node.nodeType === NodeCode.NOTATION_NODE;
 }
 
 /** Whether a node is another or one of its descendants. */
@@ -63,7 +52,7 @@ export function copyBelow(source: Node, target: Node, copy: (node: Node) => Node
   while (current !== null) {
     const made = copy(current);
     into._append(made);
-    if (current.nodeType !== ENTITY_REFERENCE_NODE && current._first !== null) {
+    if (current.nodeType !== NodeCode.ENTITY_REFERENCE_NODE && current._first !== null) {
       into = made;
       current = current._first;
       continue;
@@ -81,8 +70,8 @@ export function copyBelow(source: Node, target: Node, copy: (node: Node) => Node
 /** The nearest element above a node, past entity references (DOM Level 3 Appendix B). */
 export function elementAbove(node: Node): Element | null {
   let current: Node | null = node._parent;
-  while (current !== null && current.nodeType !== ELEMENT_NODE)
-    current = current.nodeType === ENTITY_REFERENCE_NODE ? current._parent : null;
+  while (current !== null && current.nodeType !== NodeCode.ELEMENT_NODE)
+    current = current.nodeType === NodeCode.ENTITY_REFERENCE_NODE ? current._parent : null;
   return current as Element | null;
 }
 
@@ -90,7 +79,7 @@ export function elementAbove(node: Node): Element | null {
 export function markReadonly(root: Node, readonly: boolean): void {
   for (let current: Node | null = root; current !== null; current = following(current, root)) {
     current._readonly = readonly;
-    if (current.nodeType === ELEMENT_NODE)
+    if (current.nodeType === NodeCode.ELEMENT_NODE)
       for (const attr of (current as Element)._attributes) markReadonly(attr, readonly);
   }
 }
@@ -99,18 +88,19 @@ export function markReadonly(root: Node, readonly: boolean): void {
 export function normalizeBelow(root: Node, nfc: boolean): void {
   for (let current: Node | null = root; current !== null; current = following(current, root)) {
     if (current._first !== null) normalizeText(current, nfc);
-    if (current.nodeType === ELEMENT_NODE) for (const attr of (current as Element)._attributes) attr.normalize();
+    if (current.nodeType === NodeCode.ELEMENT_NODE)
+      for (const attr of (current as Element)._attributes) attr.normalize();
   }
 }
 
 /** Joins a node's adjacent text children and drops empty ones; NFC-normalizes text and CDATA when asked. */
 function normalizeText(parent: Node, nfc: boolean): void {
   for (let child = parent.firstChild; child !== null;) {
-    if (child.nodeType === TEXT_NODE) {
+    if (child.nodeType === NodeCode.TEXT_NODE) {
       child = normalizeTextChild(child as Text, nfc);
       continue;
     }
-    if (nfc && child.nodeType === CDATA_SECTION_NODE) normalizeCharacters(child as Text);
+    if (nfc && child.nodeType === NodeCode.CDATA_SECTION_NODE) normalizeCharacters(child as Text);
     child = child._next;
   }
 }
@@ -122,7 +112,7 @@ function normalizeTextChild(text: Text, nfc: boolean): Node | null {
     text.remove();
     return next;
   }
-  for (let sibling = next; sibling?.nodeType === TEXT_NODE; sibling = text._next) {
+  for (let sibling = next; sibling?.nodeType === NodeCode.TEXT_NODE; sibling = text._next) {
     text.appendData((sibling as Text)._data);
     sibling.remove();
   }

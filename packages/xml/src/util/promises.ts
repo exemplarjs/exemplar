@@ -4,6 +4,6 @@ function ignore(): void {
 }
 
 /** Marks a promise no one will wait for, so that its rejection is not reported as unhandled. */
-export function abandon(promise: Promise<unknown>): void {
+export function ignoreRejection(promise: Promise<unknown>): void {
   promise.catch(ignore);
 }

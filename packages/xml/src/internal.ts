@@ -11,7 +11,7 @@ export {
   type EntityListener,
   HAS_FILTERS,
   INCLUDED_DECLARATIONS,
-  LISTEN_ENTITIES,
+  SET_ENTITY_LISTENER,
   NAMESPACES_IN_SCOPE,
   READER_OPTIONS,
   isIndex,
@@ -28,23 +28,23 @@ export {
   StructureCheck,
   attributeIndex,
   locationOf,
-} from './util/structure.ts';
-export { EventDispatcher, declareEntity } from './events/event-dispatch.ts';
-export { hasElementContent } from './cursor/element-content.ts';
+} from './util/structure-check.ts';
+export { EventDispatcher, reportEntity } from './events/event-dispatch.ts';
+export { hasElementContent } from './cursor/core/element-content.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';
-export { DecodeError, UNDEFINED_CHARACTER, UTF16_UNIT_BYTES, withCarry } from './encodings/decoders.ts';
-export { SINGLE_BYTE_TABLES } from './encodings/tables.ts';
-export { unmatchedByCatalog } from './entities/external.ts';
-export { type DecoderRegistry, canonicalEncoding } from './input/decoders.ts';
-export { detect } from './input/detect.ts';
+export { DecodeError, UNDEFINED_CHARACTER, UTF16_UNIT_BYTES, withCarry } from './input/encodings/decoders.ts';
+export { SINGLE_BYTE_TABLES } from './input/encodings/tables.ts';
+export { handleCatalogMiss } from './entities/external.ts';
+export { type DecoderRegistry, canonicalEncoding } from './input/encodings/decoder-registry.ts';
+export { detectEncoding } from './input/encodings/detect.ts';
 export {
-  type AsyncOpenedSource,
+  type AsyncInputSource,
   type ByteStream,
-  type OpenedSource,
+  type InputSource,
   openSource,
   readStream,
-  sourceObjectOf,
+  asSourceObject,
 } from './input/source.ts';
 export { accessAllows, accessRefusedError, orElse, resolverMissingError } from './resolvers/resolver.ts';
 export type { LineSegment } from './tokenizer/lines.ts';
@@ -74,13 +74,13 @@ export {
   isRestrictedChar,
 } from './util/chars.ts';
 export { Radix, upperHex } from './util/numbers.ts';
-export { abandon } from './util/promises.ts';
+export { ignoreRejection } from './util/promises.ts';
 export { GROWTH_FACTOR, grown, lastIndexAtOrBefore } from './util/arrays.ts';
 export { LruCache } from './util/lru-cache.ts';
 export { computeIfAbsent } from './util/maps.ts';
 export { copyString, copyStringsInGroups } from './util/strings.ts';
-export { NAME_SLOTS, NameCache, slotOf } from './util/name-cache.ts';
-export { NameCheck } from './util/name-check.ts';
+export { NAME_SLOTS, NameCache, slotOf } from './util/names/name-cache.ts';
+export { NameCheck } from './util/names/name-check.ts';
 export { startsWithDeclaration } from './tokenizer/declaration.ts';
 export {
   isNameChar,
@@ -92,23 +92,23 @@ export {
   localPartOf,
   prefixOf,
   splitQName,
-} from './util/names.ts';
+} from './util/names/names.ts';
 export {
   XML_NAMESPACE,
   XMLNS_NAMESPACE,
-  declarationName,
+  xmlnsAttributeName,
   declaredPrefixOf,
   declaredPrefixes,
   reservedBindingProblem,
   namespacesInScope,
-} from './util/namespaces.ts';
+} from './util/names/namespaces.ts';
 export { type NodeLike, NodeType, attributesOf, prefixDeclaredBy } from './util/nodes.ts';
-export { checkRegexFlags, releaseMatchedText, type TranslatedRegex, translateRegex } from './util/regex.ts';
-export { RegexError } from './util/regex-error.ts';
+export { checkRegexFlags, releaseMatchedText, type TranslatedRegex, translateRegex } from './util/regex/regex.ts';
+export { RegexError } from './util/regex/regex-error.ts';
 export { absoluteURI, parseURI } from './util/uri-resolution.ts';
 export {
   escapeAndResolveURI,
-  resolveEscapedTargetURI,
+  escapeAndResolveTargetURI,
   escapeURI,
   fragmentId,
   hasScheme,

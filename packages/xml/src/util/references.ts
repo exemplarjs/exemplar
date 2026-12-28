@@ -1,9 +1,5 @@
-import { Char, Unicode } from '@/util/chars';
+import { Char, isChar, Unicode } from '@/util/chars';
 import { Radix } from '@/util/numbers';
-
-// Module-level constants, so V8 can inline them.
-const { DIGIT_ZERO, DIGIT_NINE, LOWER_A, LOWER_F, UPPER_A, UPPER_F } = Char;
-const { DECIMAL, HEXADECIMAL } = Radix;
 
 /** The value of the hexadecimal digit `a` or `A`, the first letter digit. */
 const HEX_LETTER_FIRST_VALUE = 10;
@@ -17,47 +13,46 @@ export const PREDEFINED_ENTITIES: ReadonlyMap<string, string> = new Map([
   ['quot', '"'],
 ]);
 
-/** The lengths of `&#` and `&#x`, which come before a character reference's digits. */
+/** The length of `&#`, which starts a character reference. */
 export const CHARACTER_REFERENCE_OPEN_LENGTH = '&#'.length;
-export const HEX_REFERENCE_OPEN_LENGTH = '&#x'.length;
 
 /** A value past every code point. A reference's value stops growing here, so a long run of digits can't overflow. */
 const BEYOND_CODE_POINTS = Unicode.LAST_CODE_POINT + 1;
 
 /**
- * Reads the digits of a character reference from `start`, decimal or hexadecimal. Returns the
- * index after the last digit and the value, which is capped just above U+10FFFF.
+ * Reads a character reference from `start`, just after its `&#`: its digits, hexadecimal after an `x`.
+ * Returns the index after them and the code point, capped just above U+10FFFF, or -1 when there are none.
  */
-export function readDigits(text: string, start: number, isHex: boolean): [number, number] {
+export function readCharacterReference(text: string, start: number): [number, number] {
+  // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
+  const isHex = text.charCodeAt(start) === Char.LOWER_X;
+  const digitsStart = isHex ? start + 1 : start;
   let value = 0;
-  let pos = start;
-  const radix = isHex ? HEXADECIMAL : DECIMAL;
+  let pos = digitsStart;
+  const radix = isHex ? Radix.HEXADECIMAL : Radix.DECIMAL;
   for (; pos < text.length; pos++) {
     // eslint-disable-next-line prefer-code-point -- digits are ASCII
     const digit = digitValue(text.charCodeAt(pos), isHex);
     if (digit < 0) break;
     value = Math.min(value * radix + digit, BEYOND_CODE_POINTS);
   }
-  return [pos, value];
+  return [pos, pos === digitsStart ? -1 : value];
 }
 
 /** The value of a decimal digit, or of a hexadecimal one when `isHex`; -1 for anything else. */
 function digitValue(char: number, isHex: boolean): number {
-  if (char >= DIGIT_ZERO && char <= DIGIT_NINE) return char - DIGIT_ZERO;
+  if (char >= Char.DIGIT_ZERO && char <= Char.DIGIT_NINE) return char - Char.DIGIT_ZERO;
   if (!isHex) return -1;
-  if (char >= LOWER_A && char <= LOWER_F) return char - LOWER_A + HEX_LETTER_FIRST_VALUE;
-  if (char >= UPPER_A && char <= UPPER_F) return char - UPPER_A + HEX_LETTER_FIRST_VALUE;
+  if (char >= Char.LOWER_A && char <= Char.LOWER_F) return char - Char.LOWER_A + HEX_LETTER_FIRST_VALUE;
+  if (char >= Char.UPPER_A && char <= Char.UPPER_F) return char - Char.UPPER_A + HEX_LETTER_FIRST_VALUE;
   return -1;
 }
 
 /**
- * The code point a character reference names, given what lies between its `&` and `;`: `#38`
- * or `#x26`. Returns -1 when that is malformed.
+ * The character a character reference names, given what lies between its `&` and `;`: `#38` or `#x26`.
+ * Undefined when that is malformed, or names no Char (WFC: Legal Character).
  */
-export function codePointOfReference(body: string): number {
-  const isHex = body.startsWith('#x');
-  const start = isHex ? '#x'.length : '#'.length;
-  const [end, value] = readDigits(body, start, isHex);
-  if (end === start || end !== body.length) return -1;
-  return value;
+export function decodeCharacterReference(body: string, version11: boolean): string | undefined {
+  const [end, value] = readCharacterReference(body, '#'.length);
+  return end === body.length && isChar(value, version11) ? String.fromCodePoint(value) : undefined;
 }

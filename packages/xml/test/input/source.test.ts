@@ -1,22 +1,22 @@
-import { bytes, framed, join, split, verdict } from '@test/helpers/lexical';
-import { canonical, errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { bytes, embedBytes, join, toChunks, verdict } from '@test/helpers/lexical';
+import { canonical, errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { canonicalOfAsync, utf16, utf8 } from '@exemplarjs/test-support';
-import { DecodeError } from '@/encodings/decoders';
 import { InvalidArgumentError } from '@/index';
 import { XMLInputFactory } from '@/index';
-import { type Decoder, DecoderRegistry } from '@/input/decoders';
+import { type Decoder, DecoderRegistry } from '@/input/encodings/decoder-registry';
+import { DecodeError } from '@/input/encodings/decoders';
 import type { Source } from '@/input/source';
 import {
   type Chunk,
   ChunkQueue,
-  CountedSource,
-  DecodingFailureError,
+  countedSource,
+  InvalidBytesError,
   openAsyncSource,
   openSource,
   PENDING,
   readStream,
-  sourceObjectOf,
+  asSourceObject,
   stringSource,
   type TextSource,
   UnsupportedEncodingError,
@@ -40,7 +40,7 @@ function drain(text: TextSource): (string | null | Error)[] {
 function decoded(source: Source, decoders = registry): string {
   const results = drain(openSource(source, decoders).text);
   return results
-    .map((result) => (result instanceof Error ? `!${(result as DecodingFailureError).code}` : result))
+    .map((result) => (result instanceof Error ? `!${(result as InvalidBytesError).code}` : result))
     .join('');
 }
 
@@ -61,9 +61,9 @@ function webStream(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
 
 describe('errors', () => {
   it('reports bad bytes with the code for them', () => {
-    const error = new DecodingFailureError('bad');
+    const error = new InvalidBytesError('bad');
     expect(error).toBeInstanceOf(Error);
-    expect(error).toMatchObject({ name: 'DecodingFailureError', code: 'ENCODING_INVALID_BYTES', message: 'bad' });
+    expect(error).toMatchObject({ name: 'InvalidBytesError', code: 'ENCODING_INVALID_BYTES', message: 'bad' });
   });
 
   it('names the encoding no decoder is registered for', () => {
@@ -95,32 +95,27 @@ describe('opening a source', () => {
   it('reads bytes, an iterable of chunks and a generator alike', () => {
     const doc = utf8('<a>é</a>');
     expect(decoded(doc)).toBe('<a>é</a>');
-    expect(decoded(split(doc, 1))).toBe('<a>é</a>');
+    expect(decoded(toChunks(doc, 1))).toBe('<a>é</a>');
     const generator = (function* () {
-      yield* split(doc, 2);
+      yield* toChunks(doc, 2);
     })();
     expect(drain(openSource(generator, registry).text).join('')).toBe('<a>é</a>');
   });
 
   it('reads a source object by its text, bytes or chunks, with where it came from', () => {
-    const where = { systemId: 'a.xml', publicId: '-//A//EN', baseURI: 'http://x/' };
-    const text = openSource({ ...where, text: '<a/>' }, registry);
-    expect(text).toMatchObject(where);
+    const identifiers = { systemId: 'a.xml', baseURI: 'http://x/' };
+    const text = openSource({ ...identifiers, text: '<a/>' }, registry);
+    expect(text).toMatchObject(identifiers);
     expect(drain(text.text)).toEqual(['<a/>']);
     const doc = utf8('<a/>');
-    expect(decoded({ ...where, bytes: doc })).toBe('<a/>');
-    expect(decoded({ chunks: split(doc, 1) })).toBe('<a/>');
-  });
-
-  it('leaves out where a source object came from when it does not say', () => {
-    const opened = openSource({ text: '<a/>' }, registry);
-    expect(Object.keys(opened)).toEqual(['text']);
+    expect(decoded({ ...identifiers, bytes: doc })).toBe('<a/>');
+    expect(decoded({ chunks: toChunks(doc, 1) })).toBe('<a/>');
   });
 
   it('decodes bytes with an encoding the source object supplies from outside', () => {
-    const opened = openSource({ bytes: framed('<a>', [0xe9], '</a>'), encoding: 'Latin1' }, registry);
-    expect(drain(opened.text).join('')).toBe('<a>é</a>');
-    expect(opened.text.detection).toMatchObject({ external: 'iso-8859-1', decoderName: 'iso-8859-1' });
+    const inputSource = openSource({ bytes: embedBytes('<a>', [0xe9], '</a>'), encoding: 'Latin1' }, registry);
+    expect(drain(inputSource.text).join('')).toBe('<a>é</a>');
+    expect(inputSource.text.detection).toMatchObject({ externalEncoding: 'iso-8859-1', decoderName: 'iso-8859-1' });
   });
 
   it('refuses an asynchronous source, and a source object with nothing to read', () => {
@@ -141,7 +136,7 @@ describe('reading bytes as text', () => {
 
   it('reads on until detection can decide, then gives everything read', () => {
     const doc = utf8('<?xml version="1.0" encoding="ISO-8859-1"?><a/>');
-    const text = openSource(split(doc, 5), registry).text;
+    const text = openSource(toChunks(doc, 5), registry).text;
     const first = text.read() as string;
     expect(first.startsWith('<?xml version="1.0" encoding="ISO-8859-1"?>')).toBe(true);
     expect(text.detection?.decoderName).toBe('iso-8859-1');
@@ -163,8 +158,8 @@ describe('reading bytes as text', () => {
   });
 
   it('decodes a document under four bytes, leaving the encoding pending only while it may begin a wider form', () => {
-    const waiting = openSource(utf8('<'), registry).text;
-    expect(drain(waiting)).toEqual(['<']);
+    const pending = openSource(utf8('<'), registry).text;
+    expect(drain(pending)).toEqual(['<']);
     const text = openSource(utf8('<a>'), registry).text;
     expect([text.read(), text.detection?.decoderName]).toEqual(['<a>', 'utf-8']);
   });
@@ -173,8 +168,8 @@ describe('reading bytes as text', () => {
     const text = openSource([utf8('<a>x'), bytes(0xff), utf8('</a>')], registry).text;
     expect(text.read()).toBe('<a>x');
     expect(text.read()).toBe('');
-    expect(() => text.read()).toThrow(DecodingFailureError);
-    expect(() => text.read()).toThrow(DecodingFailureError);
+    expect(() => text.read()).toThrow(InvalidBytesError);
+    expect(() => text.read()).toThrow(InvalidBytesError);
   });
 
   it('gives the UTF-8 text before bad bytes, including a character held back from an earlier chunk', () => {
@@ -199,7 +194,7 @@ describe('reading bytes as text', () => {
 
   it('decodes UTF-8 split anywhere across chunks', () => {
     const doc = utf8('<a>€𝄞é误</a>');
-    for (let size = 1; size < 6; size++) expect(decoded(split(doc, size))).toBe('<a>€𝄞é误</a>');
+    for (let size = 1; size < 6; size++) expect(decoded(toChunks(doc, size))).toBe('<a>€𝄞é误</a>');
   });
 
   it.each([
@@ -212,13 +207,13 @@ describe('reading bytes as text', () => {
     ['a byte that never occurs', [0xf8]],
     ['a sequence cut short by the end', [0xe8, 0xaf]],
   ])('rejects %s in UTF-8, as Unicode §3.9 defines ill-formed', (_, bad) => {
-    const doc = framed('<a>xy', bad);
+    const doc = embedBytes('<a>xy', bad);
     expect(decoded(doc)).toBe('<a>xy!ENCODING_INVALID_BYTES');
-    expect(decoded(split(doc, 1))).toBe('<a>xy!ENCODING_INVALID_BYTES');
+    expect(decoded(toChunks(doc, 1))).toBe('<a>xy!ENCODING_INVALID_BYTES');
   });
 
   it('gives the text an exemplar decoder decoded before bad bytes', () => {
-    const doc = framed('<?xml version="1.0" encoding="windows-1252"?><a>', [0x81]);
+    const doc = embedBytes('<?xml version="1.0" encoding="windows-1252"?><a>', [0x81]);
     expect(decoded(doc)).toBe('<?xml version="1.0" encoding="windows-1252"?><a>!ENCODING_INVALID_BYTES');
   });
 
@@ -236,13 +231,13 @@ describe('reading bytes as text', () => {
   });
 
   it('gives no text from a decoder registered for UTF-8 that fails without saying what it decoded', () => {
-    const picky = (): Decoder => ({
+    const failing = (): Decoder => ({
       decode: (data?: Uint8Array) => {
         if (data?.includes(0x7e)) throw new TypeError('no tildes');
         return data ? new TextDecoder().decode(data) : '';
       },
     });
-    expect(decoded([utf8('<a>'), utf8('x~é</a>')], new DecoderRegistry({ 'utf-8': picky }))).toBe(
+    expect(decoded([utf8('<a>'), utf8('x~é</a>')], new DecoderRegistry({ 'utf-8': failing }))).toBe(
       '<a>!ENCODING_INVALID_BYTES'
     );
   });
@@ -268,7 +263,7 @@ describe('reading bytes as text', () => {
     });
     const text = openSource(utf8('<?xml version="1.0" encoding="x"?><a/>'), new DecoderRegistry({ x: failing })).text;
     expect(text.read()).toBe('partial');
-    expect(() => text.read()).toThrow(DecodingFailureError);
+    expect(() => text.read()).toThrow(InvalidBytesError);
   });
 });
 
@@ -316,23 +311,27 @@ describe('streams', () => {
   });
 
   it('opens a reader to feed when there is no source', () => {
-    const { opened, queue, pump } = openAsyncSource(undefined, registry);
+    const { inputSource, queue, pump } = openAsyncSource(undefined, registry);
     expect(pump).toBeUndefined();
-    expect(opened.text.read()).toBe(PENDING);
+    expect(inputSource.text.read()).toBe(PENDING);
     queue?.push(utf8('<a/>'));
-    expect(opened.text.read()).toBe('<a/>');
-    expect(opened.text.read()).toBe(PENDING);
+    expect(inputSource.text.read()).toBe('<a/>');
+    expect(inputSource.text.read()).toBe(PENDING);
     queue?.end();
-    expect(drain(opened.text)).toEqual(['']);
+    expect(drain(inputSource.text)).toEqual(['']);
   });
 
   it.each([
     ['an async iterable', () => streamOf(utf8('<a>'), utf8('</a>'))],
     ['a web stream', () => webStream(utf8('<a>'), utf8('</a>'))],
+    [
+      'a stream that can also be iterated synchronously for what has arrived',
+      () => Object.assign(streamOf(utf8('<a>'), utf8('</a>')), { [Symbol.iterator]: () => [utf8('<a>')].values() }),
+    ],
   ])('pumps %s into the queue a chunk per call', async (_, stream) => {
-    const { opened, pump } = openAsyncSource(stream(), registry);
+    const { inputSource, pump } = openAsyncSource(stream(), registry);
     const out: (string | null)[] = [];
-    for (let chunk = opened.text.read(); chunk !== undefined; chunk = opened.text.read()) {
+    for (let chunk = inputSource.text.read(); chunk !== undefined; chunk = inputSource.text.read()) {
       if (chunk === PENDING) await pump?.();
       out.push(chunk === PENDING ? null : chunk);
     }
@@ -342,10 +341,10 @@ describe('streams', () => {
 
   it('tells a source object from every other source, a stream with text and bytes methods included', () => {
     const object = { text: '<a/>', systemId: 'a.xml' };
-    expect(sourceObjectOf(object)).toBe(object);
+    expect(asSourceObject(object)).toBe(object);
     const methods = { text: () => Promise.resolve('<a/>'), bytes: () => Promise.resolve(utf8('<a/>')) };
     const others = ['<a/>', utf8('<a/>'), [utf8('<a/>')], streamOf(), Object.assign(webStream(), methods), undefined];
-    expect(others.map((source) => sourceObjectOf(source))).toEqual(others.map(() => undefined));
+    expect(others.map((source) => asSourceObject(source))).toEqual(others.map(() => undefined));
   });
 
   it('refuses a source object that gives its content more than once', () => {
@@ -355,22 +354,22 @@ describe('streams', () => {
   });
 
   it('opens a source object with a stream, with where it came from and its encoding', async () => {
-    const stream = streamOf(framed('<a>', [0xe9], '</a>'));
-    const { opened, queue, pump } = openAsyncSource({ stream, systemId: 'a.xml', encoding: 'latin1' }, registry);
-    expect(opened.systemId).toBe('a.xml');
+    const stream = streamOf(embedBytes('<a>', [0xe9], '</a>'));
+    const { inputSource, queue, pump } = openAsyncSource({ stream, systemId: 'a.xml', encoding: 'latin1' }, registry);
+    expect(inputSource.systemId).toBe('a.xml');
     expect(queue).toBeDefined();
     await pump?.();
     await pump?.();
-    expect(drain(opened.text).join('')).toBe('<a>é</a>');
-    expect(opened.text.detection?.external).toBe('iso-8859-1');
+    expect(drain(inputSource.text).join('')).toBe('<a>é</a>');
+    expect(inputSource.text.detection?.externalEncoding).toBe('iso-8859-1');
   });
 
   it('opens anything the synchronous reader takes without a queue', () => {
     for (const source of ['<a/>', utf8('<a/>'), [utf8('<a/>')], { bytes: utf8('<a/>') }, { text: '<a/>' }]) {
-      const { opened, queue, pump } = openAsyncSource(source, registry);
+      const { inputSource, queue, pump } = openAsyncSource(source, registry);
       expect(queue).toBeUndefined();
       expect(pump).toBeUndefined();
-      expect(drain(opened.text).join('')).toBe('<a/>');
+      expect(drain(inputSource.text).join('')).toBe('<a/>');
     }
   });
 });
@@ -400,7 +399,7 @@ describe('sources through the readers', () => {
   });
 
   it('skips a leading U+FEFF in a string as in its bytes, with the same locations (§4.3.3, Appendix F)', () => {
-    expect(parseEveryWay('﻿<a/>')).toBe('<a></a>');
+    expect(parseAllModes('﻿<a/>')).toBe('<a></a>');
     expect(canonical({ text: '﻿<a/>', systemId: 'a.xml' })).toBe('<a></a>');
     const xml = '﻿<a>\n<b></a>';
     expect(errorOf(xml)).toMatchObject({ code: 'WF_END_TAG_MISMATCH', line: 2, column: 6, offset: 9 });
@@ -412,7 +411,7 @@ describe('sources through the readers', () => {
   });
 
   it('rejects bytes that are not legal in the encoding, after the text before them', () => {
-    const r = reader(framed('<a><b/>', [0xff], '</a>'));
+    const r = reader(embedBytes('<a><b/>', [0xff], '</a>'));
     expect([r.next(), r.next(), r.next()]).toEqual([1, 1, 2]);
     expect(() => r.next()).toThrow(expect.objectContaining({ code: 'ENCODING_INVALID_BYTES', line: 1, column: 8 }));
   });
@@ -420,16 +419,16 @@ describe('sources through the readers', () => {
   it('reports the same first error however bytes with bad ones in them arrive', () => {
     const documents: [Uint8Array, string][] = [
       [join(utf16('<a>&</a>', false, true), bytes(0xd8, 0x00, 0x41)), 'WF_REFERENCE 1:4'],
-      [framed('<a>', [0xc2], 'P</a>'), 'ENCODING_INVALID_BYTES 1:4'],
-      [framed('<a>text \u0010 more', [0xb0], '</a>'), 'WF_INVALID_CHARACTER 1:9'],
-      [framed('<a>', [0xc0]), 'ENCODING_INVALID_BYTES 1:4'],
-      [framed('<r>', [0xe8], '</r>'), 'ENCODING_INVALID_BYTES 1:4'],
+      [embedBytes('<a>', [0xc2], 'P</a>'), 'ENCODING_INVALID_BYTES 1:4'],
+      [embedBytes('<a>text \u0010 more', [0xb0], '</a>'), 'WF_INVALID_CHARACTER 1:9'],
+      [embedBytes('<a>', [0xc0]), 'ENCODING_INVALID_BYTES 1:4'],
+      [embedBytes('<r>', [0xe8], '</r>'), 'ENCODING_INVALID_BYTES 1:4'],
       [utf16('<a/>', true, true).subarray(0, -1), 'ENCODING_INVALID_BYTES 1:4'],
       [bytes(0xff), 'ENCODING_INVALID_BYTES 1:1'],
     ];
     for (const [doc, error] of documents) {
       expect(verdict(doc)).toBe(error);
-      for (const size of [1, 2, 3, 7]) expect(verdict(split(doc, size)), `in chunks of ${size}`).toBe(error);
+      for (const size of [1, 2, 3, 7]) expect(verdict(toChunks(doc, size)), `in chunks of ${size}`).toBe(error);
     }
   });
 
@@ -441,7 +440,7 @@ describe('sources through the readers', () => {
 
   it('uses a decoder the caller registers', () => {
     const latin1 = (): TextDecoder => new TextDecoder('latin1');
-    const doc = framed('<?xml version="1.0" encoding="ISO-8859-1"?><a>', [0xe9], '</a>');
+    const doc = embedBytes('<?xml version="1.0" encoding="ISO-8859-1"?><a>', [0xe9], '</a>');
     expect(canonical(doc, { decoders: { 'iso-8859-1': latin1 } })).toBe('<a>é</a>');
   });
 
@@ -454,7 +453,7 @@ describe('sources through the readers', () => {
   it('reads a web stream, an async iterable and a source object with a stream asynchronously', async () => {
     const factory = new XMLInputFactory();
     const read = (source: Source): Promise<string> => canonicalOfAsync(factory.createAsyncStreamReader(source));
-    const doc = split(utf8('<a>é</a>'), 3);
+    const doc = toChunks(utf8('<a>é</a>'), 3);
     expect(await read(webStream(...doc))).toBe('<a>é</a>');
     expect(await read(streamOf(...doc))).toBe('<a>é</a>');
     expect(await read({ stream: streamOf(...doc), systemId: 's.xml' })).toBe('<a>é</a>');
@@ -467,16 +466,53 @@ describe('sources through the readers', () => {
   });
 });
 
-describe('CountedSource', () => {
+describe('countedSource', () => {
   it('reports the size of each chunk read and how much has been read, passing every chunk on', () => {
     const chunks: Chunk<string>[] = ['ab', PENDING, 'cde', undefined];
-    const inner: TextSource = { read: () => chunks.shift(), detection: undefined };
+    const inner: TextSource = { read: () => chunks.shift(), detection: undefined, isLatin1: false };
     const counts: [number, number][] = [];
-    const source = new CountedSource(inner, (size, length) => counts.push([size, length]));
+    const source = countedSource(inner, (size, length) => counts.push([size, length]));
     expect([source.read(), source.read(), source.read(), source.read()]).toEqual(['ab', PENDING, 'cde', undefined]);
     expect(counts).toEqual([
       [2, 2],
       [3, 5],
     ]);
+  });
+});
+
+describe('whether text is known to be Latin-1', () => {
+  /** What a source says after reading each chunk of a document. */
+  const latin1Flags = (chunks: Uint8Array[], decoders = registry): boolean[] => {
+    const { text } = openSource(chunks, decoders);
+    return chunks.map(() => {
+      text.read();
+      return text.isLatin1;
+    });
+  };
+
+  it('is told by UTF-8 text as long as its bytes', () => {
+    expect(latin1Flags([utf8('<a>text</a>')])).toEqual([true]);
+    expect(latin1Flags([utf8('<a>é</a>')])).toEqual([false]);
+  });
+
+  it('stays false once a chunk had other characters', () => {
+    expect(latin1Flags([utf8('<a>text'), utf8('é'), utf8('text</a>')])).toEqual([true, false, false]);
+  });
+
+  it('is told by a single-byte encoding with no character above U+00FF', () => {
+    expect(latin1Flags([utf8('<?xml version="1.0" encoding="ISO-8859-1"?><a/>')])).toEqual([true]);
+    expect(latin1Flags([utf8('<?xml version="1.0" encoding="US-ASCII"?><a/>')])).toEqual([true]);
+    expect(latin1Flags([utf8('<?xml version="1.0" encoding="windows-1252"?><a/>')])).toEqual([false]);
+  });
+
+  it('is not told by a decoder the caller registers, nor for text given as a string', () => {
+    const registered = new DecoderRegistry({ 'iso-8859-1': () => new TextDecoder('windows-1252') });
+    expect(latin1Flags([utf8('<?xml version="1.0" encoding="ISO-8859-1"?><a/>')], registered)).toEqual([false]);
+    expect(openSource('<a/>', registry).text.isLatin1).toBe(false);
+  });
+
+  it('is not told by the text before bad bytes, whose illegal characters are still found', () => {
+    const doc = new Uint8Array([...utf8('<a>\uFFFE'), 0xff]);
+    expect(() => canonical(doc)).toThrow(/FFFE/);
   });
 });

@@ -31,7 +31,10 @@ export function createLibraryConfig(options: UserConfig = {}): UserConfig {
     tsconfig: true,
     // Keeps the source's module boundaries, so each module stays as V8 sees it in development.
     unbundle: true,
-    deps: { neverBundle: true },
+    // Other packages stay imports, but for xml's constants, which must be bundled to be written in place.
+    deps: { neverBundle: true, alwaysBundle: ['@exemplarjs/xml/internal/constants'], dts: { neverBundle: true } },
+    // Writes imported constants in place as their values, which the hot code's speed depends on.
+    inputOptions: { optimization: { inlineConst: true } },
     // The package publishes `src`, so maps name those files and the documentation stays in the declarations.
     outputOptions: { comments: { jsdoc: false }, sourcemapExcludeSources: true },
     ...options,

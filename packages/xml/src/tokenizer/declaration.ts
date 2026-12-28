@@ -1,11 +1,8 @@
 import { ErrorCode } from '@/errors/codes';
-import { scanError } from '@/scan/scanner';
-import { Char } from '@/util/chars';
+import { Char, isQuote } from '@/util/chars';
 import { isWhitespaceChar } from '@/util/whitespace';
+import { scanError } from './scanner.ts';
 import { XML_DECLARATION_OPEN_LENGTH } from './syntax.ts';
-
-// Module-level constants, so V8 can inline them.
-const { APOSTROPHE, DOUBLE_QUOTE, EQUALS, LINE_SEPARATOR, NEXT_LINE } = Char;
 
 /** What a declaration says. A field is missing when the declaration leaves it out. */
 export interface Declaration {
@@ -120,12 +117,12 @@ export class DeclarationParser {
     this.#pos += name.length;
     this.#skipWhitespace();
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    if (this.#text.charCodeAt(this.#pos) !== EQUALS) this.#fail(`Expected = after ${name}`);
+    if (this.#text.charCodeAt(this.#pos) !== Char.EQUALS) this.#fail(`Expected = after ${name}`);
     this.#pos++;
     this.#skipWhitespace();
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const quote = this.#text.charCodeAt(this.#pos);
-    if (quote !== DOUBLE_QUOTE && quote !== APOSTROPHE) this.#fail(`Expected a quoted value for ${name}`);
+    if (!isQuote(quote)) this.#fail(`Expected a quoted value for ${name}`);
     // eslint-disable-next-line prefer-code-point -- a quote character
     const closingQuote = this.#text.indexOf(String.fromCharCode(quote), this.#pos + 1);
     if (closingQuote === -1) this.#fail(`Unterminated value for ${name}`);
@@ -143,7 +140,7 @@ export class DeclarationParser {
       const char = this.#text.charCodeAt(this.#pos);
       // XML 1.1 ends lines with these too, but they can't be recognized until the declaration
       // has said which version and encoding apply, so they are an error inside it (XML 1.1 §2.11).
-      if (char === NEXT_LINE || char === LINE_SEPARATOR) {
+      if (char === Char.NEXT_LINE || char === Char.LINE_SEPARATOR) {
         throw scanError(
           ErrorCode.WF_LINE_END_IN_DECLARATION,
           this.#pos,

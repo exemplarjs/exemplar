@@ -13,7 +13,7 @@ function declared(xml: Source, options: InputOptions = {}): unknown[] {
     .map((item) => item.declaration);
 }
 
-const SERVED: InputOptions = {
+const RESOLVER_OPTIONS: InputOptions = {
   accessExternalDTD: 'all',
   entityResolver: {
     resolveEntity: ({ systemId }) =>
@@ -46,7 +46,7 @@ describe('the declarations a DTD reports', () => {
 
   it('give declarations in the external subset that subset’s base URI, and mark them external', () => {
     const xml = { text: '<!DOCTYPE a SYSTEM "a.dtd"><a/>', systemId: 'http://example.org/doc.xml' };
-    expect(declared(xml, SERVED)).toEqual([
+    expect(declared(xml, RESOLVER_OPTIONS)).toEqual([
       {
         name: 'x',
         isParameterEntity: false,

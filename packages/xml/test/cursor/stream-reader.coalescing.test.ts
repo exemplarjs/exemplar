@@ -1,4 +1,4 @@
-import { parseEveryWay, reader } from '@test/helpers/parse';
+import { parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { createFilteredReader } from '@/filters/index';
 import { type AsyncStreamReader, EventType, type InputOptions, type StreamReader, XMLInputFactory } from '@/index';
@@ -88,9 +88,9 @@ describe('coalescing (StAX IS_COALESCING)', () => {
     expect(r.elementText()).toBe('xyz');
   });
 
-  it('gives the same canonical form with and without coalescing, every way', () => {
+  it('gives the same canonical form with and without coalescing, in all modes', () => {
     const xml = '<!DOCTYPE a [<!ENTITY t "T">]><a>x<![CDATA[y]]>&t;<b>&#65;<![CDATA[]]></b>z</a>';
-    expect(parseEveryWay(xml, COALESCING)).toBe(parseEveryWay(xml));
+    expect(parseAllModes(xml, COALESCING)).toBe(parseAllModes(xml));
   });
 
   it('merges a run that arrives over many chunks of an asynchronous reader', () => {

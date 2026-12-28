@@ -24,10 +24,10 @@ function sources(): Map<string, string> {
 describe('every package', () => {
   it('builds its errors only through ErrorFactory.create', () => {
     // The DOM's DOMError is DOM Level 3's report object, not an exception.
-    const built = /new (?!DOMError\()((?:[A-Z][A-Za-z]*)?Error|TypeError|RangeError|DOMException)\(/;
+    const newError = /new (?!DOMError\()((?:[A-Z][A-Za-z]*)?Error|TypeError|RangeError|DOMException)\(/;
     const offenders = [...sources()]
-      .filter(([file, text]) => file !== path.join('xml', 'src', 'util', 'errors.ts') && built.test(text))
-      .map(([file, text]) => `${file}: ${built.exec(text)?.[0]}`);
+      .filter(([file, text]) => file !== path.join('xml', 'src', 'util', 'errors.ts') && newError.test(text))
+      .map(([file, text]) => `${file}: ${newError.exec(text)?.[0]}`);
     expect(offenders).toEqual([]);
   });
 

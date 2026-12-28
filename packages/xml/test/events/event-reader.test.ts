@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type AsyncEventReader, EventType, type XMLError, type XMLEvent, XMLInputFactory } from '@/index';
 
-const xml = new XMLInputFactory();
+const factory = new XMLInputFactory();
 
 /** A one-line summary of an event. */
 function summary(event: XMLEvent): string {
@@ -41,11 +41,11 @@ const SUMMARIES = ['start 1.0', '<p:a x=1>', '<!--c-->', '<?t d?>', '"text"', '"
 
 describe('the event reader', () => {
   it('yields one object per event, START_DOCUMENT first and END_DOCUMENT last', () => {
-    expect([...xml.createEventReader(DOCUMENT)].map((e) => summary(e))).toEqual(SUMMARIES);
+    expect([...factory.createEventReader(DOCUMENT)].map((e) => summary(e))).toEqual(SUMMARIES);
   });
 
   it('gives names, namespaces and attributes', () => {
-    const events = [...xml.createEventReader(DOCUMENT)];
+    const events = [...factory.createEventReader(DOCUMENT)];
     const start = events[1];
     if (start?.type !== EventType.START_ELEMENT) throw new Error('Expected a start tag');
     expect([start.name.namespaceURI, start.name.localName, start.name.prefix]).toEqual(['urn:p', 'a', 'p']);
@@ -55,7 +55,7 @@ describe('the event reader', () => {
   });
 
   it('gives every event the same hidden class', () => {
-    const events = [...xml.createEventReader(DOCUMENT)];
+    const events = [...factory.createEventReader(DOCUMENT)];
     const keys = new Set(events.map((e) => Object.keys(e).join(',')));
     expect(keys.size).toBe(1);
   });
@@ -70,9 +70,9 @@ describe('the event reader', () => {
     const chunked = function* () {
       for (let i = 0; i < bytes.length; i += 50) yield bytes.subarray(i, i + 50);
     };
-    const events = [...xml.createEventReader(chunked())];
+    const events = [...factory.createEventReader(chunked())];
     const expected: string[] = [];
-    const reader = xml.createStreamReader(doc);
+    const reader = factory.createStreamReader(doc);
     for (let e = reader.next(); e !== EventType.END_DOCUMENT; e = reader.next()) {
       expected.push(`${reader.location().line}:${reader.location().column}`);
     }
@@ -83,11 +83,11 @@ describe('the event reader', () => {
   it('works out the location of each event at once, while the reader is still counting its lines', () => {
     const doc = '<a>\n  <b/>\r\n  <c>t</c>\n</a>';
     const expected: string[] = [];
-    const cursor = xml.createStreamReader(doc);
+    const cursor = factory.createStreamReader(doc);
     for (let e = cursor.next(); e !== EventType.END_DOCUMENT; e = cursor.next()) {
       expected.push(`${cursor.location().line}:${cursor.location().column}`);
     }
-    const reader = xml.createEventReader(doc);
+    const reader = factory.createEventReader(doc);
     reader.nextEvent();
     const found: string[] = [];
     for (let event = reader.nextEvent(); event.type !== EventType.END_DOCUMENT; event = reader.nextEvent()) {
@@ -97,7 +97,7 @@ describe('the event reader', () => {
   });
 
   it('peeks without consuming, and skips to tags', () => {
-    const reader = xml.createEventReader('<a> <!--c--> <b>t</b></a>');
+    const reader = factory.createEventReader('<a> <!--c--> <b>t</b></a>');
     expect(reader.peek()?.type).toBe(EventType.START_DOCUMENT);
     expect(reader.nextEvent().type).toBe(EventType.START_DOCUMENT);
     expect(summary(reader.nextTag())).toBe('<a>');
@@ -107,7 +107,7 @@ describe('the event reader', () => {
   });
 
   it('applies event filters', () => {
-    const reader = xml.createEventReader(DOCUMENT).addFilter((e) => e.type !== EventType.COMMENT);
+    const reader = factory.createEventReader(DOCUMENT).addFilter((e) => e.type !== EventType.COMMENT);
     expect([...reader].map((e) => summary(e))).not.toContain('<!--c-->');
   });
 });
@@ -123,9 +123,9 @@ describe('the async event reader', () => {
 
   it('yields the same events per event and per chunk', async () => {
     const perEvent: string[] = [];
-    for await (const event of xml.createAsyncEventReader(stream())) perEvent.push(summary(event));
+    for await (const event of factory.createAsyncEventReader(stream())) perEvent.push(summary(event));
     const perChunk: string[] = [];
-    for await (const batch of xml.createAsyncEventReader(stream()).batches()) {
+    for await (const batch of factory.createAsyncEventReader(stream()).batches()) {
       for (const event of batch) perChunk.push(summary(event));
     }
     expect(perEvent).toEqual(SUMMARIES);
@@ -134,22 +134,23 @@ describe('the async event reader', () => {
 
   it('gives a web stream of events', async () => {
     const events: string[] = [];
-    for await (const event of xml.createEventStream(stream())) events.push(summary(event));
+    for await (const event of factory.createEventStream(stream())) events.push(summary(event));
     expect(events).toEqual(SUMMARIES);
   });
 
   it('reads a sync cursor too', async () => {
     const events: string[] = [];
-    for await (const event of xml.createAsyncEventReader(xml.createStreamReader(DOCUMENT))) events.push(summary(event));
+    for await (const event of factory.createAsyncEventReader(factory.createStreamReader(DOCUMENT)))
+      events.push(summary(event));
     expect(events).toEqual(SUMMARIES);
   });
 });
 
 describe('coalescing and copying strings', () => {
   it('merges adjacent text, CDATA and entity text into one CHARACTERS event', () => {
-    const factory = new XMLInputFactory({ coalescing: true });
+    const coalescingFactory = new XMLInputFactory({ coalescing: true });
     const doc = '<!DOCTYPE a [<!ENTITY e "E"><!ENTITY m "<i/>">]><a>x<![CDATA[y]]>&e;&amp;z&m;w</a>';
-    expect([...factory.createEventReader(doc)].map((e) => summary(e))).toEqual([
+    expect([...coalescingFactory.createEventReader(doc)].map((e) => summary(e))).toEqual([
       'start ',
       '11',
       '<a>',
@@ -163,13 +164,13 @@ describe('coalescing and copying strings', () => {
   });
 
   it('merges text arriving in chunks of an async stream', async () => {
-    const factory = new XMLInputFactory({ coalescing: true });
+    const coalescingFactory = new XMLInputFactory({ coalescing: true });
     const doc = '<a>one<![CDATA[two]]>three</a>';
     const chunks = async function* () {
       for (const c of new TextEncoder().encode(doc)) yield new Uint8Array([c]);
     };
     const texts: string[] = [];
-    for await (const event of factory.createAsyncEventReader(chunks())) {
+    for await (const event of coalescingFactory.createAsyncEventReader(chunks())) {
       if (event.type === EventType.CHARACTERS) texts.push(event.text);
     }
     expect(texts).toEqual(['onetwothree']);
@@ -199,7 +200,7 @@ describe('coalescing and copying strings', () => {
 
 describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   it('is its own iterator, done after END_DOCUMENT', () => {
-    const reader = xml.createEventReader('<a/>');
+    const reader = factory.createEventReader('<a/>');
     expect(reader[Symbol.iterator]()).toBe(reader);
     const types: EventType[] = [];
     for (let step = reader.next(); !step.done; step = reader.next()) types.push(step.value.type);
@@ -213,7 +214,7 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   });
 
   it('says whether there is another event, and has none after END_DOCUMENT', () => {
-    const reader = xml.createEventReader('<a/>');
+    const reader = factory.createEventReader('<a/>');
     const seen: EventType[] = [];
     while (reader.hasNext()) seen.push(reader.nextEvent().type);
     expect(seen.at(-1)).toBe(EventType.END_DOCUMENT);
@@ -222,7 +223,7 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   });
 
   it('gives the peeked event itself next', () => {
-    const reader = xml.createEventReader('<a/>');
+    const reader = factory.createEventReader('<a/>');
     reader.nextEvent();
     const peeked = reader.peek();
     expect(reader.peek()).toBe(peeked);
@@ -241,18 +242,18 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   });
 
   it('skips START_DOCUMENT in nextTag, as the cursor and StAX’s XMLEventReader do', () => {
-    expect(summary(xml.createEventReader('<?xml version="1.0"?><!--c--> <a/>').nextTag())).toBe('<a>');
-    const peeked = xml.createEventReader('<a/>');
+    expect(summary(factory.createEventReader('<?xml version="1.0"?><!--c--> <a/>').nextTag())).toBe('<a>');
+    const peeked = factory.createEventReader('<a/>');
     expect(peeked.peek()?.type).toBe(EventType.START_DOCUMENT);
     expect(summary(peeked.nextTag())).toBe('<a>');
     // @ts-expect-error -- an event reader takes a synchronous cursor, but reads an asynchronous one whose input is all there
-    const fed = xml.createEventReader(xml.createAsyncStreamReader(new TextEncoder().encode('<a/>')));
+    const fed = factory.createEventReader(factory.createAsyncStreamReader(new TextEncoder().encode('<a/>')));
     expect(summary(fed.nextTag())).toBe('<a>');
-    expect(() => xml.createEventReader('<!DOCTYPE a><a/>').nextTag()).toThrow('Expected a start or end tag');
+    expect(() => factory.createEventReader('<!DOCTYPE a><a/>').nextTag()).toThrow('Expected a start or end tag');
   });
 
   it('reads text, CDATA and references in elementText, skipping comments and PIs', () => {
-    const reader = xml.createEventReader('<a>x<!--c-->&amp;<?p?><![CDATA[y]]></a>');
+    const reader = factory.createEventReader('<a>x<!--c-->&amp;<?p?><![CDATA[y]]></a>');
     reader.nextEvent();
     reader.nextTag();
     expect(reader.elementText()).toBe('x&y');
@@ -260,7 +261,7 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   });
 
   it('refuses a child element in elementText', () => {
-    const reader = xml.createEventReader('<a>x<b/></a>');
+    const reader = factory.createEventReader('<a>x<b/></a>');
     reader.nextEvent();
     reader.nextTag();
     expect(() => reader.elementText()).toThrow('elementText() found a child element');
@@ -285,7 +286,7 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   });
 
   it('applies every filter, and always passes END_DOCUMENT', () => {
-    const reader = xml
+    const reader = factory
       .createEventReader('<a><b/><c/></a>')
       .addFilter((e) => e.type === EventType.START_ELEMENT)
       .addFilter((e) => e.type !== EventType.START_ELEMENT || e.name.localName !== 'b');
@@ -293,20 +294,20 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
   });
 
   it('throws the reader’s errors from nextEvent and iteration', () => {
-    expect(() => [...xml.createEventReader('<a></b>')]).toThrow(
+    expect(() => [...factory.createEventReader('<a></b>')]).toThrow(
       expect.objectContaining({ code: 'WF_END_TAG_MISMATCH' })
     );
   });
 
   it('needs an asynchronous event reader for an asynchronous cursor whose input is pending', () => {
     // @ts-expect-error -- an event reader takes a synchronous cursor, and fails on an asynchronous one that has to wait
-    const reader = xml.createEventReader(xml.createAsyncStreamReader());
+    const reader = factory.createEventReader(factory.createAsyncStreamReader());
     expect(() => reader.nextEvent()).toThrow('An asynchronous reader needs an asynchronous event reader');
   });
 
   it('reads an asynchronous cursor whose input is all there', () => {
     // @ts-expect-error -- an event reader takes a synchronous cursor, but reads an asynchronous one whose input is all there
-    const reader = xml.createEventReader(xml.createAsyncStreamReader(new TextEncoder().encode('<a/>')));
+    const reader = factory.createEventReader(factory.createAsyncStreamReader(new TextEncoder().encode('<a/>')));
     expect([...reader].map((e) => summary(e))).toEqual(['start ', '<a>', '</a>', 'end']);
   });
 });
@@ -323,7 +324,7 @@ describe('the async event reader, further', () => {
     });
 
   it('is its own async iterator, done after END_DOCUMENT', async () => {
-    const reader = xml.createAsyncEventReader(chunked('<a/>', 2));
+    const reader = factory.createAsyncEventReader(chunked('<a/>', 2));
     expect(reader[Symbol.asyncIterator]()).toBe(reader);
     const types: EventType[] = [];
     for (let step = await reader.next(); !step.done; step = await reader.next()) types.push(step.value.type);
@@ -338,7 +339,7 @@ describe('the async event reader, further', () => {
 
   it('yields each chunk’s events together in batches, and no empty batch', async () => {
     const batches: number[] = [];
-    for await (const batch of xml.createAsyncEventReader(chunked('<a><b/><c/></a>', 4)).batches())
+    for await (const batch of factory.createAsyncEventReader(chunked('<a><b/><c/></a>', 4)).batches())
       batches.push(batch.length);
     expect(batches.every((n) => n > 0)).toBe(true);
     expect(batches.reduce((a, b) => a + b, 0)).toBe(8);
@@ -346,7 +347,8 @@ describe('the async event reader, further', () => {
 
   it('gives one batch for a source that is all there', async () => {
     const batches: XMLEvent[][] = [];
-    for await (const batch of xml.createAsyncEventReader(xml.createStreamReader('<a/>')).batches()) batches.push(batch);
+    for await (const batch of factory.createAsyncEventReader(factory.createStreamReader('<a/>')).batches())
+      batches.push(batch);
     expect(batches.map((b) => b.length)).toEqual([4]);
   });
 
@@ -354,14 +356,14 @@ describe('the async event reader, further', () => {
     const onlyTags = (e: XMLEvent) => e.type === EventType.START_ELEMENT || e.type === EventType.END_ELEMENT;
     const doc = '<a><!--c--><b/></a>';
     const perEvent: string[] = [];
-    for await (const event of xml.createAsyncEventReader(chunked(doc, 3)).addFilter(onlyTags))
+    for await (const event of factory.createAsyncEventReader(chunked(doc, 3)).addFilter(onlyTags))
       perEvent.push(summary(event));
     const perBatch: string[] = [];
-    for await (const batch of xml.createAsyncEventReader(chunked(doc, 3)).addFilter(onlyTags).batches()) {
+    for await (const batch of factory.createAsyncEventReader(chunked(doc, 3)).addFilter(onlyTags).batches()) {
       perBatch.push(...batch.map((e) => summary(e)));
     }
     const streamed: string[] = [];
-    for await (const event of xml.createAsyncEventReader(chunked(doc, 3)).addFilter(onlyTags).stream())
+    for await (const event of factory.createAsyncEventReader(chunked(doc, 3)).addFilter(onlyTags).stream())
       streamed.push(summary(event));
     const expected = ['<a>', '<b>', '</b>', '</a>', 'end'];
     expect([perEvent, perBatch, streamed]).toEqual([expected, expected, expected]);
@@ -369,7 +371,7 @@ describe('the async event reader, further', () => {
 
   it('streams events as they come, across chunks', async () => {
     const events: string[] = [];
-    for await (const event of xml.createEventStream(chunked(DOCUMENT, 1))) events.push(summary(event));
+    for await (const event of factory.createEventStream(chunked(DOCUMENT, 1))) events.push(summary(event));
     expect(events).toEqual(SUMMARIES);
   });
 
@@ -386,7 +388,7 @@ describe('the async event reader, further', () => {
       return seen;
     };
     /** A reader of the document as one chunk. */
-    const reader = () => xml.createAsyncEventReader(chunked(bad, bad.length));
+    const reader = () => factory.createAsyncEventReader(chunked(bad, bad.length));
     const expected = ['start ', '<a>', '<b>', 'WF_END_TAG_MISMATCH'];
     expect(await read(reader())).toEqual(expected);
     expect(await read(reader().batches())).toEqual(expected);
@@ -405,7 +407,7 @@ describe('the async event reader, further', () => {
       return seen;
     };
     /** A reader of the document as one chunk. */
-    const reader = () => xml.createAsyncEventReader(chunked(bad, bad.length));
+    const reader = () => factory.createAsyncEventReader(chunked(bad, bad.length));
     const expected = ['start ', '<a>', '<b>'];
     expect(await readToB(reader())).toEqual(expected);
     expect(await readToB(reader().batches())).toEqual(expected);
@@ -416,18 +418,18 @@ describe('the async event reader, further', () => {
   it('rejects with the reader’s error, per event, per batch and in streams', async () => {
     const bad = '<a><b></a>';
     const code = expect.objectContaining({ code: 'WF_END_TAG_MISMATCH' });
-    const events = xml.createAsyncEventReader(chunked(bad, 2));
+    const events = factory.createAsyncEventReader(chunked(bad, 2));
     await expect(Array.fromAsync(events)).rejects.toThrow(code);
-    const batches = xml.createAsyncEventReader(chunked(bad, 2)).batches();
+    const batches = factory.createAsyncEventReader(chunked(bad, 2)).batches();
     await expect(Array.fromAsync(batches)).rejects.toThrow(code);
-    const stream = xml.createEventStream(chunked(bad, 2));
+    const stream = factory.createEventStream(chunked(bad, 2));
     await expect(Array.fromAsync(stream)).rejects.toThrow(code);
   });
 
   it('reads a fed cursor as it is fed', async () => {
-    const cursor = xml.createAsyncStreamReader();
-    const reader = xml.createAsyncEventReader(cursor);
-    const done = (async () => {
+    const cursor = factory.createAsyncStreamReader();
+    const reader = factory.createAsyncEventReader(cursor);
+    const events = (async () => {
       const out: string[] = [];
       for await (const event of reader) out.push(summary(event));
       return out;
@@ -436,7 +438,7 @@ describe('the async event reader, further', () => {
     await Promise.resolve();
     cursor.feed(new TextEncoder().encode('t</a>'));
     cursor.endOfInput();
-    expect(await done).toEqual(['start ', '<a>', '"t"', '</a>', 'end']);
+    expect(await events).toEqual(['start ', '<a>', '"t"', '</a>', 'end']);
   });
 
   it('is fed itself when created without a source, per event, per batch and in streams', async () => {
@@ -447,21 +449,21 @@ describe('the async event reader, further', () => {
       reader.feed(new TextEncoder().encode('t</a>'));
       reader.endOfInput();
     };
-    const perEvent = xml.createAsyncEventReader();
+    const perEvent = factory.createAsyncEventReader();
     const events = (async () => {
       const out: string[] = [];
       for await (const event of perEvent) out.push(summary(event));
       return out;
     })();
     await feedTo(perEvent);
-    const perBatch = xml.createAsyncEventReader();
+    const perBatch = factory.createAsyncEventReader();
     const batches = (async () => {
       const out: string[] = [];
       for await (const batch of perBatch.batches()) out.push(...batch.map((e) => summary(e)));
       return out;
     })();
     await feedTo(perBatch);
-    const streamed = xml.createAsyncEventReader();
+    const streamed = factory.createAsyncEventReader();
     const stream = (async () => {
       const out: string[] = [];
       for await (const event of streamed.stream()) out.push(summary(event));
@@ -472,8 +474,61 @@ describe('the async event reader, further', () => {
     expect(await Promise.all([events, batches, stream])).toEqual([expected, expected, expected]);
   });
 
+  it.each(['batches', 'stream'] as const)(
+    'reads on in %s after an error that did not end the document',
+    async (readMethod) => {
+      const reader = factory.createAsyncEventReader('<r><a/><b/><c/></r>');
+      let refused = false;
+      reader.addFilter((event) => {
+        if (refused || summary(event) !== '<b>') return true;
+        refused = true;
+        throw new Error('refused');
+      });
+      const seen: string[] = [];
+      /** Reads the events until the reader ends or fails. */
+      const read = async (events: AsyncIterable<XMLEvent | XMLEvent[]>) => {
+        for await (const event of events) seen.push(...[event].flat().map((e) => summary(e)));
+      };
+      await expect(read(reader[readMethod]())).rejects.toThrow('refused');
+      await read(reader[readMethod]());
+      expect(seen).toEqual(['start ', '<r>', '<a>', '</a>', '</b>', '<c>', '</c>', '</r>', 'end']);
+    }
+  );
+
+  it('throws an error held back behind a batch from the next read, whichever way it reads', async () => {
+    const reader = factory.createAsyncEventReader('<r><a/><b/><c/></r>');
+    let refused = false;
+    reader.addFilter((event) => {
+      if (refused || summary(event) !== '<b>') return true;
+      refused = true;
+      throw new Error('refused');
+    });
+    const first = await reader.batches().next();
+    expect((first.value ?? []).map((event) => summary(event))).toEqual(['start ', '<r>', '<a>', '</a>']);
+    await expect(reader.next()).rejects.toThrow('refused');
+    const { value } = await reader.next();
+    const rest = await reader.batches().next();
+    const seen = [value as XMLEvent, ...(rest.value ?? [])].map((event) => summary(event));
+    expect(seen).toEqual(['</b>', '<c>', '</c>', '</r>', 'end']);
+  });
+
+  it('gives the events already fed in the next batch, after an event read by itself', async () => {
+    const reader = factory.createAsyncEventReader();
+    const feed = (text: string) => reader.feed(new TextEncoder().encode(text));
+    feed('<r><a/>');
+    const first = await reader.batches().next();
+    feed('<b/><c/><d>');
+    const { value } = await reader.next();
+    const second = await Promise.race([
+      reader.batches().next(),
+      new Promise<undefined>((resolve) => setTimeout(resolve, 100, undefined)),
+    ]);
+    const seen = [...(first.value ?? []), value as XMLEvent, ...(second?.value ?? [])].map((event) => summary(event));
+    expect(seen).toEqual(['start ', '<r>', '<a>', '</a>', '<b>', '</b>', '<c>', '</c>', '<d>']);
+  });
+
   it('can be fed only when created without a source', () => {
-    const reader = xml.createAsyncEventReader(xml.createStreamReader('<a/>'));
+    const reader = factory.createAsyncEventReader(factory.createStreamReader('<a/>'));
     const refusal = 'Only an asynchronous reader created without a source can be fed';
     expect(() => reader.feed(new Uint8Array(0))).toThrow(refusal);
     expect(() => reader.endOfInput()).toThrow(refusal);

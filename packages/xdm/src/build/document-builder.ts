@@ -15,7 +15,7 @@ import {
   EventDispatcher,
   isReader,
   ReaderInput,
-  sourceObjectOf,
+  asSourceObject,
   type StreamReader,
 } from '@exemplarjs/xml/internal';
 import { NameTable } from '@/names/name-table';
@@ -168,7 +168,7 @@ export class XdmDocumentBuilder {
 
   /** Builds a tree from a reader, from where it stands. */
   #parseReader(reader: StreamReader): XdmNode {
-    const input = new ReaderInput(reader, { consumer: 'XdmDocumentBuilder.parse', mode: 'sync', needs: READER_NEEDS });
+    const input = new ReaderInput(reader, { method: 'XdmDocumentBuilder.parse', mode: 'sync', needs: READER_NEEDS });
     const [tree, uri] = this.#readerTree(reader);
     input.read(new CursorLoader(reader, tree, this.#keepsSpace));
     return readerDocument(tree, input, uri);
@@ -177,7 +177,7 @@ export class XdmDocumentBuilder {
   /** Builds a tree from a reader, from where it stands, awaiting input as it arrives. */
   async #parseReaderAsync(reader: StreamReader): Promise<XdmNode> {
     const input = new ReaderInput(reader, {
-      consumer: 'XdmDocumentBuilder.parseAsync',
+      method: 'XdmDocumentBuilder.parseAsync',
       mode: 'async',
       needs: READER_NEEDS,
     });
@@ -226,7 +226,7 @@ function documentNode(tree: Tree): XdmNode {
 
 /** How many nodes a source probably holds, when it is given whole, as a string or as bytes. */
 function expectedNodes(source: Source): number | undefined {
-  const object = sourceObjectOf(source);
+  const object = asSourceObject(source);
   const whole = object === undefined ? source : (object.text ?? object.bytes);
   if (typeof whole !== 'string' && !(whole instanceof Uint8Array)) return undefined;
   // Bytes count as characters, which is too many beyond ASCII; the finished tree is trimmed.

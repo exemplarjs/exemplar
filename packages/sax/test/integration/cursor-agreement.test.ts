@@ -1,4 +1,4 @@
-import { readEveryWay } from '@test/helpers/agreement';
+import { readAllModes } from '@test/helpers/agreement';
 import { canonicalHandler } from '@test/helpers/canonical';
 import { describe, expect, it } from 'vitest';
 import { canonicalOf } from '@exemplarjs/test-support';
@@ -40,7 +40,7 @@ describe('SAX agrees with the cursor: the prolog (§2.8)', () => {
     ],
     ['a root element named xml', '<xml/>', '<xml></xml>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 });
 
@@ -115,7 +115,7 @@ describe('SAX agrees with the cursor: the DOCTYPE and internal subset (§2.8, §
     ],
     ['16 KiB of whitespace in the subset', `<!DOCTYPE root [${' '.repeat(16_384)}]><root/>`, '<root></root>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 });
 
@@ -144,7 +144,7 @@ describe('SAX agrees with the cursor: elements (§3.1)', () => {
     ['names and values outside the BMP', '<𐀀 a𐀀="ok">😀</𐀀>', '<𐀀 a𐀀="ok">😀</𐀀>'],
     ['a name with U+00B7 and accented letters', '<a·b é="1" À="2"/>', '<a·b À="2" é="1"></a·b>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 
   it.each([
@@ -164,28 +164,28 @@ describe('SAX agrees with the cursor: elements (§3.1)', () => {
     '\uFDF0',
     '\u{10000}',
   ])('takes %s as a name start character (§2.3 [4])', async (c) => {
-    expect(await readEveryWay(`<${c}/>`)).toBe(`<${c}></${c}>`);
+    expect(await readAllModes(`<${c}/>`)).toBe(`<${c}></${c}>`);
   });
 
   it.each(['0', '-', '.', '\u00B7', '\u0300', '\u203F'])(
     'takes %s as a name character after the first (§2.3 [4a])',
     async (c) => {
-      expect(await readEveryWay(`<a${c} a${c}="1"/>`)).toBe(`<a${c} a${c}="1"></a${c}>`);
+      expect(await readAllModes(`<a${c} a${c}="1"/>`)).toBe(`<a${c} a${c}="1"></a${c}>`);
     }
   );
 
   it('takes a colon as a name start character without namespace processing', async () => {
-    expect(await readEveryWay('<:a :b="1"/>', { namespaceAware: false })).toBe('<:a :b="1"></:a>');
+    expect(await readAllModes('<:a :b="1"/>', { namespaceAware: false })).toBe('<:a :b="1"></:a>');
   });
 
   it('reads nesting deeper than the default limit when the limit allows it', async () => {
     const depth = 1100;
     const xml = '<x>'.repeat(depth) + '</x>'.repeat(depth);
-    expect(await readEveryWay(xml, { limits: { elementDepth: depth } })).toBe(xml);
+    expect(await readAllModes(xml, { limits: { elementDepth: depth } })).toBe(xml);
   });
 
   it('reads 16 KiB of whitespace before />', async () => {
-    expect(await readEveryWay(`<r${' '.repeat(16_384)}/>`)).toBe('<r></r>');
+    expect(await readAllModes(`<r${' '.repeat(16_384)}/>`)).toBe('<r></r>');
   });
 });
 
@@ -211,12 +211,12 @@ describe('SAX agrees with the cursor: attributes (§3.1)', () => {
     ['characters outside ASCII in values', '<P foo="误" rain="☂"/>', '<P foo="误" rain="☂"></P>'],
     ['a private-use character', '<r a="\uE000">\uE000</r>', '<r a="\uE000">\uE000</r>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 
   it('reads 256 distinct attributes when the limit allows them', async () => {
     const pairs = Array.from({ length: 256 }, (_, i) => `a${i}="${i}"`);
-    const result = await readEveryWay(`<r ${pairs.join(' ')}/>`, { limits: { attributesPerElement: 256 } });
+    const result = await readAllModes(`<r ${pairs.join(' ')}/>`, { limits: { attributesPerElement: 256 } });
     expect(result.match(/ a\d+="/g)).toHaveLength(256);
   });
 
@@ -224,13 +224,13 @@ describe('SAX agrees with the cursor: attributes (§3.1)', () => {
     const names = Array.from({ length: n }, (_, i) => `a${i}`);
     const pairs = names.map((name) => `${name}="${name}"`);
     const sorted = names.toSorted().map((name) => `${name}="${name}"`);
-    expect(await readEveryWay(`<r ${pairs.join(' ')}/>`)).toBe(`<r ${sorted.join(' ')}></r>`);
+    expect(await readAllModes(`<r ${pairs.join(' ')}/>`)).toBe(`<r ${sorted.join(' ')}></r>`);
   });
 
   it('finds no false duplicates in elements of 15 to 33 attributes in a row', async () => {
     const attributes = (n: number) => Array.from({ length: n }, (_, i) => `n${n}x${i}="${i}"`).join(' ');
     const elements = Array.from({ length: 19 }, (_, i) => '<e ' + attributes(15 + i) + '/>');
-    expect(await readEveryWay(`<r>${elements.join('')}</r>`)).toMatch(/^<r><e /);
+    expect(await readAllModes(`<r>${elements.join('')}</r>`)).toMatch(/^<r><e /);
   });
 });
 
@@ -263,7 +263,7 @@ describe('SAX agrees with the cursor: attribute-value normalization (§3.3.3)', 
     ],
     ['a default value normalized too', '<!DOCTYPE a [<!ATTLIST a v CDATA "x\ty">]><a/>', '<a v="x y"></a>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 });
 
@@ -287,12 +287,12 @@ describe('SAX agrees with the cursor: character data (§2.4)', () => {
     [']] and > apart', '<a>]] > ]]</a>', '<a>]] &gt; ]]</a>'],
     ['U+FEFF inside the root', '<div>\uFEFF</div>', '<div>\uFEFF</div>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 
   it('reads 16 KiB of text', async () => {
     const text = 'abcdefgh'.repeat(2048);
-    expect(await readEveryWay(`<r>${text}</r>`)).toBe(`<r>${text}</r>`);
+    expect(await readAllModes(`<r>${text}</r>`)).toBe(`<r>${text}</r>`);
   });
 });
 
@@ -309,7 +309,7 @@ describe('SAX agrees with the cursor: CDATA sections (§2.7)', () => {
     ['line ends normalized (§2.11)', '<r><![CDATA[a\r\nb\rc]]></r>', '<r>a&#10;b&#10;c</r>'],
     ['an empty section', '<r>x<![CDATA[]]>y</r>', '<r>xy</r>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 
   it('reads a 1 MiB section', () => {
@@ -336,7 +336,7 @@ describe('SAX agrees with the cursor: comments and PIs (§2.5, §2.6)', () => {
     ['line ends in PI data', '<r><?p a\r\nb\rc?></r>', '<r><?p a\nb\nc?></r>'],
     ['markup in PI data', '<r><?p <a> &b; ]]> ?></r>', '<r><?p <a> &b; ]]> ?></r>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 });
 
@@ -390,18 +390,18 @@ describe('SAX agrees with the cursor: references (§4.1, §4.4, §4.6)', () => {
       '<r a="&lt;"></r>',
     ],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 
   it('expands entities known in advance (the entities option)', async () => {
-    expect(await readEveryWay('<r>&nbsp;&copy;</r>', { entities: { nbsp: '\u00A0', copy: '©' } })).toBe(
+    expect(await readAllModes('<r>&nbsp;&copy;</r>', { entities: { nbsp: '\u00A0', copy: '©' } })).toBe(
       '<r>\u00A0©</r>'
     );
   });
 
   it('expands a quadratic number of characters within the limits', async () => {
     const xml = `<!DOCTYPE r [<!ENTITY a "${'x'.repeat(1000)}">]><r>${'&a;'.repeat(50)}</r>`;
-    expect(await readEveryWay(xml)).toBe(`<r>${'x'.repeat(50_000)}</r>`);
+    expect(await readAllModes(xml)).toBe(`<r>${'x'.repeat(50_000)}</r>`);
   });
 });
 
@@ -422,7 +422,7 @@ describe('SAX agrees with the cursor: line ends (§2.11)', () => {
     ],
     ['NEL in an XML 1.1 attribute value as a space', '<?xml version="1.1"?><r a="x\u0085y"/>', '<r a="x y"></r>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 });
 
@@ -436,32 +436,32 @@ describe('SAX agrees with the cursor: XML 1.1 (§2.2)', () => {
     ['C1 controls by reference', '<?xml version="1.1"?><r>&#x80;&#x9F;</r>', '<r>\u0080\u009F</r>'],
     ['an XML 1.1 document with no 1.1 features', '<?xml version="1.1" encoding="UTF-8"?><r>text</r>', '<r>text</r>'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml)).toBe(expected);
+    expect(await readAllModes(xml)).toBe(expected);
   });
 });
 
 describe('SAX agrees with the cursor under other options', () => {
   it('coalesces text, CDATA and entity text', async () => {
     const xml = '<!DOCTYPE r [<!ENTITY e "E">]><r>a<![CDATA[b]]>&e;c</r>';
-    expect(await readEveryWay(xml, { coalescing: true })).toBe('<r>abEc</r>');
+    expect(await readAllModes(xml, { coalescing: true })).toBe('<r>abEc</r>');
   });
 
   it('skips entity references when they are not replaced', async () => {
     const xml = '<!DOCTYPE r [<!ENTITY e "E">]><r>a&e;b&amp;</r>';
-    expect(await readEveryWay(xml, { replaceEntityReferences: false })).toBe('<r>ab&amp;</r>');
+    expect(await readAllModes(xml, { replaceEntityReferences: false })).toBe('<r>ab&amp;</r>');
   });
 
   it('reads without the structural checks', async () => {
-    expect(await readEveryWay('<r a="1">t</r>', { checkWellFormedness: false })).toBe('<r a="1">t</r>');
+    expect(await readAllModes('<r a="1">t</r>', { checkWellFormedness: false })).toBe('<r a="1">t</r>');
   });
 
   it('copies strings', async () => {
     const xml = `<r a="${'v'.repeat(40)}">${'t'.repeat(40)}</r>`;
-    expect(await readEveryWay(xml, { copyStrings: true })).toBe(xml);
+    expect(await readAllModes(xml, { copyStrings: true })).toBe(xml);
   });
 
   it('reads namespace declarations as attributes with namespacePrefixes', async () => {
-    expect(await readEveryWay('<r xmlns="urn:d" xmlns:p="urn:p" p:a="1"/>', { namespacePrefixes: true })).toBe(
+    expect(await readAllModes('<r xmlns="urn:d" xmlns:p="urn:p" p:a="1"/>', { namespacePrefixes: true })).toBe(
       '<r p:a="1" xmlns="urn:d" xmlns:p="urn:p"></r>'
     );
   });

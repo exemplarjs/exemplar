@@ -1,7 +1,7 @@
 import {
   type AsyncStreamReader,
   ErrorCode,
-  EventType,
+  type EventType,
   InvalidArgumentError,
   type Source,
   type StreamReader as PublicStreamReader,
@@ -26,23 +26,9 @@ import {
   type StreamReader,
   XMLNS_NAMESPACE,
 } from '@exemplarjs/xml/internal';
+import { EventCode } from '@exemplarjs/xml/internal/constants';
 import { type CanonicalAttribute, Canonicalizer, type CanonicalXMLMethod } from './render.ts';
 import { type CanonicalNode, isNode, TreeCanonicalizer } from './tree.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  END_DOCUMENT,
-  ENTITY_REFERENCE,
-  DTD,
-  CDATA,
-  NEED_INPUT,
-} = EventType;
 
 /** The canonical forms: Canonical XML 1.0 and 1.1, Exclusive Canonicalization, and the XML suite's first and second forms. */
 export type CanonicalMethod = 'c14n' | 'c14n11' | 'exc-c14n' | 'suite-first' | 'suite-second';
@@ -131,7 +117,7 @@ export async function canonicalizeAsync(
     const reader = isReader(input) ? (input as StreamReader) : readerFor(input, options, 'async');
     // The form needs the document's encoding and version, known once its start is read.
     // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-    for (; reader.eventType() === NEED_INPUT; reader.next()) await reader.fill();
+    for (; reader.eventType() === EventCode.NEED_INPUT; reader.next()) await reader.fill();
     text = await formOf(reader, method, options, 'async').writeAsync();
   }
   return options.output === 'bytes' ? new TextEncoder().encode(text) : text;
@@ -213,23 +199,23 @@ class CanonicalXML extends Canonicalizer {
 
   constructor(reader: StreamReader, method: CanonicalXMLMethod, options: CanonicalizeOptions, mode: ReadingMode) {
     super(method, options, reader.declaredEncoding() ?? reader.encoding());
-    this.#input = new ReaderInput(reader, { consumer: 'canonicalize', mode, needs: CANONICAL_NEEDS });
+    this.#input = new ReaderInput(reader, { method: 'canonicalize', mode, needs: CANONICAL_NEEDS });
     this.#reader = reader;
   }
 
   /** Reads the document, or the element, to its end and returns its canonical form. */
   write(): string {
     const input = this.#input;
-    for (let event = this.#first(); event !== END_DOCUMENT; event = input.next()) this.#writeEvent(event);
+    for (let event = this.#first(); event !== EventCode.END_DOCUMENT; event = input.next()) this.#writeEvent(event);
     return this.output;
   }
 
   /** As `write`, waiting for input as it is needed. */
   async writeAsync(): Promise<string> {
     const input = this.#input;
-    for (let event = this.#first(); event !== END_DOCUMENT; event = input.next()) {
+    for (let event = this.#first(); event !== EventCode.END_DOCUMENT; event = input.next()) {
       // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-      if (event === NEED_INPUT) await this.#reader.fill();
+      if (event === EventCode.NEED_INPUT) await this.#reader.fill();
       else this.#writeEvent(event);
     }
     return this.output;
@@ -240,7 +226,7 @@ class CanonicalXML extends Canonicalizer {
     const reader = this.#reader;
     if (reader.version() === '1.1') fail(reader, ErrorCode.C14N_VERSION, 'Canonical XML is not defined for XML 1.1');
     const event = this.#input.first();
-    this.#namespacesInScope[0] = new Map([['', ''], ...this.#input.inherited]);
+    this.#namespacesInScope[0] = new Map([['', ''], ...this.#input.inheritedNamespaces]);
     return event;
   }
 
@@ -248,34 +234,34 @@ class CanonicalXML extends Canonicalizer {
   #writeEvent(event: EventType): void {
     const reader = this.#reader;
     switch (event) {
-      case START_ELEMENT: {
+      case EventCode.START_ELEMENT: {
         this.#startElement();
         break;
       }
-      case END_ELEMENT: {
+      case EventCode.END_ELEMENT: {
         this.#endElement();
         break;
       }
-      case CHARACTERS:
-      case CDATA:
-      case SPACE: {
+      case EventCode.CHARACTERS:
+      case EventCode.CDATA:
+      case EventCode.SPACE: {
         // Only inside the root: the input passes over whitespace outside it.
         this.writeCharacters(reader.text());
         break;
       }
-      case COMMENT: {
+      case EventCode.COMMENT: {
         if (this.retainsComments) this.#writeCommentOrPI(this.commentMarkup(reader.text()));
         break;
       }
-      case PROCESSING_INSTRUCTION: {
+      case EventCode.PROCESSING_INSTRUCTION: {
         this.#writeCommentOrPI(this.piMarkup(reader.piTarget(), reader.piData()));
         break;
       }
-      case DTD: {
+      case EventCode.DTD: {
         if (!cursorOf(reader)[DTD_COMPLETE]) fail(reader, ErrorCode.C14N_UNREAD, 'Part of the DTD could not be read');
         break;
       }
-      case ENTITY_REFERENCE: {
+      case EventCode.ENTITY_REFERENCE: {
         fail(reader, ErrorCode.C14N_UNREAD, `The entity ${reader.name()} could not be read`);
         break;
       }
@@ -363,7 +349,7 @@ class SuiteForm {
 
   constructor(reader: StreamReader, isSecondForm: boolean, mode: ReadingMode) {
     this.#reader = reader;
-    this.#input = new ReaderInput(reader, { consumer: 'canonicalize', mode, needs: SUITE_NEEDS });
+    this.#input = new ReaderInput(reader, { method: 'canonicalize', mode, needs: SUITE_NEEDS });
     this.#isSecondForm = isSecondForm;
     this.#version11 = reader.version() === '1.1';
   }
@@ -371,16 +357,16 @@ class SuiteForm {
   /** Reads the document to its end and returns its form; the forms are of whole documents only. */
   write(): string {
     const input = this.#input;
-    for (let event = this.#first(); event !== END_DOCUMENT; event = input.next()) this.#writeEvent(event);
+    for (let event = this.#first(); event !== EventCode.END_DOCUMENT; event = input.next()) this.#writeEvent(event);
     return this.#form();
   }
 
   /** As `write`, waiting for input as it is needed. */
   async writeAsync(): Promise<string> {
     const input = this.#input;
-    for (let event = this.#first(); event !== END_DOCUMENT; event = input.next()) {
+    for (let event = this.#first(); event !== EventCode.END_DOCUMENT; event = input.next()) {
       // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
-      if (event === NEED_INPUT) await this.#reader.fill();
+      if (event === EventCode.NEED_INPUT) await this.#reader.fill();
       else this.#writeEvent(event);
     }
     return this.#form();
@@ -405,26 +391,26 @@ class SuiteForm {
   #writeEvent(event: EventType): void {
     const reader = this.#reader;
     switch (event) {
-      case START_ELEMENT: {
+      case EventCode.START_ELEMENT: {
         this.#startElement();
         break;
       }
-      case END_ELEMENT: {
+      case EventCode.END_ELEMENT: {
         this.#output += `</${reader.name()}>`;
         break;
       }
-      case CHARACTERS:
-      case CDATA:
-      case SPACE: {
+      case EventCode.CHARACTERS:
+      case EventCode.CDATA:
+      case EventCode.SPACE: {
         // Only inside the root: the input passes over whitespace outside it.
         this.#output += this.#escape(reader.text());
         break;
       }
-      case PROCESSING_INSTRUCTION: {
+      case EventCode.PROCESSING_INSTRUCTION: {
         this.#output += `<?${reader.piTarget()} ${reader.piData()}?>`;
         break;
       }
-      case DTD: {
+      case EventCode.DTD: {
         const doctype = reader.doctype();
         for (const { target, data } of doctype.processingInstructions) this.#output += `<?${target} ${data}?>`;
         for (const { name, publicId, systemId } of doctype.notations) this.#notations.set(name, { publicId, systemId });

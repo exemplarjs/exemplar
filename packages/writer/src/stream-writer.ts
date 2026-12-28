@@ -1,7 +1,7 @@
 import { ErrorCode, type QName } from '@exemplarjs/xml';
 import {
   canonicalEncoding,
-  declarationName,
+  xmlnsAttributeName,
   ErrorFactory,
   isAllWhitespace,
   isNcName,
@@ -424,7 +424,7 @@ export class StreamWriter {
   #declarePrefix(prefix: string, uri: string): void {
     this.#requireOpenTag('Namespace declarations');
     if (!this.#namespaceAware) {
-      this.#namedAttribute(declarationName(prefix), uri);
+      this.#namedAttribute(xmlnsAttributeName(prefix), uri);
       return;
     }
     if (this.#checksWellFormedness) this.#checkDeclaration(prefix, uri);
@@ -448,7 +448,7 @@ export class StreamWriter {
       this.#fail(ErrorCode.WRITE_DUPLICATE_ATTRIBUTE, `The prefix ${prefix} is declared twice on one element`);
     }
     if (prefix !== 'xml') this.#bindings.declare(prefix, uri);
-    this.#writeAttributeText(declarationName(prefix), uri);
+    this.#writeAttributeText(xmlnsAttributeName(prefix), uri);
   }
 
   /** The prefix to write for a URI: one already bound to it, or in repairing mode one to declare. */

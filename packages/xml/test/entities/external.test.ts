@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { type CatalogProcessor, type InputOptions, resolveOptions } from '@/config/options';
-import { ExternalReader, lineLocator, ResolutionPendingError, unmatchedByCatalog } from '@/entities/external';
+import { ExternalEntityReader, lineLocator, ResolutionPendingError, handleCatalogMiss } from '@/entities/external';
 import { InvalidArgumentError } from '@/index';
-import { DecoderRegistry } from '@/input/decoders';
-import { type OpenedSource, PENDING, UnsupportedEncodingError } from '@/input/source';
+import { DecoderRegistry } from '@/input/encodings/decoder-registry';
+import { type InputSource, PENDING, UnsupportedEncodingError } from '@/input/source';
 import { accessRefusedError, type ResolvedSource, type ResolveRequest } from '@/resolvers/resolver';
 
 /** Throws the refusal a resolver that keeps to the access list throws. */
@@ -15,18 +15,18 @@ const encoder = new TextEncoder();
 const BASE = 'http://example.org/doc.xml';
 
 /** An external reader with the given options, sync unless asked. */
-function readerOf(options: InputOptions, async = false): ExternalReader {
-  return new ExternalReader(resolveOptions(options), new DecoderRegistry(), async);
+function readerOf(options: InputOptions, async = false): ExternalEntityReader {
+  return new ExternalEntityReader(resolveOptions(options), new DecoderRegistry(), async);
 }
 
 /** A resolver that records each request and answers with what `answer` gives. */
 function recording(answer: (request: ResolveRequest) => unknown = () => undefined) {
-  const asked: ResolveRequest[] = [];
+  const requests: ResolveRequest[] = [];
   return {
-    asked,
+    requests,
     resolver: {
       resolveEntity: (request: ResolveRequest) => {
-        asked.push(request);
+        requests.push(request);
         return answer(request) as ResolvedSource | undefined;
       },
     },
@@ -52,13 +52,26 @@ const fail = (code: string, message: string, location: object): never => {
   throw Object.assign(new Error(message), { code, ...location });
 };
 
-/** Reads resolved text as an external subset or parameter entity is read. */
-function readText(source: ResolvedSource, version11 = false) {
-  const reader = readerOf({});
-  return reader.readText(reader.openResolved(source, 'urn:e'), 'urn:e', version11, fail);
+/** Opens what a resolver answers a request for `systemId` with. */
+function open(source: ResolvedSource, systemId?: string): InputSource {
+  const request = systemId === undefined ? { name: 'e' } : { name: 'e', systemId };
+  const reader = readerOf({ entityResolver: { resolveEntity: () => source } });
+  return reader.resolve(request, 'all') as InputSource;
 }
 
-describe('ExternalReader.resolve', () => {
+/** What an input source holds, with its identifiers. */
+function contentOf(inputSource: InputSource | undefined) {
+  if (inputSource === undefined) return undefined;
+  const { text, ...identifiers } = inputSource;
+  return { ...identifiers, text: text.read() };
+}
+
+/** Reads resolved text as an external subset or parameter entity is read. */
+function readText(source: ResolvedSource, version11 = false) {
+  return readerOf({}).readText(open(source, 'urn:e'), version11, fail);
+}
+
+describe('ExternalEntityReader.resolve', () => {
   it('reads nothing without a resolver or a catalog, and says so when the read is allowed', () => {
     const request = { name: '[dtd]', systemId: 'a.dtd', baseURI: BASE };
     expect(readerOf({}).resolve(request, [])).toBeUndefined();
@@ -74,12 +87,12 @@ describe('ExternalReader.resolve', () => {
   });
 
   it('asks the resolver first, whatever the access list, passing the list on with the request', () => {
-    const { asked, resolver } = recording(() => ({ text: 'x' }));
+    const { requests, resolver } = recording(() => ({ text: 'x' }));
     const reader = readerOf({ entityResolver: resolver });
     const request = { name: 'e', systemId: 'e.xml', baseURI: BASE };
-    expect(reader.resolve(request, [])).toEqual({ source: { text: 'x' }, systemId: 'http://example.org/e.xml' });
-    expect(reader.resolve({ name: 'e', systemId: 'e.xml' }, ['http'])).toEqual({ source: { text: 'x' } });
-    expect(asked).toEqual([
+    expect(contentOf(reader.resolve(request, []))).toEqual({ text: 'x', systemId: 'http://example.org/e.xml' });
+    expect(contentOf(reader.resolve({ name: 'e', systemId: 'e.xml' }, ['http']))).toEqual({ text: 'x' });
+    expect(requests).toEqual([
       { ...request, access: [] },
       { name: 'e', systemId: 'e.xml', access: ['http'] },
     ]);
@@ -94,9 +107,11 @@ describe('ExternalReader.resolve', () => {
 
   it('prefers the system id the resolver gives', () => {
     const { resolver } = recording(() => ({ systemId: 'urn:moved', text: 'x' }));
-    expect(
-      readerOf({ entityResolver: resolver }).resolve({ name: 'e', systemId: 'e.xml', baseURI: BASE }, 'all')
-    ).toEqual({ source: { systemId: 'urn:moved', text: 'x' }, systemId: 'urn:moved' });
+    const inputSource = readerOf({ entityResolver: resolver }).resolve(
+      { name: 'e', systemId: 'e.xml', baseURI: BASE },
+      'all'
+    );
+    expect(contentOf(inputSource)).toEqual({ text: 'x', systemId: 'urn:moved' });
   });
 
   it('gives nothing when the resolver supplies nothing', () => {
@@ -105,14 +120,14 @@ describe('ExternalReader.resolve', () => {
   });
 
   it('asks the catalog after the resolver, then the resolver again for the URI the catalog maps to', () => {
-    const { asked, resolver } = recording((request) =>
+    const { requests, resolver } = recording((request) =>
       request.systemId === 'file:///local/e.xml' ? { text: 'local' } : undefined
     );
     const catalog = catalogOf({ 'http://remote/e.xml': 'file:///local/e.xml' });
     const reader = readerOf({ entityResolver: resolver, catalog });
     const request = { name: 'e', publicId: '-//E//EN', systemId: 'http://remote/e.xml' };
-    expect(reader.resolve(request, ['file'])).toEqual({ source: { text: 'local' }, systemId: 'http://remote/e.xml' });
-    expect(asked).toEqual([
+    expect(contentOf(reader.resolve(request, ['file']))).toEqual({ text: 'local', systemId: 'http://remote/e.xml' });
+    expect(requests).toEqual([
       { ...request, access: ['file'] },
       { name: 'e', systemId: 'file:///local/e.xml', publicId: '-//E//EN', access: ['file'] },
     ]);
@@ -120,10 +135,8 @@ describe('ExternalReader.resolve', () => {
 
   it('reads a mapped URI with the catalog when no resolver supplies it', () => {
     const catalog = catalogOf({ 'urn:e': 'file:///local/e.xml' }, 'strict', { 'file:///local/e.xml': 'from catalog' });
-    expect(readerOf({ catalog }).resolve({ name: 'e', systemId: 'urn:e' }, ['file'])).toEqual({
-      source: { systemId: 'file:///local/e.xml', text: 'from catalog' },
-      systemId: 'file:///local/e.xml',
-    });
+    const inputSource = readerOf({ catalog }).resolve({ name: 'e', systemId: 'urn:e' }, ['file']);
+    expect(contentOf(inputSource)).toEqual({ text: 'from catalog', systemId: 'file:///local/e.xml' });
   });
 
   it('refuses a catalog read the access list does not allow, checking the URI the catalog maps to', () => {
@@ -131,16 +144,14 @@ describe('ExternalReader.resolve', () => {
     expect(() => readerOf({ catalog }).resolve({ name: 'e', systemId: 'urn:e' }, ['file'])).toThrow(
       "Reading http://elsewhere/e.xml is not allowed: the access list does not name 'http'"
     );
-    expect(readerOf({ catalog }).resolve({ name: 'e', systemId: 'urn:e' }, ['http'])?.source.text).toBe('x');
+    expect(readerOf({ catalog }).resolve({ name: 'e', systemId: 'urn:e' }, ['http'])?.text.read()).toBe('x');
   });
 
   it('does what the catalog’s resolution says when nothing matches', () => {
     const request = { name: 'e', publicId: '-//E//EN', systemId: 'e.xml', baseURI: BASE };
     expect(readerOf({ catalog: catalogOf({}, 'continue') }).resolve(request, 'all')).toBeUndefined();
-    expect(readerOf({ catalog: catalogOf({}, 'ignore') }).resolve(request, 'all')).toEqual({
-      source: { text: '', systemId: 'http://example.org/e.xml' },
-      systemId: 'http://example.org/e.xml',
-    });
+    const ignored = readerOf({ catalog: catalogOf({}, 'ignore') }).resolve(request, 'all');
+    expect(contentOf(ignored)).toEqual({ text: '', systemId: 'http://example.org/e.xml' });
     expect(() => readerOf({ catalog: catalogOf({}, 'strict') }).resolve(request, 'all')).toThrow(
       expect.objectContaining({
         code: 'CATALOG_NO_MATCH',
@@ -163,24 +174,24 @@ describe('ExternalReader.resolve', () => {
   });
 });
 
-describe('ExternalReader.resolve in an asynchronous reader', () => {
+describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
   it('asks each resolver once per request, keeping its answer', () => {
-    const { asked, resolver } = recording(() => ({ text: 'x' }));
+    const { requests, resolver } = recording(() => ({ text: 'x' }));
     const reader = readerOf({ entityResolver: resolver }, true);
     const request = { name: 'e', systemId: 'urn:e' };
     reader.resolve(request, 'all');
-    expect(reader.resolve(request, 'all')).toEqual({ source: { text: 'x' }, systemId: 'urn:e' });
-    expect(asked).toHaveLength(1);
+    expect(contentOf(reader.resolve(request, 'all'))).toEqual({ text: 'x', systemId: 'urn:e' });
+    expect(requests).toHaveLength(1);
   });
 
   it('raises ResolutionPendingError for a promise, then gives its answer once it settles', async () => {
-    const { asked, resolver } = recording(() => Promise.resolve({ text: 'later' }));
+    const { requests, resolver } = recording(() => Promise.resolve({ text: 'later' }));
     const reader = readerOf({ entityResolver: resolver }, true);
     const request = { name: 'e', systemId: 'urn:e' };
     expect(() => reader.resolve(request, 'all')).toThrow(ResolutionPendingError);
     await reader.pending;
-    expect(reader.resolve(request, 'all')).toEqual({ source: { text: 'later' }, systemId: 'urn:e' });
-    expect(asked).toHaveLength(1);
+    expect(contentOf(reader.resolve(request, 'all'))).toEqual({ text: 'later', systemId: 'urn:e' });
+    expect(requests).toHaveLength(1);
   });
 
   it('keeps a promise that gives nothing as no answer', async () => {
@@ -202,10 +213,8 @@ describe('ExternalReader.resolve in an asynchronous reader', () => {
     const reader = readerOf({ entityResolver: resolver }, true);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
     await reader.pending;
-    expect(reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toEqual({
-      source: { systemId: 'urn:s', bytes: encoder.encode('<b></b>') },
-      systemId: 'urn:s',
-    });
+    const inputSource = reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all');
+    expect(contentOf(inputSource)).toEqual({ text: '<b></b>', systemId: 'urn:s' });
   });
 
   it('throws what a rejected promise failed with when asked again', async () => {
@@ -225,46 +234,41 @@ describe('ExternalReader.resolve in an asynchronous reader', () => {
     const reader = readerOf({ entityResolver: resolver, catalog: catalogOf({ 'urn:e': 'file:///l' }) }, true);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
     await reader.pending;
-    expect(reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toEqual({
-      source: { text: 'l' },
-      systemId: 'urn:e',
-    });
+    const inputSource = reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all');
+    expect(contentOf(inputSource)).toEqual({ text: 'l', systemId: 'urn:e' });
   });
 });
 
-describe('ExternalReader.externalSubset (SAX EntityResolver2.getExternalSubset)', () => {
+describe('ExternalEntityReader.externalSubset (SAX EntityResolver2.getExternalSubset)', () => {
   it('asks a resolver that offers external subsets, with the root name and base URI', () => {
-    const asked: unknown[] = [];
+    const requests: unknown[] = [];
     const reader = readerOf({
       entityResolver: {
         resolveEntity: () => undefined,
         getExternalSubset: (request) => {
-          asked.push(request);
+          requests.push(request);
           return request.name === 'a' ? { systemId: 'urn:subset', text: '<!ENTITY e "x">' } : undefined;
         },
       },
     });
-    expect(reader.externalSubset('a', BASE)).toEqual({
-      source: { systemId: 'urn:subset', text: '<!ENTITY e "x">' },
-      systemId: 'urn:subset',
-    });
+    expect(contentOf(reader.externalSubset('a', BASE))).toEqual({ text: '<!ENTITY e "x">', systemId: 'urn:subset' });
     expect(reader.externalSubset('b', undefined)).toBeUndefined();
-    expect(asked).toEqual([{ name: 'a', baseURI: BASE }, { name: 'b' }]);
+    expect(requests).toEqual([{ name: 'a', baseURI: BASE }, { name: 'b' }]);
   });
 
   it('gives no system id when the resolver names none, and nothing without the method', () => {
     const offering = readerOf({
       entityResolver: { resolveEntity: () => undefined, getExternalSubset: () => ({ text: '' }) },
     });
-    expect(offering.externalSubset('a', undefined)).toEqual({ source: { text: '' } });
+    expect(contentOf(offering.externalSubset('a', undefined))).toEqual({ text: '' });
     expect(readerOf({ entityResolver: { resolveEntity: () => undefined } }).externalSubset('a', BASE)).toBeUndefined();
   });
 });
 
-describe('ExternalReader.open and readText', () => {
+describe('ExternalEntityReader.open and readText', () => {
   it('reads text whole, its line ends normalized and its text declaration skipped, offsets counting the text as given (§4.3.1, §2.11)', () => {
-    const { text, systemId, locate } = readText({ text: '<?xml version="1.0" encoding="UTF-8"?>a\r\nb\rc' });
-    expect([text, systemId]).toEqual(['a\nb\nc', 'urn:e']);
+    const { text, baseURI, locate } = readText({ text: '<?xml version="1.0" encoding="UTF-8"?>a\r\nb\rc' });
+    expect([text, baseURI]).toEqual(['a\nb\nc', 'urn:e']);
     expect(locate(2)).toEqual({ line: 2, column: 1, offset: 41, systemId: 'urn:e' });
   });
 
@@ -341,9 +345,8 @@ describe('ExternalReader.open and readText', () => {
   });
 
   it('locates text without a system id', () => {
-    const reader = readerOf({});
-    const read = reader.readText(reader.openResolved({ text: 'x' }, undefined), undefined, false, fail);
-    expect([read.systemId, read.locate(0)]).toEqual([undefined, { line: 1, column: 1, offset: 0 }]);
+    const read = readerOf({}).readText(open({ text: 'x' }), false, fail);
+    expect([read.baseURI, read.locate(0)]).toEqual([undefined, { line: 1, column: 1, offset: 0 }]);
   });
 
   it('refuses a stream in a synchronous reader', () => {
@@ -352,8 +355,7 @@ describe('ExternalReader.open and readText', () => {
       yield encoder.encode('x');
     }
 
-    const reader = readerOf({});
-    expect(() => reader.openResolved({ stream: chunks() }, 'urn:e')).toThrow(TypeError);
+    expect(() => open({ stream: chunks() }, 'urn:e')).toThrow(TypeError);
   });
 
   it('passes on an encoding no decoder supports', () => {
@@ -361,36 +363,40 @@ describe('ExternalReader.open and readText', () => {
   });
 
   it('refuses a source whose text is pending', () => {
-    const waiting: OpenedSource = { text: { read: (): typeof PENDING => PENDING, detection: undefined } };
-    expect(() => readerOf({}).readText(waiting, 'urn:e', false, fail)).toThrow(InvalidArgumentError);
+    const pending: InputSource = {
+      text: { read: (): typeof PENDING => PENDING, detection: undefined, isLatin1: false },
+      systemId: undefined,
+      baseURI: undefined,
+    };
+    expect(() => readerOf({}).readText(pending, false, fail)).toThrow(InvalidArgumentError);
   });
 
-  it('opens a source with its public id and system id', () => {
-    const opened = readerOf({}).openResolved({ text: 'x', publicId: '-//P//EN' }, 'urn:e');
-    expect([opened.systemId, opened.publicId, opened.text.read()]).toEqual(['urn:e', '-//P//EN', 'x']);
+  it('opens a source with its system id', () => {
+    const inputSource = open({ text: 'x' }, 'urn:e');
+    expect(contentOf(inputSource)).toEqual({ text: 'x', systemId: 'urn:e' });
   });
 });
 
-describe('unmatched', () => {
+describe('handleCatalogMiss', () => {
   it('describes whichever identifiers there are', () => {
-    expect(() => unmatchedByCatalog(catalogOf({}), undefined, 'urn:s')).toThrow(
+    expect(() => handleCatalogMiss(catalogOf({}), undefined, 'urn:s')).toThrow(
       'No catalog entry matches system id urn:s'
     );
-    expect(() => unmatchedByCatalog(catalogOf({}), '-//P//EN', undefined)).toThrow(
+    expect(() => handleCatalogMiss(catalogOf({}), '-//P//EN', undefined)).toThrow(
       'No catalog entry matches public id -//P//EN'
     );
   });
 
   it('gives empty content with no system id under ignore', () => {
-    expect(unmatchedByCatalog(catalogOf({}, 'ignore'), '-//P//EN', undefined)).toEqual({ text: '' });
+    expect(handleCatalogMiss(catalogOf({}, 'ignore'), '-//P//EN', undefined)).toEqual({ text: '' });
   });
 });
 
-describe('locator', () => {
+describe('lineLocator', () => {
   it('gives the line and column of each index, counting lines from 1', () => {
     const locate = lineLocator('ab\ncd\n\nef', 'urn:x');
-    const places = [0, 2, 3, 5, 6, 7, 8, 9].map((i) => [locate(i).line, locate(i).column]);
-    expect(places).toEqual([
+    const locations = [0, 2, 3, 5, 6, 7, 8, 9].map((i) => [locate(i).line, locate(i).column]);
+    expect(locations).toEqual([
       [1, 1],
       [1, 3],
       [2, 1],

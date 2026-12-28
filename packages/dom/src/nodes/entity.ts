@@ -1,10 +1,7 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { Declared } from './declared.ts';
 import type { Document } from './document.ts';
 import type { Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { ENTITY_NODE } = NodeType;
 
 /** An entity the DTD declares. */
 export class Entity extends Declared {
@@ -26,7 +23,7 @@ export class Entity extends Declared {
   }
 
   get nodeType(): number {
-    return ENTITY_NODE;
+    return NodeCode.ENTITY_NODE;
   }
 
   get inputEncoding(): string | null {

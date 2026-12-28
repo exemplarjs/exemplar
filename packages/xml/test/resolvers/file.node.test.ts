@@ -18,18 +18,18 @@ describe('fileResolver', () => {
   writeFileSync(path.join(root, 'sub', 'e.xml'), '<b>from a subdirectory</b>');
   writeFileSync(path.join(parent, 'outside.dtd'), '<!ENTITY e "outside">');
   writeFileSync(path.join(parent, 'root-sibling', 'a.dtd'), '<!ENTITY e "sibling">');
-  const document = pathToFileURL(path.join(root, 'doc.xml')).href;
+  const docURI = pathToFileURL(path.join(root, 'doc.xml')).href;
   const resolver = fileResolver({ root });
 
   it('reads files below its root', () => {
     const options = { accessExternalDTD: ['file'], entityResolver: resolver } as const;
-    expect(canonical({ text: '<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', systemId: document }, options)).toBe(
+    expect(canonical({ text: '<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', systemId: docURI }, options)).toBe(
       '<a>from a file</a>'
     );
   });
 
   it('keeps to the access list a request carries, refusing file: when it is not named', () => {
-    const request = { name: '[dtd]', systemId: 'a.dtd', baseURI: document };
+    const request = { name: '[dtd]', systemId: 'a.dtd', baseURI: docURI };
     expect(() => resolver.resolveEntity({ ...request, access: ['https'] })).toThrow(
       expect.objectContaining({ code: 'ACCESS_REFUSED' })
     );
@@ -40,29 +40,29 @@ describe('fileResolver', () => {
       entityResolver: resolver,
       errorHandler: { error: (e: { code: string }) => void refused.push(e.code) },
     };
-    expect(canonical({ text: '<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', systemId: document }, options)).toBe('<a></a>');
+    expect(canonical({ text: '<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', systemId: docURI }, options)).toBe('<a></a>');
     expect(refused).toEqual(['ACCESS_REFUSED']);
   });
 
   it('gives the file URL it read as the system id, with the bytes', () => {
-    const resolved = resolver.resolveEntity({ name: 'x', systemId: 'sub/e.xml', baseURI: document }) as ResolvedSource;
+    const resolved = resolver.resolveEntity({ name: 'x', systemId: 'sub/e.xml', baseURI: docURI }) as ResolvedSource;
     expect(resolved.systemId).toBe(pathToFileURL(path.join(root, 'sub', 'e.xml')).href);
     expect(new TextDecoder().decode(resolved.bytes)).toBe('<b>from a subdirectory</b>');
   });
 
   it('reads external entities in subdirectories, through the asynchronous reader too', async () => {
     const factory = new XMLInputFactory({ accessExternalEntities: ['file'], entityResolver: resolver });
-    const source = { text: '<!DOCTYPE a [<!ENTITY x SYSTEM "sub/e.xml">]><a>&x;</a>', systemId: document };
+    const source = { text: '<!DOCTYPE a [<!ENTITY x SYSTEM "sub/e.xml">]><a>&x;</a>', systemId: docURI };
     expect(await canonicalOfAsync(factory.createAsyncStreamReader(source))).toBe('<a><b>from a subdirectory</b></a>');
   });
 
   it('reads nothing outside its root, through .. or a directory whose name starts the same', () => {
-    expect(resolver.resolveEntity({ name: '[dtd]', systemId: '../outside.dtd', baseURI: document })).toBeUndefined();
+    expect(resolver.resolveEntity({ name: '[dtd]', systemId: '../outside.dtd', baseURI: docURI })).toBeUndefined();
     expect(
-      resolver.resolveEntity({ name: '[dtd]', systemId: '../root-sibling/a.dtd', baseURI: document })
+      resolver.resolveEntity({ name: '[dtd]', systemId: '../root-sibling/a.dtd', baseURI: docURI })
     ).toBeUndefined();
     const inner = fileResolver({ root: path.join(root, 'sub') });
-    expect(inner.resolveEntity({ name: '[dtd]', systemId: 'a.dtd', baseURI: document })).toBeUndefined();
+    expect(inner.resolveEntity({ name: '[dtd]', systemId: 'a.dtd', baseURI: docURI })).toBeUndefined();
   });
 
   it('leaves other protocols, and system ids it cannot make absolute, to the next resolver', () => {
@@ -72,25 +72,25 @@ describe('fileResolver', () => {
   });
 
   it('supplies nothing for a file that does not exist, or for the root directory itself', () => {
-    expect(resolver.resolveEntity({ name: '[dtd]', systemId: 'missing.dtd', baseURI: document })).toBeUndefined();
+    expect(resolver.resolveEntity({ name: '[dtd]', systemId: 'missing.dtd', baseURI: docURI })).toBeUndefined();
     expect(resolver.resolveEntity({ name: '[dtd]', systemId: pathToFileURL(root).href })).toBeUndefined();
   });
 
   it('supplies nothing for a URI whose escapes are not UTF-8', () => {
-    expect(resolver.resolveEntity({ name: '[dtd]', systemId: 'a%dtd', baseURI: document })).toBeUndefined();
+    expect(resolver.resolveEntity({ name: '[dtd]', systemId: 'a%dtd', baseURI: docURI })).toBeUndefined();
   });
 
   it('reads files anywhere below a root that is the file system root', () => {
     const everywhere = fileResolver({ root: path.parse(root).root });
-    expect(everywhere.resolve('sub/e.xml', document)).toBeDefined();
+    expect(everywhere.resolve('sub/e.xml', docURI)).toBeDefined();
   });
 
   it('resolves URIs too, an href against a base, keeping to the access list a request carries', () => {
-    const resolved = resolver.resolve('sub/e.xml', document) as ResolvedSource;
+    const resolved = resolver.resolve('sub/e.xml', docURI) as ResolvedSource;
     expect(resolved.systemId).toBe(pathToFileURL(path.join(root, 'sub', 'e.xml')).href);
     expect(new TextDecoder().decode(resolved.bytes)).toBe('<b>from a subdirectory</b>');
-    expect(resolver.resolve('../outside.dtd', document)).toBeUndefined();
-    expect(() => resolver.resolve('a.dtd', document, { access: ['https'] })).toThrow(
+    expect(resolver.resolve('../outside.dtd', docURI)).toBeUndefined();
+    expect(() => resolver.resolve('a.dtd', docURI, { access: ['https'] })).toThrow(
       expect.objectContaining({ code: 'ACCESS_REFUSED' })
     );
   });

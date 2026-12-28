@@ -2,25 +2,12 @@ import type { ResolvedOptions } from '@/config/options';
 import type { Location } from '@/errors/xml-error';
 import { cursorOf, StreamReaderDelegate } from '@/filters/delegate';
 import { ErrorFactory, IllegalStateError, InvalidArgumentError } from '@/util/errors';
-import { NameCheck } from '@/util/name-check';
-import { StructureCheck } from '@/util/structure';
-import { EventType } from './event-type.ts';
-import { LISTEN_ENTITIES, NAMESPACES_IN_SCOPE, READER_OPTIONS } from './internal.ts';
+import { NameCheck } from '@/util/names/name-check';
+import { StructureCheck } from '@/util/structure-check';
+import * as EventCode from './event-codes.ts';
+import { EventType, isCharacterData } from './event-type.ts';
+import { SET_ENTITY_LISTENER, NAMESPACES_IN_SCOPE, READER_OPTIONS } from './internal.ts';
 import { NO_BINDINGS, type StreamReader } from './stream-reader.ts';
-
-// Module-level constants, so V8 can inline them.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  CHARACTERS,
-  SPACE,
-  CDATA,
-  START_DOCUMENT,
-  END_DOCUMENT,
-  NEED_INPUT,
-  START_ENTITY,
-  END_ENTITY,
-} = EventType;
 
 /** What `#queued` holds when no event waits to be returned. */
 const NO_EVENT = 0;
@@ -29,8 +16,8 @@ const PENDING_START = -1;
 
 /** How a consumer reads a reader. */
 export interface ReaderInputOptions {
-  /** The consumer, which errors name, such as `XdmDocumentBuilder.parse`. */
-  readonly consumer: string;
+  /** The method that reads, which errors name, such as `XdmDocumentBuilder.parse`. */
+  readonly method: string;
   /** Whether the consumer waits for input; a synchronous one refuses a reader that has to. */
   readonly mode: 'sync' | 'async';
   /** The reader options the consumer cannot read without. */
@@ -43,7 +30,7 @@ export interface ReaderConsumer {
   add(type: EventType): boolean;
 
   /** Declares on the root just added the namespaces it inherits, when it is an element read on its own. */
-  inherit?(bindings: ReadonlyMap<string, string>): void;
+  inheritNamespaces?(bindings: ReadonlyMap<string, string>): void;
 
   /** Resolves when the consumer can take more; an asynchronous read awaits it before waiting for input. */
   drain?(): Promise<void>;
@@ -55,7 +42,7 @@ export interface ReaderConsumer {
  * as a document of its own, stopping at its end tag so that the reader can go on to the next.
  *
  * ```ts
- * const input = new ReaderInput(reader, { consumer: 'XdmDocumentBuilder.parse', mode: 'sync' });
+ * const input = new ReaderInput(reader, { method: 'XdmDocumentBuilder.parse', mode: 'sync' });
  * input.read(loader);
  * ```
  *
@@ -70,15 +57,13 @@ export class ReaderInput {
   /** Checks names, for a delegate: only it can change them. */
   readonly #nameCheck: NameCheck | undefined;
   readonly #namespaceAware: boolean;
-  /** Where the reader is, for the errors the checks throw. */
-  readonly #where: () => Location;
   readonly #structure: StructureCheck;
   /** An event to return before reading on, NO_EVENT, or PENDING_START. */
   #queued: number = NO_EVENT;
-  /** Whether the input is one element rather than a whole document. */
-  #isElement = false;
-  /** The namespace bindings an element read on its own inherits from its ancestors. */
-  #inherited: ReadonlyMap<string, string> = NO_BINDINGS;
+  /** Whether the input is one element, read from its start tag, rather than a whole document; known once settled. */
+  isElement = false;
+  /** For an element read on its own, the namespaces its ancestors bind, which its consumer declares on it; else none. */
+  inheritedNamespaces: ReadonlyMap<string, string> = NO_BINDINGS;
 
   /** Input from a reader for a consumer; throws a TypeError if the reader lacks an option the consumer needs. */
   constructor(reader: StreamReader, options: ReaderInputOptions) {
@@ -89,19 +74,14 @@ export class ReaderInput {
       if (readerOptions[option as keyof ResolvedOptions] !== value) {
         throw ErrorFactory.create(
           InvalidArgumentError,
-          `${options.consumer} needs a reader with ${option}: ${String(value)}`
+          `${options.method} needs a reader with ${option}: ${String(value)}`
         );
       }
     }
     this.#namespaceAware = readerOptions.namespaceAware;
-    this.#where = () => reader.location();
-    this.#nameCheck = reader instanceof StreamReaderDelegate ? new NameCheck(this.#where) : undefined;
-    this.#structure = new StructureCheck(this.#where);
-  }
-
-  /** Whether the input is one element, read from its start tag, rather than a whole document; known once settled. */
-  get isElement(): boolean {
-    return this.#isElement;
+    const locate = (): Location => reader.location();
+    this.#nameCheck = reader instanceof StreamReaderDelegate ? new NameCheck(locate) : undefined;
+    this.#structure = new StructureCheck(locate);
   }
 
   /** How many elements are open: 1 once the root's start tag is read, 0 again once its end tag is. */
@@ -109,17 +89,12 @@ export class ReaderInput {
     return this.#structure.depth;
   }
 
-  /** For an element read on its own, the namespaces its ancestors bind, which its consumer declares on it; else none. */
-  get inherited(): ReadonlyMap<string, string> {
-    return this.#inherited;
-  }
-
   /** Gives the consumer every event to the end of the input. */
   read(consumer: ReaderConsumer): void {
     try {
       for (let type = this.first(); !this.#emit(consumer, type); type = this.next());
     } finally {
-      cursorOf(this.reader)[LISTEN_ENTITIES](undefined);
+      cursorOf(this.reader)[SET_ENTITY_LISTENER](undefined);
     }
   }
 
@@ -127,27 +102,28 @@ export class ReaderInput {
   async readAsync(consumer: ReaderConsumer): Promise<void> {
     try {
       for (let type = this.first(); ; type = this.next()) {
-        if (type === NEED_INPUT) {
+        if (type === EventCode.NEED_INPUT) {
           if (consumer.drain !== undefined) await consumer.drain();
           await this.reader.fill();
         } else if (this.#emit(consumer, type)) return;
       }
     } finally {
-      cursorOf(this.reader)[LISTEN_ENTITIES](undefined);
+      cursorOf(this.reader)[SET_ENTITY_LISTENER](undefined);
     }
   }
 
   /** Gives the consumer one event, and the root the namespaces it inherits; returns true at the end of the input. */
   #emit(consumer: ReaderConsumer, type: EventType): boolean {
     if (consumer.add(type)) return true;
-    if (type === START_ELEMENT && this.#structure.depth === 1) consumer.inherit?.(this.#inherited);
+    if (type === EventCode.START_ELEMENT && this.#structure.depth === 1)
+      consumer.inheritNamespaces?.(this.inheritedNamespaces);
     return false;
   }
 
   /** The first event: START_DOCUMENT, or NEED_INPUT while an asynchronous reader has to read to where it starts. */
   first(): EventType {
     const type = this.reader.eventType();
-    if (type !== NEED_INPUT) return this.#advanceToStart(type);
+    if (type !== EventCode.NEED_INPUT) return this.#startFrom(type);
     this.#queued = PENDING_START;
     return this.#needInput();
   }
@@ -157,38 +133,16 @@ export class ReaderInput {
     if (this.#queued !== NO_EVENT) return this.#takeQueued();
     for (;;) {
       const type = this.reader.next();
-      switch (type) {
-        case START_ELEMENT: {
-          this.#startElement();
-          return type;
-        }
-        case END_ELEMENT: {
-          this.#endElement();
-          return type;
-        }
-        case CHARACTERS:
-        case SPACE:
-        case CDATA: {
-          if (this.#structure.depth > 0) return type;
-          this.#structure.outsideRoot(this.reader.isWhitespace());
-          continue;
-        }
-        case START_ENTITY:
-        case END_ENTITY: {
-          continue;
-        }
-        case END_DOCUMENT: {
-          this.#structure.endDocument();
-          return type;
-        }
-        case NEED_INPUT: {
-          return this.#needInput();
-        }
-        default: {
-          // Comments, processing instructions, entity references and the DTD.
-          return type;
-        }
+      if (type === EventCode.START_ELEMENT) this.#startElement();
+      else if (type === EventCode.END_ELEMENT) this.#endElement();
+      else if (type === EventCode.END_DOCUMENT) this.#structure.endDocument();
+      else if (type === EventCode.NEED_INPUT) return this.#needInput();
+      else if (type === EventCode.START_ENTITY || type === EventCode.END_ENTITY) continue;
+      else if (this.#structure.depth === 0 && isCharacterData(type)) {
+        this.#structure.textOutsideRoot(this.reader.isWhitespace());
+        continue;
       }
+      return type;
     }
   }
 
@@ -197,41 +151,41 @@ export class ReaderInput {
     const queued = this.#queued;
     if (queued === PENDING_START) {
       const type = this.reader.next();
-      return type === NEED_INPUT ? this.#needInput() : this.#advanceToStart(type);
+      return type === EventCode.NEED_INPUT ? this.#needInput() : this.#startFrom(type);
     }
     // The document's end stays queued, so that the reader stays at the element's end tag.
-    if (queued === END_DOCUMENT) return END_DOCUMENT;
+    if (queued === EventCode.END_DOCUMENT) return EventCode.END_DOCUMENT;
     this.#queued = NO_EVENT;
     this.#startElement();
-    return START_ELEMENT;
+    return EventCode.START_ELEMENT;
   }
 
   /**
    * Settles what to read from the event the reader stands at. At START_DOCUMENT, the whole document;
    * at a start tag, that element, returning a START_DOCUMENT first and queuing the start tag.
    */
-  #advanceToStart(type: EventType): EventType {
+  #startFrom(type: EventType): EventType {
     this.#queued = NO_EVENT;
-    if (type === START_DOCUMENT) return type;
-    if (type !== START_ELEMENT) {
+    if (type === EventCode.START_DOCUMENT) return type;
+    if (type !== EventCode.START_ELEMENT) {
       const name = Object.keys(EventType).find((key) => EventType[key as keyof typeof EventType] === type);
       throw ErrorFactory.create(
         IllegalStateError,
-        `${this.#options.consumer} reads a reader from the start of a document or of an element, not from ${name}`
+        `${this.#options.method} reads a reader from the start of a document or of an element, not from ${name}`
       );
     }
-    this.#isElement = true;
-    this.#queued = START_ELEMENT;
-    this.#inherited = inheritedNamespaces(this.reader);
-    return START_DOCUMENT;
+    this.isElement = true;
+    this.#queued = EventCode.START_ELEMENT;
+    this.inheritedNamespaces = inheritedNamespaces(this.reader);
+    return EventCode.START_DOCUMENT;
   }
 
   /** NEED_INPUT for an asynchronous consumer; a synchronous one cannot wait for it. */
   #needInput(): EventType {
-    if (this.#options.mode === 'async') return NEED_INPUT;
+    if (this.#options.mode === 'async') return EventCode.NEED_INPUT;
     throw ErrorFactory.create(
       InvalidArgumentError,
-      `${this.#options.consumer} needs a synchronous reader, or one with its whole input`
+      `${this.#options.method} needs a synchronous reader, or one with its whole input`
     );
   }
 
@@ -245,7 +199,7 @@ export class ReaderInput {
   /** Closes an element; at the end of an element read on its own, the document's end follows. */
   #endElement(): void {
     this.#structure.endElement(this.reader.name());
-    if (this.#structure.depth === 0 && this.#isElement) this.#queued = END_DOCUMENT;
+    if (this.#structure.depth === 0 && this.isElement) this.#queued = EventCode.END_DOCUMENT;
   }
 
   /** Checks the names of the reader's start tag, which a delegate may have changed. */

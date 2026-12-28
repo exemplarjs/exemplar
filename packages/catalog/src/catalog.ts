@@ -14,7 +14,7 @@ import {
   LruCache,
   resolveTargetURI,
   resolveURI,
-  unmatchedByCatalog,
+  handleCatalogMiss,
 } from '@exemplarjs/xml/internal';
 import { type CatalogFile, type Delegate, readCatalogFile, type Rewrite, type Suffix } from './file.ts';
 import { normalizePublicId, normalizeURI, unwrapURN } from './normalize.ts';
@@ -173,14 +173,14 @@ export class CatalogResolver implements CatalogProcessor, EntityResolver, URIRes
     const { publicId, systemId, baseURI } = request;
     const mapped = this.matchEntity(publicId, systemId, baseURI);
     if (mapped !== undefined) return this.read(mapped);
-    return unmatchedByCatalog(this, publicId, resolveURI(systemId, baseURI) ?? systemId);
+    return handleCatalogMiss(this, publicId, resolveURI(systemId, baseURI) ?? systemId);
   }
 
   /** Supplies what a URI maps to, as a URI resolver; under `ignore` and `continue` an unmatched URI is left to others. */
   resolve(href: string, base: string | undefined): ResolvedSource | undefined {
     const mapped = this.matchURI(href, base);
     if (mapped !== undefined) return this.read(mapped);
-    if (this.resolution === 'strict') unmatchedByCatalog(this, undefined, resolveTargetURI(href, base));
+    if (this.resolution === 'strict') handleCatalogMiss(this, undefined, resolveTargetURI(href, base));
     return undefined;
   }
 

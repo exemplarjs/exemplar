@@ -1,7 +1,7 @@
+import type { AttributeList } from '@/cursor/elements/attributes';
 import type { DeclarationStore } from '@/dtd/store';
 import type { ErrorCode } from '@/errors/codes';
 import type { Location } from '@/errors/xml-error';
-import type { AttributeList } from './attributes.ts';
 import type { EventType } from './event-type.ts';
 import type { StreamReader } from './stream-reader.ts';
 

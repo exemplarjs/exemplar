@@ -1,11 +1,8 @@
 import { ErrorCode } from '@/errors/codes';
-import { Char, isChar } from '@/util/chars';
-import { isXmlName } from '@/util/names';
-import { codePointOfReference } from '@/util/references';
-import { type DtdInput, type Literal, PE_IN_INTERNAL_SUBSET } from './input.ts';
-
-// Module-level constants, so V8 can inline them.
-const { PERCENT } = Char;
+import { Char } from '@/util/chars';
+import { isXmlName } from '@/util/names/names';
+import { decodeCharacterReference } from '@/util/references';
+import { type DtdInput, PE_IN_INTERNAL_SUBSET, type FramePosition } from './input.ts';
 
 /**
  * Builds an entity's replacement text from the value in its declaration (§4.5): character references
@@ -13,21 +10,26 @@ const { PERCENT } = Char;
  * to be expanded when the entity is used. Errors are reported at `literal`, which the value was
  * written in; `openEntities` lists the parameter entities being included.
  */
-export function expandEntityValue(input: DtdInput, value: string, literal: Literal, openEntities: string[]): string {
+export function expandEntityValue(
+  input: DtdInput,
+  value: string,
+  literal: FramePosition,
+  openEntities: string[]
+): string {
   let expanded = '';
   let copiedTo = 0;
   for (let start = findNextReference(value, 0); start !== -1; start = findNextReference(value, copiedTo)) {
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const isParameterReference = value.charCodeAt(start) === PERCENT;
+    const isParameterReference = value.charCodeAt(start) === Char.PERCENT;
     if (isParameterReference && !literal.frame.isExternal) {
-      input.failAtLiteral(ErrorCode.WF_PE_IN_INTERNAL_SUBSET, PE_IN_INTERNAL_SUBSET, literal);
+      input.fail(ErrorCode.WF_PE_IN_INTERNAL_SUBSET, PE_IN_INTERNAL_SUBSET, literal);
     }
     const semicolon = value.indexOf(';', start);
-    if (semicolon === -1) input.failAtLiteral(ErrorCode.WF_REFERENCE, 'Expected ; to end the reference', literal);
-    const reference = value.slice(start, semicolon + 1);
+    if (semicolon === -1) input.fail(ErrorCode.WF_REFERENCE, 'Expected ; to end the reference', literal);
+    const body = value.slice(start + 1, semicolon);
     const expansion = isParameterReference
-      ? includeParameterEntity(input, reference.slice(1, -1), literal, openEntities)
-      : decodeOrBypass(input, reference, literal);
+      ? includeParameterEntity(input, body, literal, openEntities)
+      : decodeOrBypass(input, body, literal);
     expanded += value.slice(copiedTo, start) + expansion;
     copiedTo = semicolon + 1;
   }
@@ -35,15 +37,14 @@ export function expandEntityValue(input: DtdInput, value: string, literal: Liter
 }
 
 /** Includes a parameter entity in an entity value, its replacement text expanded in turn (§4.4.5). */
-function includeParameterEntity(input: DtdInput, name: string, literal: Literal, openEntities: string[]): string {
-  if (!isXmlName(name)) input.failAtLiteral(ErrorCode.WF_REFERENCE, 'Expected a parameter entity name', literal);
+function includeParameterEntity(input: DtdInput, name: string, literal: FramePosition, openEntities: string[]): string {
+  if (!isXmlName(name)) input.fail(ErrorCode.WF_REFERENCE, 'Expected a parameter entity name', literal);
   if (openEntities.includes(name)) {
-    input.failAtLiteral(ErrorCode.WF_RECURSIVE_ENTITY, `The entity %${name}; refers to itself`, literal);
+    input.fail(ErrorCode.WF_RECURSIVE_ENTITY, `The entity %${name}; refers to itself`, literal);
   }
-  const replacement = input.replacementOf(name, literal.frame, literal.start);
+  const replacement = input.resolveParameterEntity(name, literal);
   if (replacement === undefined) return '';
-  const exceeded = input.countExpansion(replacement, true);
-  if (exceeded) input.failAtLiteral(exceeded.code, exceeded.message, literal);
+  input.countExpansion(replacement, true, literal);
   openEntities.push(name);
   const text = expandEntityValue(input, replacement.text, literal, openEntities);
   openEntities.pop();
@@ -51,21 +52,17 @@ function includeParameterEntity(input: DtdInput, name: string, literal: Literal,
 }
 
 /**
- * Handles a reference other than a parameter-entity one: a character reference becomes its
- * character, and a general-entity reference is bypassed (§4.4.7), kept once its syntax is checked.
+ * Handles a reference other than a parameter-entity one, given what lies between its `&` and `;`: a character
+ * reference becomes its character, and a general-entity reference is bypassed (§4.4.7), kept once its syntax is checked.
  */
-function decodeOrBypass(input: DtdInput, reference: string, literal: Literal): string {
-  if (!reference.startsWith('&#')) {
-    if (!isXmlName(reference.slice(1, -1))) {
-      input.failAtLiteral(ErrorCode.WF_REFERENCE, 'Expected a name or # after &', literal);
-    }
-    return reference;
+function decodeOrBypass(input: DtdInput, body: string, literal: FramePosition): string {
+  if (body.startsWith('#')) {
+    const character = decodeCharacterReference(body, input.version11);
+    if (character !== undefined) return character;
+    input.fail(ErrorCode.WF_CHARACTER_REFERENCE, `&${body}; does not refer to a legal character`, literal);
   }
-  const codePoint = codePointOfReference(reference.slice(1, -1));
-  if (!isChar(codePoint, input.version11)) {
-    input.failAtLiteral(ErrorCode.WF_CHARACTER_REFERENCE, `${reference} does not refer to a legal character`, literal);
-  }
-  return String.fromCodePoint(codePoint);
+  if (!isXmlName(body)) input.fail(ErrorCode.WF_REFERENCE, 'Expected a name or # after &', literal);
+  return `&${body};`;
 }
 
 /** The index of the next `%` or `&` at or after `from`, or -1. */

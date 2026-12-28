@@ -19,13 +19,13 @@ describe('DeclarationStore', () => {
       store.elements.size,
       store.attributes.size,
     ]).toEqual([0, 0, 0, 0]);
-    expect([store.notations.size, store.items, store.processingInstructions]).toEqual([0, [], []]);
+    expect([store.notations.size, store.items]).toEqual([0, []]);
     expect([
       store.hasDoctype,
       store.hasExternalSubset,
       store.hasParameterReferences,
       store.hasUnreadDeclarations,
-      store.stoppedApplying,
+      store.ignoresDeclarations,
     ]).toEqual([false, false, false, false, false]);
   });
 
@@ -60,18 +60,6 @@ describe('DeclarationStore', () => {
     expect(store.declareNotation({ name: 'n', systemId: 's' })).toBe(true);
     expect(store.declareNotation({ name: 'n', publicId: 'p' })).toBe(false);
     expect([store.elements.get('a')?.content, store.notations.get('n')]).toEqual(['ANY', { name: 'n', systemId: 's' }]);
-  });
-
-  it('keeps processing instructions in order, among the items too', () => {
-    const store = new DeclarationStore();
-    store.addProcessingInstruction('p', 'one');
-    store.declareElement({ name: 'a', content: 'ANY', declaredExternally: false });
-    store.addProcessingInstruction('q', 'two');
-    expect(store.processingInstructions).toEqual([
-      { target: 'p', data: 'one' },
-      { target: 'q', data: 'two' },
-    ]);
-    expect(store.items.map((item) => item.kind)).toEqual(['pi', 'element', 'pi']);
   });
 
   it.each([

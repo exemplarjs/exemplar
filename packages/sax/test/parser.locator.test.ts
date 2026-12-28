@@ -167,6 +167,55 @@ describe('the SAX locator (Locator2)', () => {
   });
 });
 
+describe('the SAX locator at the start and end of an entity', () => {
+  const files: Readonly<Record<string, string>> = { x: 'one\n<x/>\n two', y: 'one\n &m;' };
+  const factory = new XMLInputFactory({
+    accessExternalEntities: 'all',
+    entityResolver: {
+      resolveEntity: ({ systemId = '' }) => ({ systemId: `urn:${systemId}`, text: files[systemId] ?? '' }),
+    },
+  });
+  const DECLARED = `<!DOCTYPE a [
+    <!ENTITY t "text"><!ENTITY none ""><!ENTITY m "<b/>some text"><!ENTITY nested "<b/>&#38;m;&#38;t;">
+    <!ENTITY x SYSTEM "x"><!ENTITY y SYSTEM "y"><!ENTITY around "<b/>&#38;x;">]>
+<a>
+  `;
+
+  it.each([
+    ['an entity of text', '&t;', ['t 5:3 urn:d', '/t 5:3 urn:d']],
+    ['an empty entity', '&none;', ['none 5:3 urn:d', '/none 5:3 urn:d']],
+    ['an entity of markup', '&m;', ['m 5:3 urn:d', '/m 5:3 urn:d']],
+    ['nested entities', '&nested;', ['nested', 'm', '/m', 't', '/t', '/nested'].map((name) => `${name} 5:3 urn:d`)],
+    ['an external entity', '&x;', ['x 1:1 urn:x', '/x 3:5 urn:x']],
+    ['one inside an external entity', '&y;', ['y 1:1 urn:y', 'm 2:2 urn:y', '/m 2:2 urn:y', '/y 2:5 urn:y']],
+    [
+      'an external entity inside another',
+      '&around;',
+      ['around 5:3 urn:d', 'x 1:1 urn:x', '/x 3:5 urn:x', '/around 5:3 urn:d'],
+    ],
+  ])(
+    'is inside the entity for %s: at the reference, or in an external one’s own text',
+    async (_, reference, expected) => {
+      const seen: string[] = [];
+      let locator: Locator | undefined;
+      const at = (name: string) =>
+        seen.push(`${name} ${locator?.lineNumber}:${locator?.columnNumber} ${locator?.systemId}`);
+      const handler: SAXHandler = {
+        setDocumentLocator: (l) => {
+          locator = l;
+        },
+        startEntity: at,
+        endEntity: (name) => at(`/${name}`),
+      };
+      const source = { systemId: 'urn:d', text: `${DECLARED}${reference}<c/></a>` };
+      new SAXParser(factory).parse(source, handler);
+      expect(seen).toEqual(expected);
+      await new SAXParser(factory).parseAsync(source, handler);
+      expect(seen).toEqual([...expected, ...expected]);
+    }
+  );
+});
+
 describe('the SAX locator during an error', () => {
   /** Where the locator is when each error method is called, and where the error says it is, read whole and in chunks. */
   async function atErrors(xml: string): Promise<string[]> {

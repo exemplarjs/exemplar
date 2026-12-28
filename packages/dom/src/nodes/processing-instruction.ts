@@ -1,9 +1,6 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import type { Document } from './document.ts';
 import { holdsNoChildren, Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { PROCESSING_INSTRUCTION_NODE } = NodeType;
 
 /** A processing instruction. */
 export class ProcessingInstruction extends Node {
@@ -17,7 +14,7 @@ export class ProcessingInstruction extends Node {
   }
 
   get nodeType(): number {
-    return PROCESSING_INSTRUCTION_NODE;
+    return NodeCode.PROCESSING_INSTRUCTION_NODE;
   }
 
   get nodeName(): string {

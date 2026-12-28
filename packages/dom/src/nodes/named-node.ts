@@ -1,11 +1,8 @@
 import { prefixOf } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { checkName, checkPrefix, fail, orNull } from '@/names';
-import { NodeType } from '@/node-type';
 import type { Document } from './document.ts';
 import { Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { ATTRIBUTE_NODE } = NodeType;
 
 /** A name with its namespace: an element's or attribute's. */
 export abstract class NamedNode extends Node {
@@ -46,7 +43,8 @@ export abstract class NamedNode extends Node {
       if (prefix.includes(':')) fail('NamespaceError', `${prefix} is not a prefix`);
     }
     const value = orNull(prefix);
-    if (this.nodeType === ATTRIBUTE_NODE && this._name === 'xmlns') fail('NamespaceError', 'xmlns takes no prefix');
+    if (this.nodeType === NodeCode.ATTRIBUTE_NODE && this._name === 'xmlns')
+      fail('NamespaceError', 'xmlns takes no prefix');
     const name = value === null ? this._localName : `${value}:${this._localName}`;
     checkPrefix(this._namespaceURI, value, name);
     this._name = name;

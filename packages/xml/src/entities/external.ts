@@ -1,11 +1,10 @@
 import type { CatalogProcessor, ResolvedOptions } from '@/config/options';
-import type { EntityDeclaration } from '@/dtd/declarations';
-import type { ExternalText } from '@/dtd/input';
+import type { LocatedText } from '@/dtd/input';
 import { ErrorCode } from '@/errors/codes';
 import type { Location } from '@/errors/xml-error';
-import type { DecoderRegistry } from '@/input/decoders';
-import { checkDeclaredEncoding } from '@/input/detect';
-import { DecodingFailureError, type OpenedSource, openSource, PENDING, readStream } from '@/input/source';
+import type { DecoderRegistry } from '@/input/encodings/decoder-registry';
+import { checkDeclaredEncoding, type EncodingDetection } from '@/input/encodings/detect';
+import { InvalidBytesError, type InputSource, openSource, PENDING, readStream } from '@/input/source';
 import {
   accessAllows,
   type AccessList,
@@ -17,42 +16,19 @@ import {
   type ResolvedSource,
   type ResolveRequest,
 } from '@/resolvers/resolver';
-import { ScanError } from '@/scan/scanner';
-import { DeclarationParser, startsWithDeclaration } from '@/tokenizer/declaration';
-import { lastIndexAtOrBefore } from '@/util/arrays';
-import {
-  Char,
-  codePointLabel,
-  isHighSurrogate,
-  isLowSurrogate,
-  isRestrictedChar,
-  SURROGATE_PAIR_LENGTH,
-} from '@/util/chars';
+import { type Declaration, DeclarationParser, startsWithDeclaration } from '@/tokenizer/declaration';
+import { LineSegment } from '@/tokenizer/lines';
+import { ScanError } from '@/tokenizer/scanner';
+import { codePointLabel, indexOfForbidden } from '@/util/chars';
 import { AsyncReaderRequiredError, ErrorFactory, InvalidArgumentError } from '@/util/errors';
 import { normalizeLineEnds, rawIndexMapper } from '@/util/normalize';
-import { abandon } from '@/util/promises';
+import { omitUndefined } from '@/util/objects';
+import { ignoreRejection } from '@/util/promises';
 import { resolveURI } from '@/util/uri';
-
-// Module-level constants, so V8 can inline them.
-const { C1_LAST, DELETE } = Char;
+import type { EntityProblem } from './limits.ts';
 
 /** Fails at a location in an external entity. */
-export type ExternalFail = (code: ErrorCode, message: string, location: Location) => never;
-
-/**
- * A code unit that may not be allowed in an external entity, whose characters the tokenizer
- * doesn't check: a control character, a surrogate, U+FFFE or U+FFFF. Which of them are allowed
- * depends on the version.
- */
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const CONTROL_SURROGATE_OR_NONCHARACTER = /[\0-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\uD800-\uDFFF\uFFFE\uFFFF]/g;
-/** The C0 controls XML 1.0 forbids, in two classes of at most 16, which V8 searches 16 bytes at a time in one-byte text. */
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const FORBIDDEN_C0_LOW = /[\0-\u0008\u000B\u000C\u000E-\u0012]/;
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const FORBIDDEN_C0_HIGH = /[\u0013-\u001F]/;
-/** A code unit above U+00FF; text without one holds no surrogate, U+FFFE or U+FFFF. */
-const ABOVE_LATIN_1 = /[\u0100-\uFFFF]/;
+type ExternalFail = (code: ErrorCode, message: string, location: Location) => never;
 
 /** Thrown inside an asynchronous reader when a resolver has yet to answer; the reader waits for it and tries again. */
 export class ResolutionPendingError extends Error {
@@ -63,13 +39,13 @@ export class ResolutionPendingError extends Error {
 }
 
 /** What a reference no catalog entry matches gets, by the catalog's `resolution`: nothing, empty content, or an error. */
-export function unmatchedByCatalog(
+export function handleCatalogMiss(
   catalog: CatalogProcessor,
   publicId: string | undefined,
   systemId: string | undefined
 ): ResolvedSource | undefined {
   if (catalog.resolution === 'continue') return;
-  if (catalog.resolution === 'ignore') return { text: '', ...(systemId !== undefined && { systemId }) };
+  if (catalog.resolution === 'ignore') return { text: '', ...omitUndefined({ systemId }) };
   const described = [publicId && `public id ${publicId}`, systemId && `system id ${systemId}`].filter(Boolean);
   throw ErrorFactory.create(
     ResolutionError,
@@ -78,24 +54,24 @@ export function unmatchedByCatalog(
   );
 }
 
-/** The resolver request for an external entity or subset. */
-export function resolveRequest(
+/** The resolver request for an external entity or subset, under a name, with the identifiers its declaration gives. */
+export function createRequest(
   name: string,
-  publicId: string | undefined,
-  systemId: string | undefined,
-  baseURI: string | undefined
+  { publicId, systemId, baseURI }: { readonly [Id in 'publicId' | 'systemId' | 'baseURI']?: string | undefined }
 ): ResolveRequest {
-  return {
-    name,
-    ...(publicId !== undefined && { publicId }),
-    ...(systemId !== undefined && { systemId }),
-    ...(baseURI !== undefined && { baseURI }),
-  };
+  return { name, ...omitUndefined({ publicId, systemId, baseURI }) };
 }
 
-/** The resolver request for a declared external entity, under its name or another. */
-export function entityRequest(entity: EntityDeclaration, name = entity.name): ResolveRequest {
-  return resolveRequest(name, entity.publicId, entity.systemId, entity.baseURI);
+/** What stops an external entity with a text declaration from being used: XML 1.1 in a 1.0 document, or a false encoding. */
+export function textDeclarationProblem(
+  declaration: Declaration | undefined,
+  detection: EncodingDetection | undefined,
+  version11: boolean
+): EntityProblem | undefined {
+  if (declaration?.version === '1.1' && !version11)
+    return { code: ErrorCode.WF_ENTITY_VERSION, message: 'An XML 1.0 document cannot use an XML 1.1 entity' };
+  const problem = checkDeclaredEncoding(detection, declaration?.encoding);
+  return problem?.level === 'fatal' ? problem : undefined;
 }
 
 /**
@@ -108,13 +84,14 @@ export function entityRequest(entity: EntityDeclaration, name = entity.name): Re
  * declaration and the characters, and normalizes the line ends. External general entities are read
  * by a tokenizer, like the document.
  */
-export class ExternalReader {
+export class ExternalEntityReader {
   readonly #options: ResolvedOptions;
   readonly #registry: DecoderRegistry;
-  /** For an asynchronous reader, the answers so far by request, so that a retry asks no resolver twice. */
-  readonly #answers: Map<string, ResolvedSource | undefined> | undefined;
-  /** For an asynchronous reader, what resolvers that rejected failed with, thrown again where the reference is. */
-  readonly #failures = new Map<string, unknown>();
+  /**
+   * For an asynchronous reader, the answers so far by request, so that a retry asks no resolver twice; each
+   * gives its source, or throws what the resolver failed with.
+   */
+  readonly #answers: Map<string, () => ResolvedSource | undefined> | undefined;
   /** The resolver's answer an asynchronous reader is waiting for; undefined when it waits for none. */
   pending: Promise<void> | undefined;
 
@@ -124,8 +101,8 @@ export class ExternalReader {
     if (async) this.#answers = new Map();
   }
 
-  /** Asks the resolver, then the catalog, for an entity; undefined when neither supplies it. A refused read throws ACCESS_REFUSED. */
-  resolve(request: ResolveRequest, access: AccessList): { source: ResolvedSource; systemId?: string } | undefined {
+  /** Opens what the resolver, or else the catalog, supplies for an entity; undefined when neither does. A refused read throws ACCESS_REFUSED. */
+  resolve(request: ResolveRequest, access: AccessList): InputSource | undefined {
     const resolver = this.#options.entityResolver;
     const catalog = this.#options.catalog;
     const absolute = resolveURI(request.systemId, request.baseURI);
@@ -134,17 +111,14 @@ export class ExternalReader {
       return undefined;
     }
     // The caller's resolver answers first, as in the JDK; the access list goes with the request for resolvers that read.
-    const asked = { ...request, access };
+    const requestWithAccess = { ...request, access };
     const key = JSON.stringify([request.name, request.publicId, request.systemId, request.baseURI]);
-    const source = this.#resolverAnswer(key, () => {
-      const answer = resolver?.resolveEntity(asked);
+    return this.#open(absolute, key, () => {
+      const answer = resolver?.resolveEntity(requestWithAccess);
       return catalog === undefined
         ? answer
-        : orElse(answer, () => this.#resolveThroughCatalog(catalog, asked, absolute, access));
+        : orElse(answer, () => this.#resolveThroughCatalog(catalog, requestWithAccess, absolute, access));
     });
-    if (source === undefined) return undefined;
-    const systemId = source.systemId ?? absolute;
-    return { source, ...(systemId !== undefined && { systemId }) };
   }
 
   /** What the catalog maps an entity to, read by the resolver, or else by the catalog if the access list allows it. */
@@ -156,24 +130,27 @@ export class ExternalReader {
   ): Resolution {
     const { name, publicId, systemId, baseURI } = request;
     const mapped = catalog.matchEntity(publicId, systemId, baseURI);
-    if (mapped === undefined) return unmatchedByCatalog(catalog, publicId, absolute ?? systemId);
-    const again = { name, systemId: mapped, access, ...(publicId !== undefined && { publicId }) };
-    return orElse(this.#options.entityResolver?.resolveEntity(again), () => {
+    if (mapped === undefined) return handleCatalogMiss(catalog, publicId, absolute ?? systemId);
+    const mappedRequest = { name, systemId: mapped, access, ...omitUndefined({ publicId }) };
+    return orElse(this.#options.entityResolver?.resolveEntity(mappedRequest), () => {
       if (!accessAllows(access, mapped)) throw accessRefusedError(mapped);
       return catalog.read(mapped);
     });
   }
 
-  /** Asks the resolver for an external subset for a document whose DOCTYPE names none. */
-  externalSubset(name: string, baseURI: string | undefined): { source: ResolvedSource; systemId?: string } | undefined {
-    const resolver = this.#options.entityResolver;
-    if (resolver?.getExternalSubset === undefined) return undefined;
-    const request = { name, ...(baseURI !== undefined && { baseURI }) };
-    const source = this.#resolverAnswer(JSON.stringify(['[subset]', name, baseURI]), () =>
-      resolver.getExternalSubset?.(request)
+  /** Opens the external subset the resolver offers a document whose DOCTYPE names none. */
+  externalSubset(name: string, baseURI: string | undefined): InputSource | undefined {
+    const request = { name, ...omitUndefined({ baseURI }) };
+    return this.#open(undefined, JSON.stringify(['[subset]', name, baseURI]), () =>
+      this.#options.entityResolver?.getExternalSubset?.(request)
     );
-    if (source === undefined) return undefined;
-    return { source, ...(source.systemId !== undefined && { systemId: source.systemId }) };
+  }
+
+  /** Opens what `ask` gives, for the request `key` names; it came from `systemId` unless it says where. */
+  #open(systemId: string | undefined, key: string, ask: () => Resolution): InputSource | undefined {
+    const source = this.#resolverAnswer(key, ask);
+    const inputSource = source && openSource(source, this.#registry);
+    return inputSource && { ...inputSource, systemId: inputSource.systemId ?? systemId };
   }
 
   /** A resolver's answer, at once or from an earlier promise; an asynchronous reader waits for a promise or a stream. */
@@ -182,7 +159,7 @@ export class ExternalReader {
     if (answers === undefined) {
       const answer = ask();
       if (answer instanceof Promise) {
-        abandon(answer);
+        ignoreRejection(answer);
         throw ErrorFactory.create(
           AsyncReaderRequiredError,
           'A synchronous reader needs a resolver that answers at once; use an asynchronous reader'
@@ -190,101 +167,86 @@ export class ExternalReader {
       }
       return answer;
     }
-    if (answers.has(key)) return answers.get(key);
-    if (this.#failures.has(key)) throw this.#failures.get(key);
+    const cachedAnswer = answers.get(key);
+    if (cachedAnswer !== undefined) return cachedAnswer();
     const answer = ask();
     if (!(answer instanceof Promise) && answer?.stream === undefined) {
-      answers.set(key, answer);
-      return answer;
+      // Named apart, as holding on to `answer` would hold every stream read here.
+      const source = answer;
+      answers.set(key, () => source);
+      return source;
     }
     this.pending = Promise.resolve(answer)
-      .then(async (source) => {
-        answers.set(key, source === undefined ? undefined : await withStreamRead(source));
-      })
+      .then(withStreamRead)
+      .then((source) => void answers.set(key, () => source))
       .catch((error: unknown) => {
-        this.#failures.set(key, error);
+        answers.set(key, () => {
+          throw error;
+        });
       });
     throw ErrorFactory.create(ResolutionPendingError);
   }
 
-  /** Opens what a resolver supplied, for decoding. */
-  openResolved(source: ResolvedSource, systemId: string | undefined): OpenedSource {
-    return openSource(
-      {
-        ...(source.text !== undefined && { text: source.text }),
-        ...(source.bytes !== undefined && { bytes: source.bytes }),
-        ...(source.stream !== undefined && { stream: source.stream }),
-        ...(source.encoding !== undefined && { encoding: source.encoding }),
-        ...(source.publicId !== undefined && { publicId: source.publicId }),
-        ...(systemId !== undefined && { systemId }),
-      },
-      this.#registry
-    );
-  }
-
   /** Reads a resolved DTD or parameter entity whole: its text declaration checked, line ends normalized, characters checked. */
-  readText(opened: OpenedSource, systemId: string | undefined, version11: boolean, fail: ExternalFail): ExternalText {
-    const raw = readWholeText(opened, systemId, version11, fail);
+  readText(inputSource: InputSource, version11: boolean, fail: ExternalFail): LocatedText {
+    const raw = readWholeText(inputSource, version11, fail);
     const full = normalizeLineEnds(raw, version11);
-    const locateLine = lineLocator(full, systemId);
+    const locateLine = lineLocator(full, inputSource.systemId);
     const rawIndexOf = rawIndexMapper(raw, version11);
     // Lines and columns count the normalized text; offsets count the text as given, as they do in documents.
     const locate = (index: number): Location => ({ ...locateLine(index), offset: rawIndexOf(index) });
     // The declaration is read before line ends are normalized, as NEL and LS may not appear in it (§2.11).
-    const normalized = (index: number): number => normalizeLineEnds(raw.slice(0, index), version11).length;
-    const start = normalized(
-      this.#readTextDeclaration(raw, opened, version11, (index) => locate(normalized(index)), fail)
+    const normalizedIndexOf = (index: number): number => normalizeLineEnds(raw.slice(0, index), version11).length;
+    const start = normalizedIndexOf(
+      readTextDeclaration(raw, inputSource, version11, (index) => locate(normalizedIndexOf(index)), fail)
     );
-    checkCharacters(full, start, version11, locate, fail);
-    return { text: full.slice(start), systemId, locate: (index) => locate(start + index) };
+    const forbiddenIndex = indexOfForbidden(full, version11);
+    if (forbiddenIndex !== -1) {
+      const label = codePointLabel(full.codePointAt(forbiddenIndex) as number);
+      fail(ErrorCode.WF_INVALID_CHARACTER, `${label} is not allowed here`, locate(forbiddenIndex));
+    }
+    return { text: full.slice(start), baseURI: inputSource.systemId, locate: (index) => locate(start + index) };
   }
+}
 
-  /** Reads an optional text declaration at the start of an external entity; returns where its content starts. */
-  #readTextDeclaration(
-    text: string,
-    opened: OpenedSource,
-    version11: boolean,
-    locate: (index: number) => Location,
-    fail: ExternalFail
-  ): number {
-    if (!startsWithDeclaration(text)) return 0;
-    const parser = new DeclarationParser(text);
-    let declaration;
-    try {
-      declaration = parser.parse('text');
-    } catch (error) {
-      const failure = ErrorFactory.expect(error, ScanError);
-      return fail(failure.code as ErrorCode, failure.message, locate(failure.index));
-    }
-    if (declaration.version === '1.1' && !version11) {
-      fail(ErrorCode.WF_ENTITY_VERSION, 'An XML 1.0 document cannot use an XML 1.1 entity', locate(0));
-    }
-    const problem = checkDeclaredEncoding(opened.text.detection, declaration.encoding);
-    if (problem?.level === 'fatal') fail(problem.code, problem.message, locate(0));
-    return parser.end;
+/** Reads an optional text declaration at the start of an external entity; returns where its content starts. */
+function readTextDeclaration(
+  text: string,
+  inputSource: InputSource,
+  version11: boolean,
+  locate: (index: number) => Location,
+  fail: ExternalFail
+): number {
+  if (!startsWithDeclaration(text)) return 0;
+  const parser = new DeclarationParser(text);
+  let declaration;
+  try {
+    declaration = parser.parse('text');
+  } catch (error) {
+    const failure = ErrorFactory.expect(error, ScanError);
+    return fail(failure.code as ErrorCode, failure.message, locate(failure.index));
   }
+  const problem = textDeclarationProblem(declaration, inputSource.text.detection, version11);
+  if (problem) fail(problem.code, problem.message, locate(0));
+  return parser.end;
 }
 
 /** A resolved source with its stream, if it has one, read into bytes. */
-async function withStreamRead(source: ResolvedSource): Promise<ResolvedSource> {
+async function withStreamRead(source: ResolvedSource | undefined): Promise<ResolvedSource | undefined> {
+  if (source?.stream === undefined) return source;
   const { stream, ...rest } = source;
-  return stream === undefined ? source : { ...rest, bytes: await readStream(stream) };
+  return { ...rest, bytes: await readStream(stream) };
 }
 
 /** Reads every chunk of a source synchronously into one string, failing on bytes its encoding doesn't allow. */
-function readWholeText(
-  opened: OpenedSource,
-  systemId: string | undefined,
-  version11: boolean,
-  fail: ExternalFail
-): string {
+function readWholeText({ text: source, systemId }: InputSource, version11: boolean, fail: ExternalFail): string {
   let text = '';
   for (;;) {
     let chunk;
     try {
-      chunk = opened.text.read();
+      chunk = source.read();
     } catch (error) {
-      const failure = ErrorFactory.expect(error, DecodingFailureError);
+      const failure = ErrorFactory.expect(error, InvalidBytesError);
       // Its line and column count the normalized text, and its offset the text as given, as for every other error.
       const read = normalizeLineEnds(text, version11);
       return fail(failure.code, failure.message, { ...lineLocator(read, systemId)(read.length), offset: text.length });
@@ -299,53 +261,14 @@ function readWholeText(
   }
 }
 
-/** Fails at the first character the version does not allow literally; a surrogate pair is allowed. */
-function checkCharacters(
-  text: string,
-  start: number,
-  version11: boolean,
-  locate: (index: number) => Location,
-  fail: ExternalFail
-): void {
-  // In XML 1.0 text without wide characters only a C0 control can be wrong, which the quick searches rule out.
-  if (!version11 && !ABOVE_LATIN_1.test(text) && !FORBIDDEN_C0_LOW.test(text) && !FORBIDDEN_C0_HIGH.test(text)) return;
-  CONTROL_SURROGATE_OR_NONCHARACTER.lastIndex = start;
-  for (
-    let match = CONTROL_SURROGATE_OR_NONCHARACTER.exec(text);
-    match !== null;
-    match = CONTROL_SURROGATE_OR_NONCHARACTER.exec(text)
-  ) {
-    const pos = match.index;
-    // eslint-disable-next-line prefer-code-point -- reads one half of a surrogate pair
-    const unit = text.charCodeAt(pos);
-    // eslint-disable-next-line prefer-code-point -- reads one half of a surrogate pair
-    const next = text.charCodeAt(pos + 1);
-    if (isHighSurrogate(unit) && isLowSurrogate(next)) {
-      CONTROL_SURROGATE_OR_NONCHARACTER.lastIndex = pos + SURROGATE_PAIR_LENGTH;
-      continue;
-    }
-    // XML 1.0 allows DEL and the C1 controls; XML 1.1 allows NEL, which line-end handling has already turned into LF.
-    if (unit >= DELETE && unit <= C1_LAST && (!version11 || !isRestrictedChar(unit))) continue;
-    const label = codePointLabel(text.codePointAt(pos) as number);
-    fail(ErrorCode.WF_INVALID_CHARACTER, `${label} is not allowed here`, locate(pos));
-  }
-}
-
 /** Locates indexes in text whose line ends are already LF, finding where its lines start the first time it is asked. */
 export function lineLocator(text: string, systemId: string | undefined): (index: number) => Location {
-  let starts: number[] | undefined;
+  let lines: LineSegment | undefined;
   return (index) => {
-    starts ??= lineStarts(text);
-    // The first line starts at 0, so there is always one at or before the index.
-    const line = lastIndexAtOrBefore(starts, index);
-    const column = index - (starts[line] as number) + 1;
-    return { line: line + 1, column, offset: index, ...(systemId !== undefined && { systemId }) };
+    if (lines === undefined) {
+      lines = new LineSegment(1, 0, systemId, undefined);
+      for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines.lineStarts.push(i + 1);
+    }
+    return lines.locate(index);
   };
-}
-
-/** Where each line of a text starts. */
-function lineStarts(text: string): number[] {
-  const starts = [0];
-  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) starts.push(i + 1);
-  return starts;
 }

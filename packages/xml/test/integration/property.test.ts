@@ -1,5 +1,5 @@
 import { fc, test } from '@fast-check/vitest';
-import { canonical, parseEveryWay } from '@test/helpers/parse';
+import { canonical, parseAllModes } from '@test/helpers/parse';
 import { expect } from 'vitest';
 import { write } from '@exemplarjs/test-support';
 import { EventType, XMLInputFactory } from '@/index';
@@ -54,11 +54,11 @@ function reference(c: string, seed: number): string {
 }
 
 /** Escapes text for content or a double-quoted attribute value, varying the references and line ends used. */
-function serializeText(value: string, attribute: boolean, seed: number): string {
+function serializeText(value: string, isAttribute: boolean, seed: number): string {
   let out = '';
   let previous = '';
   for (const c of value) {
-    const special = c === '<' || c === '&' || (attribute && (c === '"' || c === '\t' || c === '\n'));
+    const special = c === '<' || c === '&' || (isAttribute && (c === '"' || c === '\t' || c === '\n'));
     // ]]> may not appear literally in content, even across the texts of adjacent nodes.
     const closes = c === '>' && (previous === '' || previous === ']');
     if (special) out += reference(c, seed++);
@@ -126,10 +126,10 @@ function expected(n: Node): string {
 }
 
 test.prop([root, fc.nat(), fc.boolean()], { numRuns: 300 * SCALE })(
-  'reads generated well-formed documents back as written, every way',
-  (doc, seed, declaration) => {
-    const xml = `${declaration ? '<?xml version="1.0" encoding="UTF-8"?>\n' : ''}${serialize(doc, seed)}`;
-    expect(parseEveryWay(xml, { namespaceAware: false })).toBe(expected(doc));
+  'reads generated well-formed documents back as written, in all modes',
+  (doc, seed, hasDeclaration) => {
+    const xml = `${hasDeclaration ? '<?xml version="1.0" encoding="UTF-8"?>\n' : ''}${serialize(doc, seed)}`;
+    expect(parseAllModes(xml, { namespaceAware: false })).toBe(expected(doc));
   },
   10_000 * SCALE
 );
@@ -161,7 +161,7 @@ test.prop([root, fc.nat(), fc.nat(), fc.integer({ min: 1, max: 40 })], { numRuns
 );
 
 /** A "billion laughs" document: each entity refers to the one before it `fanout` times, `depth` levels deep. */
-function laughs(fanout: number, depth: number): string {
+function billionLaughs(fanout: number, depth: number): string {
   const entities = ['<!ENTITY e0 "ha">'];
   for (let level = 1; level <= depth; level++) {
     const references = `&e${level - 1};`.repeat(fanout);
@@ -184,7 +184,7 @@ test.prop([fc.integer({ min: 1, max: 10 }), fc.integer({ min: 1, max: 12 })], { 
     let text: string | undefined;
     let code: string | undefined;
     try {
-      text = parseEveryWay(laughs(fanout, depth));
+      text = parseAllModes(billionLaughs(fanout, depth));
     } catch (error) {
       code = (error as { code?: string }).code;
     }
@@ -203,7 +203,7 @@ test.prop([fc.integer({ min: 1, max: 20_000 }), fc.integer({ min: 1, max: 60 })]
     const xml = `<!DOCTYPE r [<!ENTITY big "${'x'.repeat(size)}">]><r>${'&big;'.repeat(references)}</r>`;
     let code: string | undefined;
     try {
-      parseEveryWay(xml);
+      parseAllModes(xml);
     } catch (error) {
       code = (error as { code?: string }).code;
     }
@@ -224,7 +224,7 @@ test.prop([fc.integer({ min: 1, max: 250 }), fc.integer({ min: 0, max: 3 })], { 
     if (outer === 0) return;
     let code: string | undefined;
     try {
-      parseEveryWay(xml);
+      parseAllModes(xml);
     } catch (error) {
       code = (error as { code?: string }).code;
     }

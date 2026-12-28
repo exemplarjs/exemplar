@@ -1,5 +1,5 @@
 import type { EventType } from '@/cursor/event-type';
-import * as navigation from '@/cursor/navigation';
+import { NavigableReader } from '@/cursor/navigation';
 import type { AsyncStreamReader, StreamReader } from '@/cursor/readers';
 import type { StreamReader as Cursor, Doctype } from '@/cursor/stream-reader';
 import type { Location } from '@/errors/xml-error';
@@ -29,18 +29,19 @@ const NO_PARENT = new Proxy(
  * const document = new XdmDocumentBuilder().parse(new Shouting(factory.createStreamReader(source)));
  * ```
  *
- * `nextTag`, `elementText` and `forEachEvent` read through the delegate's own `next()`, so an
- * override of `next()` applies to them too. Every API that takes a reader takes a delegate. To skip
- * events, a filter (`createFilteredReader`) is faster.
+ * `nextTag`, `elementText`, `skipElement`, `forEachEvent`, their asynchronous forms and `attribute` read
+ * through the delegate's own `next()` and accessors, so an override of those applies to them too. Every
+ * API that takes a reader takes a delegate. To skip events, a filter (`createFilteredReader`) is faster.
  *
  * A delegate can be made without a parent and given one before it is read, by setting `parent` or
  * with `createDelegatedReader`, which stacks several delegates on a reader.
  */
-export class StreamReaderDelegate {
+export class StreamReaderDelegate extends NavigableReader {
   /** The reader calls are forwarded to; set it before reading, not part way through a document. */
   parent: StreamReader | AsyncStreamReader | StreamReaderDelegate;
 
   constructor(parent: StreamReader | AsyncStreamReader | StreamReaderDelegate = NO_PARENT) {
+    super();
     this.parent = parent;
   }
 
@@ -128,11 +129,6 @@ export class StreamReaderDelegate {
     return this.parent.attributeValue(index);
   }
 
-  /** Finds the attribute through the delegate's own accessors, so it gives what an override of them gives. */
-  attribute(localName: string, namespaceURI = ''): string | undefined {
-    return navigation.attributeNamed(this, localName, namespaceURI);
-  }
-
   text(): string {
     return this.parent.text();
   }
@@ -171,34 +167,6 @@ export class StreamReaderDelegate {
 
   location(): Location {
     return this.parent.location();
-  }
-
-  nextTag(): EventType {
-    return navigation.nextTag(this);
-  }
-
-  elementText(): string {
-    return navigation.elementText(this);
-  }
-
-  nextTagAsync(): Promise<EventType> {
-    return navigation.nextTagAsync(this);
-  }
-
-  elementTextAsync(): Promise<string> {
-    return navigation.elementTextAsync(this);
-  }
-
-  skipElement(): void {
-    navigation.skipElement(this);
-  }
-
-  skipElementAsync(): Promise<void> {
-    return navigation.skipElementAsync(this);
-  }
-
-  forEachEvent(handle: (type: Exclude<EventType, typeof EventType.NEED_INPUT>, reader: this) => void): Promise<void> {
-    return navigation.forEachEvent(this, handle);
   }
 }
 

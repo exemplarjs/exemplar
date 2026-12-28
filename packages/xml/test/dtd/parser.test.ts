@@ -1,4 +1,4 @@
-import { canonical, errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { canonical, errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import type {
   AttributeDeclaration,
@@ -44,7 +44,7 @@ function declarations<K extends keyof Declarations>(xml: string, kind: K): Decla
 }
 
 /** Options that read external DTD text from a map of system id to text, as `urn:<system id>`. */
-function served(files: Record<string, string>, extra: InputOptions = {}): InputOptions {
+function resolverOptions(files: Record<string, string>, extra: InputOptions = {}): InputOptions {
   return {
     accessExternalDTD: 'all',
     entityResolver: {
@@ -58,9 +58,9 @@ function served(files: Record<string, string>, extra: InputOptions = {}): InputO
 }
 
 /** Reads `<a>&e;</a>` with an external subset; returns its canonical form or the error's code and place. */
-function external(dtd: string, files: Record<string, string> = {}, extra: InputOptions = {}): string {
+function readWithDtd(dtd: string, files: Record<string, string> = {}, extra: InputOptions = {}): string {
   try {
-    return canonical('<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', served({ 'a.dtd': dtd, ...files }, extra));
+    return canonical('<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', resolverOptions({ 'a.dtd': dtd, ...files }, extra));
   } catch (error) {
     if (!(error instanceof XMLError)) throw error;
     return `${error.code} ${error.systemId ?? ''}:${error.line}:${error.column} ${error.entities.join(',')}`.trim();
@@ -68,7 +68,7 @@ function external(dtd: string, files: Record<string, string> = {}, extra: InputO
 }
 
 /** The recoverable errors a document reports to a handler that lets parsing go on. */
-function recoverable(xml: string, options: InputOptions = {}): string[] {
+function recoverableErrors(xml: string, options: InputOptions = {}): string[] {
   const codes: string[] = [];
   canonical(xml, { ...options, errorHandler: { error: (e) => codes.push(e.code) } });
   return codes;
@@ -95,7 +95,7 @@ describe('markup declarations (§2.8, §3.2, §3.3, §4.2, §4.7)', () => {
   });
 
   it('keeps the first declaration of an entity (§4.2)', () => {
-    expect(parseEveryWay('<!DOCTYPE a [<!ENTITY e "1"><!ENTITY e "2">]><a>&e;</a>')).toBe('<a>1</a>');
+    expect(parseAllModes('<!DOCTYPE a [<!ENTITY e "1"><!ENTITY e "2">]><a>&e;</a>')).toBe('<a>1</a>');
   });
 
   it('builds replacement text: character references expanded, general references left in (§4.5)', () => {
@@ -122,7 +122,7 @@ describe('markup declarations (§2.8, §3.2, §3.3, §4.2, §4.7)', () => {
       <!ELEMENT d (#PCDATA)>
       <!ELEMENT e ( #PCDATA | b | c )*>
     ]><a/>`;
-    expect(parseEveryWay(xml)).toBe('<a></a>');
+    expect(parseAllModes(xml)).toBe('<a></a>');
   });
 
   it('rejects a public identifier with a character PubidChar does not allow', () => {
@@ -134,30 +134,40 @@ describe('markup declarations (§2.8, §3.2, §3.3, §4.2, §4.7)', () => {
     expect(errorOf('<!DOCTYPE a [<!-- a -- b -->]><a/>').code).toBe('WF_COMMENT');
   });
 
-  it('reports the PIs in the DTD with the DTD event', () => {
-    expect(doctype('<!DOCTYPE a [<?p some data?>]><a/>').processingInstructions).toEqual([
+  it('reports the PIs in the DTD with the DTD event, in order', () => {
+    const xml = '<!DOCTYPE a [<?p some data?><!--c--><!ELEMENT a ANY><?q?>]><a/>';
+    expect(doctype(xml).processingInstructions).toEqual([
       { target: 'p', data: 'some data' },
+      { target: 'q', data: '' },
+    ]);
+  });
+
+  it('takes the XML 1.1 line ends as whitespace after a PI target (XML 1.1 §2.11)', () => {
+    const xml = '<?xml version="1.1"?><!DOCTYPE a [<?p\u0085data?><?q\u2028data?>]><a/>';
+    expect(doctype(xml).processingInstructions).toEqual([
+      { target: 'p', data: 'data' },
+      { target: 'q', data: 'data' },
     ]);
   });
 
   it('requires colon-free entity and notation names, and QNames in declarations, when namespace-aware', () => {
     expect(errorOf('<!DOCTYPE a [<!ENTITY a:b "x">]><a/>').code).toBe('NS_COLON');
     expect(errorOf('<!DOCTYPE a [<!ELEMENT a:b:c ANY>]><a/>').code).toBe('NS_QNAME');
-    expect(parseEveryWay('<!DOCTYPE a [<!ENTITY a:b "x">]><a/>', { namespaceAware: false })).toBe('<a></a>');
+    expect(parseAllModes('<!DOCTYPE a [<!ENTITY a:b "x">]><a/>', { namespaceAware: false })).toBe('<a></a>');
   });
 
   it('accepts an empty internal subset, and whitespace, comments and PIs between declarations', () => {
-    expect(parseEveryWay('<!DOCTYPE svg []><svg/>')).toBe('<svg></svg>');
-    expect(parseEveryWay('<!DOCTYPE s [ \n\t<!--x ] \'--> <?p d?>\r\n<!ENTITY e "v"> ]><s>&e;</s>')).toBe('<s>v</s>');
+    expect(parseAllModes('<!DOCTYPE svg []><svg/>')).toBe('<svg></svg>');
+    expect(parseAllModes('<!DOCTYPE s [ \n\t<!--x ] \'--> <?p d?>\r\n<!ENTITY e "v"> ]><s>&e;</s>')).toBe('<s>v</s>');
   });
 
   it('does not let a quote or ] in a DTD comment open a literal or end the subset', () => {
-    expect(parseEveryWay("<!DOCTYPE svg [<!--a ' and ] b-->]><svg/>")).toBe('<svg></svg>');
-    expect(parseEveryWay('<!DOCTYPE r [<!ENTITY x "a>b"><!-- c [ ] \' -->]><r>&x;</r>')).toBe('<r>a&gt;b</r>');
+    expect(parseAllModes("<!DOCTYPE svg [<!--a ' and ] b-->]><svg/>")).toBe('<svg></svg>');
+    expect(parseAllModes('<!DOCTYPE r [<!ENTITY x "a>b"><!-- c [ ] \' -->]><r>&x;</r>')).toBe('<r>a&gt;b</r>');
   });
 
   it('treats whitespace as XML 1.1 does in an XML 1.1 internal subset', () => {
-    expect(parseEveryWay('<?xml version="1.1"?><!DOCTYPE a [\u0085<!ENTITY e "x">\u2028]><a>&e;</a>')).toBe('<a>x</a>');
+    expect(parseAllModes('<?xml version="1.1"?><!DOCTYPE a [\u0085<!ENTITY e "x">\u2028]><a>&e;</a>')).toBe('<a>x</a>');
   });
 
   it.each([
@@ -248,7 +258,7 @@ describe('element type declarations (§3.2)', () => {
     expect(errorOf('<!DOCTYPE a [<!ELEMENT a (b:c:d)>]><a/>').code).toBe('NS_QNAME');
     expect(errorOf('<!DOCTYPE a [<!ELEMENT a (#PCDATA|b:c:d)*>]><a/>').code).toBe('NS_QNAME');
     expect(errorOf('<!DOCTYPE a [<!ELEMENT a (:b)>]><a/>').code).toBe('NS_QNAME');
-    expect(parseEveryWay('<!DOCTYPE a [<!ELEMENT p:a (p:b)>]><a/>')).toBe('<a></a>');
+    expect(parseAllModes('<!DOCTYPE a [<!ELEMENT p:a (p:b)>]><a/>')).toBe('<a></a>');
   });
 
   it('keeps the first declaration of an element type', () => {
@@ -289,7 +299,7 @@ describe('attribute-list declarations (§3.3)', () => {
   });
 
   it('accepts an attribute-list declaration with no attributes', () => {
-    expect(parseEveryWay('<!DOCTYPE a [<!ATTLIST a>]><a/>')).toBe('<a></a>');
+    expect(parseAllModes('<!DOCTYPE a [<!ATTLIST a>]><a/>')).toBe('<a></a>');
   });
 
   it.each([
@@ -316,7 +326,7 @@ describe('attribute-list declarations (§3.3)', () => {
 
   it('reports a default value referring to an entity not declared before it as a validity error (§4.1)', () => {
     const xml = '<!DOCTYPE a SYSTEM "a.dtd" [<!ATTLIST a x CDATA "[&u;]">]><a/>';
-    expect(recoverable(xml)).toEqual(['VC_ENTITY_DECLARED']);
+    expect(recoverableErrors(xml)).toEqual(['VC_ENTITY_DECLARED']);
     expect(canonical(xml, { errorHandler: { error: () => undefined } })).toBe('<a x="[]"></a>');
   });
 
@@ -359,7 +369,7 @@ describe('entity declarations (§4.2)', () => {
 
   it('ignores a declaration of a predefined entity, which keeps its meaning (§4.6)', () => {
     const xml = '<!DOCTYPE a [<!ENTITY lt "&#38;#60;"><!ENTITY amp "&#38;#38;">]><a>&lt;&amp;</a>';
-    expect(parseEveryWay(xml)).toBe('<a>&lt;&amp;</a>');
+    expect(parseAllModes(xml)).toBe('<a>&lt;&amp;</a>');
     expect(doctype(xml).entities).toEqual([]);
   });
 
@@ -413,7 +423,7 @@ describe('notation declarations (§4.7)', () => {
 describe('parameter entities (§4.4.8, §2.8)', () => {
   it('expands a parameter entity between declarations in the internal subset', () => {
     const xml = '<!DOCTYPE a [<!ENTITY % d "<!ENTITY e \'from a parameter entity\'>"> %d;]><a>&e;</a>';
-    expect(parseEveryWay(xml)).toBe('<a>from a parameter entity</a>');
+    expect(parseAllModes(xml)).toBe('<a>from a parameter entity</a>');
   });
 
   it('rejects a parameter-entity reference inside a declaration in the internal subset (WFC: PEs in Internal Subset)', () => {
@@ -441,11 +451,11 @@ describe('parameter entities (§4.4.8, §2.8)', () => {
   it('still applies them after an unread parameter entity in a standalone document', () => {
     const xml =
       '<?xml version="1.0" standalone="yes"?><!DOCTYPE a [<!ENTITY % ext SYSTEM "ext.dtd"> %ext; <!ENTITY e "x">]><a>&e;</a>';
-    expect(parseEveryWay(xml)).toBe('<a>x</a>');
+    expect(parseAllModes(xml)).toBe('<a>x</a>');
   });
 
   it('reports an undeclared parameter entity as a validity error', () => {
-    expect(recoverable('<!DOCTYPE a [%p;]><a/>')).toEqual(['VC_ENTITY_DECLARED']);
+    expect(recoverableErrors('<!DOCTYPE a [%p;]><a/>')).toEqual(['VC_ENTITY_DECLARED']);
   });
 
   it('rejects an undeclared parameter entity in a standalone document (WFC: Entity Declared)', () => {
@@ -465,7 +475,7 @@ describe('parameter entities (§4.4.8, §2.8)', () => {
 
   it('names a conditional section that never ends', () => {
     const xml = '<!DOCTYPE a SYSTEM "a.dtd"><a/>';
-    const options = served({ 'a.dtd': '<![INCLUDE[<!ENTITY e "x">' });
+    const options = resolverOptions({ 'a.dtd': '<![INCLUDE[<!ENTITY e "x">' });
     expect(() => canonical(xml, options)).toThrow('Unterminated conditional section');
   });
 
@@ -481,17 +491,17 @@ describe('parameter entities (§4.4.8, §2.8)', () => {
 
 describe('the external subset (§2.8, §4.4.8)', () => {
   it('rejects markup the external subset ends in the middle of', () => {
-    expect(external('<!ENTITY e "x"><!')).toBe('WF_DECLARATION urn:a.dtd:1:16');
+    expect(readWithDtd('<!ENTITY e "x"><!')).toBe('WF_DECLARATION urn:a.dtd:1:16');
   });
 
   it('reads it after the internal subset, which binds first', () => {
-    expect(external('<!ENTITY e "external">')).toBe('<a>external</a>');
+    expect(readWithDtd('<!ENTITY e "external">')).toBe('<a>external</a>');
     const xml = '<!DOCTYPE a SYSTEM "a.dtd" [<!ENTITY e "internal">]><a>&e;</a>';
-    expect(canonical(xml, served({ 'a.dtd': '<!ENTITY e "external">' }))).toBe('<a>internal</a>');
+    expect(canonical(xml, resolverOptions({ 'a.dtd': '<!ENTITY e "external">' }))).toBe('<a>internal</a>');
   });
 
   it('lists it as the entity [dtd] among what the DTD held', () => {
-    const list = items('<!DOCTYPE a SYSTEM "a.dtd"><a/>', served({ 'a.dtd': '<!--x-->' }));
+    const list = items('<!DOCTYPE a SYSTEM "a.dtd"><a/>', resolverOptions({ 'a.dtd': '<!--x-->' }));
     expect(list.map((item) => item.kind)).toEqual(['startEntity', 'comment', 'endEntity']);
     expect(list[0]).toEqual({ kind: 'startEntity', name: '[dtd]' });
   });
@@ -499,7 +509,7 @@ describe('the external subset (§2.8, §4.4.8)', () => {
   it('marks declarations read there as external, which standalone="yes" does not count', () => {
     const list = items(
       '<!DOCTYPE a SYSTEM "a.dtd"><a/>',
-      served({ 'a.dtd': '<!ENTITY e "x"><!ATTLIST a d CDATA "1">' })
+      resolverOptions({ 'a.dtd': '<!ENTITY e "x"><!ATTLIST a d CDATA "1">' })
     );
     expect(
       list
@@ -509,39 +519,45 @@ describe('the external subset (§2.8, §4.4.8)', () => {
   });
 
   it('allows parameter-entity references inside declarations', () => {
-    expect(external('<!ENTITY % m "(#PCDATA)"><!ENTITY % v \'"pe"\'><!ELEMENT a %m;><!ENTITY e %v;>')).toBe(
+    expect(readWithDtd('<!ENTITY % m "(#PCDATA)"><!ENTITY % v \'"pe"\'><!ELEMENT a %m;><!ENTITY e %v;>')).toBe(
       '<a>pe</a>'
     );
   });
 
   it('expands parameter entities in entity values, external ones included (§4.4.5)', () => {
     const dtd = '<!ENTITY % p SYSTEM "p.ent"><!ENTITY % q "Q"><!ENTITY % r "[%q;]"><!ENTITY e "%p;%r;">';
-    expect(external(dtd, { 'p.ent': 'from p' })).toBe('<a>from p[Q]</a>');
+    expect(readWithDtd(dtd, { 'p.ent': 'from p' })).toBe('<a>from p[Q]</a>');
   });
 
   it('leaves out an external parameter entity in an entity value when it is not read', () => {
-    expect(external('<!ENTITY % p SYSTEM "p.ent"><!ENTITY e "[%p;]">')).toBe('<a></a>');
+    expect(readWithDtd('<!ENTITY % p SYSTEM "p.ent"><!ENTITY e "[%p;]">')).toBe('<a></a>');
   });
 
   it('expands a parameter entity used twice', () => {
-    expect(external('<!ENTITY % p "<!ENTITY e \'1\'>">%p;%p;')).toBe('<a>1</a>');
+    expect(readWithDtd('<!ENTITY % p "<!ENTITY e \'1\'>">%p;%p;')).toBe('<a>1</a>');
   });
 
   it('reads conditional sections: INCLUDE applies its declarations, IGNORE skips nested sections (§3.4)', () => {
-    expect(external('<![INCLUDE[<!ENTITY e "inc">]]>')).toBe('<a>inc</a>');
-    expect(external('<![ IGNORE [<!ENTITY e "ign"> <![ junk <![ ]]> ]]> more ]]><!ENTITY e "after">')).toBe(
+    expect(readWithDtd('<![INCLUDE[<!ENTITY e "inc">]]>')).toBe('<a>inc</a>');
+    expect(readWithDtd('<![ IGNORE [<!ENTITY e "ign"> <![ junk <![ ]]> ]]> more ]]><!ENTITY e "after">')).toBe(
       '<a>after</a>'
     );
-    expect(external('<![INCLUDE[<![INCLUDE[<!ENTITY e "nested">]]>]]>')).toBe('<a>nested</a>');
+    expect(readWithDtd('<![INCLUDE[<![INCLUDE[<!ENTITY e "nested">]]>]]>')).toBe('<a>nested</a>');
   });
 
   it('takes a section keyword from a parameter entity', () => {
-    expect(external('<!ENTITY % d "INCLUDE"><![%d;[<!ENTITY e "pe-keyword">]]>')).toBe('<a>pe-keyword</a>');
-    expect(external('<!ENTITY % d "IGNORE"><![%d;[<!ENTITY e "no">]]><!ENTITY e "yes">')).toBe('<a>yes</a>');
+    expect(readWithDtd('<!ENTITY % d "INCLUDE"><![%d;[<!ENTITY e "pe-keyword">]]>')).toBe('<a>pe-keyword</a>');
+    expect(readWithDtd('<!ENTITY % d "IGNORE"><![%d;[<!ENTITY e "no">]]><!ENTITY e "yes">')).toBe('<a>yes</a>');
   });
 
   it('lets an INCLUDE section that starts in a parameter entity end outside it', () => {
-    expect(external('<!ENTITY % start "<![INCLUDE[ <!ENTITY e \'pe\'>"> %start; ]]>')).toBe('<a>pe</a>');
+    expect(readWithDtd('<!ENTITY % start "<![INCLUDE[ <!ENTITY e \'pe\'>"> %start; ]]>')).toBe('<a>pe</a>');
+  });
+
+  it('lets each of two nested INCLUDE sections end outside the entity it starts in', () => {
+    const inner = '<!ENTITY % inner "<![INCLUDE[ <![INCLUDE[ <!ENTITY e \'pe\'>">';
+    expect(readWithDtd(`${inner}<!ENTITY % outer "&#37;inner; ]]>"> %outer; ]]>`)).toBe('<a>pe</a>');
+    expect(readWithDtd(`${inner} %inner; ]]>`)).toMatch(/^WF_CONDITIONAL_SECTION/);
   });
 
   it.each([
@@ -563,7 +579,7 @@ describe('the external subset (§2.8, §4.4.8)', () => {
     ['<!-- a --->', 'WF_COMMENT urn:a.dtd:1:8'],
     ['<?p x', 'WF_PI urn:a.dtd:1:4'],
   ])('rejects %s', (dtd, outcome) => {
-    expect(external(dtd)).toBe(outcome);
+    expect(readWithDtd(dtd)).toBe(outcome);
   });
 
   it('records each parameter entity it does not read as skipped, where SAX reports it (§5.1)', () => {
@@ -572,34 +588,34 @@ describe('the external subset (§2.8, §4.4.8)', () => {
       items(xml, options).flatMap((item) => (item.kind === 'skippedEntity' ? [item.name] : []));
     expect(skipped('<!DOCTYPE a [<!ENTITY % p SYSTEM "p.ent"> %p;]><a/>')).toEqual(['%p']);
     const dtd = '<!ENTITY % u SYSTEM "u.ent"><!ENTITY e "[%u;]">';
-    expect(skipped('<!DOCTYPE a SYSTEM "a.dtd"><a/>', served({ 'a.dtd': dtd }))).toEqual(['%u']);
+    expect(skipped('<!DOCTYPE a SYSTEM "a.dtd"><a/>', resolverOptions({ 'a.dtd': dtd }))).toEqual(['%u']);
   });
 
   it('reads an unread parameter entity inside a declaration as a space, applying what came before it and nothing after it (§5.1)', () => {
     const dtd = '<!ENTITY % m SYSTEM "m.ent"><!ATTLIST a x CDATA "1" %m;><!ATTLIST a y CDATA "2"><!ENTITY e "no">';
-    expect(canonical('<!DOCTYPE a SYSTEM "a.dtd"><a/>', served({ 'a.dtd': dtd }))).toBe('<a x="1"></a>');
+    expect(canonical('<!DOCTYPE a SYSTEM "a.dtd"><a/>', resolverOptions({ 'a.dtd': dtd }))).toBe('<a x="1"></a>');
   });
 
   it('rejects a declaration or conditional section an unread parameter entity leaves incomplete, as Xerces and libxml2 do (§5.1)', () => {
     const unread = '<!ENTITY % m SYSTEM "m.ent">';
-    expect(external(`${unread}<!ELEMENT a %m;>`)).toMatch(/^WF_DECLARATION /);
-    expect(external(`${unread}<![%m;[<!ELEMENT a ANY>]]>`)).toMatch(/^WF_CONDITIONAL_SECTION /);
+    expect(readWithDtd(`${unread}<!ELEMENT a %m;>`)).toMatch(/^WF_DECLARATION /);
+    expect(readWithDtd(`${unread}<![%m;[<!ELEMENT a ANY>]]>`)).toMatch(/^WF_CONDITIONAL_SECTION /);
   });
 
   it('reports an undeclared parameter entity in an entity value, and applies no entity declaration after it (§5.1)', () => {
     const errors: string[] = [];
-    expect(external('<!ENTITY e "[%u;]">', {}, { errorHandler: { error: (e) => errors.push(e.code) } })).toBe(
+    expect(readWithDtd('<!ENTITY e "[%u;]">', {}, { errorHandler: { error: (e) => errors.push(e.code) } })).toBe(
       '<a></a>'
     );
     expect(errors).toEqual(['VC_ENTITY_DECLARED']);
   });
 
   it('expands parameter and character references and keeps general ones in one entity value', () => {
-    expect(external('<!ENTITY % p "P"><!ENTITY f "F"><!ENTITY e "%p;&#65;&f;%p;">')).toBe('<a>PAFP</a>');
+    expect(readWithDtd('<!ENTITY % p "P"><!ENTITY f "F"><!ENTITY e "%p;&#65;&f;%p;">')).toBe('<a>PAFP</a>');
   });
 
   it('keeps comments and PIs of an external subset as written, its line ends already normalized', () => {
-    const list = items('<!DOCTYPE a SYSTEM "a.dtd"><a/>', served({ 'a.dtd': '<!--x\r\ny--><?p a\r\nb?>' }));
+    const list = items('<!DOCTYPE a SYSTEM "a.dtd"><a/>', resolverOptions({ 'a.dtd': '<!--x\r\ny--><?p a\r\nb?>' }));
     expect(list.slice(1, 3)).toEqual([
       { kind: 'comment', text: 'x\ny' },
       { kind: 'pi', target: 'p', data: 'a\nb' },
@@ -622,7 +638,7 @@ describe('the external subset (§2.8, §4.4.8)', () => {
   });
 
   it('locates an error in an external parameter entity in that entity, naming it', () => {
-    expect(external('<!ENTITY % p SYSTEM "p.ent">\n%p;', { 'p.ent': '<!ENTITY e "x">\n<!BAD>' })).toBe(
+    expect(readWithDtd('<!ENTITY % p SYSTEM "p.ent">\n%p;', { 'p.ent': '<!ENTITY e "x">\n<!BAD>' })).toBe(
       'WF_DECLARATION urn:p.ent:2:1 %p'
     );
   });
@@ -643,15 +659,15 @@ describe('the external subset (§2.8, §4.4.8)', () => {
   });
 
   it('checks an external subset’s text declaration and characters (§4.3.1, §2.2)', () => {
-    expect(external('<?xml version="1.0"?><!ENTITY e "x">')).toMatch(/^WF_TEXT_DECLARATION urn:a.dtd/);
-    expect(external('<?xml encoding="UTF-8"?><!ENTITY e "x">')).toBe('<a>x</a>');
-    expect(external('<!ENTITY e "x\u0001">')).toBe('WF_INVALID_CHARACTER urn:a.dtd:1:14');
+    expect(readWithDtd('<?xml version="1.0"?><!ENTITY e "x">')).toMatch(/^WF_TEXT_DECLARATION urn:a.dtd/);
+    expect(readWithDtd('<?xml encoding="UTF-8"?><!ENTITY e "x">')).toBe('<a>x</a>');
+    expect(readWithDtd('<!ENTITY e "x\u0001">')).toBe('WF_INVALID_CHARACTER urn:a.dtd:1:14');
   });
 });
 
 describe('access to the external subset', () => {
   it('reads a DTD a resolver supplies whatever the access list says', () => {
-    const options = served({ 'a.dtd': '<!ENTITY e "x">' }, { accessExternalDTD: [] });
+    const options = resolverOptions({ 'a.dtd': '<!ENTITY e "x">' }, { accessExternalDTD: [] });
     expect(canonical('<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', options)).toBe('<a>x</a>');
   });
 
@@ -663,7 +679,7 @@ describe('access to the external subset', () => {
         },
       },
     };
-    expect(recoverable('<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', options)).toEqual(['ACCESS_REFUSED']);
+    expect(recoverableErrors('<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', options)).toEqual(['ACCESS_REFUSED']);
   });
 });
 
@@ -674,23 +690,22 @@ describe('locations', () => {
       located++;
       return { line: 1, column: index + 1, offset: index };
     };
+    const unexpected = (code: string, message: string): never => {
+      throw new Error(`${code}: ${message}`);
+    };
     const modules: Record<string, string> = { 'm.ent': `<!ENTITY % b "%a; z CDATA 'q'"><!ELEMENT e (#PCDATA|f)*>` };
     const store = new DeclarationStore();
     const context: DtdContext = {
       store,
-      known: new Map(),
+      configuredEntities: new Map(),
       counter: new EntityCounter(DEFAULT_LIMITS),
       version11: false,
       namespaceAware: true,
-      fail: (code, message) => {
-        throw new Error(`${code}: ${message}`);
-      },
-      error: (code, message) => {
-        throw new Error(`${code}: ${message}`);
-      },
+      errors: { warn: unexpected, error: unexpected, fatal: unexpected },
+      isValidating: false,
       readParameterEntity: ({ systemId = '' }) => {
         const text = modules[systemId];
-        return text === undefined ? undefined : { text, systemId: `urn:${systemId}`, locate };
+        return text === undefined ? undefined : { text, baseURI: `urn:${systemId}`, locate };
       },
     };
     // A reference between declarations, one inside a declaration, one in an entity value, and a default to expand.
@@ -701,7 +716,6 @@ describe('locations', () => {
       end: text.length,
       entityName: undefined,
       isExternal: true,
-      isDocumentText: false,
       betweenDeclarations: false,
       baseURI: undefined,
       locate,

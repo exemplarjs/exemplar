@@ -1,15 +1,12 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { Declared } from './declared.ts';
 import type { Document } from './document.ts';
 import { holdsNoChildren, type Node } from './node.ts';
 
-// Module-level constants, so V8 can inline them.
-const { NOTATION_NODE } = NodeType;
-
 /** A notation the DTD declares. */
 export class Notation extends Declared {
   get nodeType(): number {
-    return NOTATION_NODE;
+    return NodeCode.NOTATION_NODE;
   }
 
   override get textContent(): string | null {

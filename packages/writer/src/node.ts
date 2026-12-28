@@ -1,28 +1,14 @@
 import {
   attributesOf,
-  declarationName,
+  xmlnsAttributeName,
   type NodeLike,
-  NodeType,
   prefixDeclaredBy,
   splitQName,
   XML_NAMESPACE,
 } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { doctypeDeclaration } from './escape.ts';
 import type { StreamWriter } from './stream-writer.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  ELEMENT_NODE,
-  ATTRIBUTE_NODE,
-  TEXT_NODE,
-  CDATA_SECTION_NODE,
-  ENTITY_REFERENCE_NODE,
-  PROCESSING_INSTRUCTION_NODE,
-  COMMENT_NODE,
-  DOCUMENT_NODE,
-  DOCUMENT_TYPE_NODE,
-  DOCUMENT_FRAGMENT_NODE,
-} = NodeType;
 
 /** The parts of a DOM node the writer reads, so that any DOM Level 2 tree can be written. */
 export interface WritableNode extends NodeLike<WritableNode> {
@@ -59,16 +45,16 @@ export function writeNode(writer: StreamWriter, node: WritableNode, namespaceAwa
 /** Writes a node, or the start of one that holds children; true when its children are to be written next. */
 function writeStart(writer: StreamWriter, node: WritableNode, namespaceAware: boolean): boolean {
   switch (node.nodeType) {
-    case ELEMENT_NODE: {
+    case NodeCode.ELEMENT_NODE: {
       if (namespaceAware) writeStartTag(writer, node);
       else writeNamedStartTag(writer, node);
       return true;
     }
-    case DOCUMENT_NODE: {
+    case NodeCode.DOCUMENT_NODE: {
       writer.writeStartDocument(node.xmlVersion ?? '1.0', undefined, node.xmlStandalone === true ? true : undefined);
       return true;
     }
-    case DOCUMENT_FRAGMENT_NODE: {
+    case NodeCode.DOCUMENT_FRAGMENT_NODE: {
       return true;
     }
     default: {
@@ -81,28 +67,28 @@ function writeStart(writer: StreamWriter, node: WritableNode, namespaceAware: bo
 /** Writes a node whose children, if it has any, are not written: character data, a reference, a PI, a comment or a DOCTYPE. */
 function writeLeaf(writer: StreamWriter, node: WritableNode): void {
   switch (node.nodeType) {
-    case ATTRIBUTE_NODE:
-    case TEXT_NODE: {
+    case NodeCode.ATTRIBUTE_NODE:
+    case NodeCode.TEXT_NODE: {
       writer.writeCharacters(node.nodeValue ?? '');
       break;
     }
-    case CDATA_SECTION_NODE: {
+    case NodeCode.CDATA_SECTION_NODE: {
       writer.writeCData(node.nodeValue ?? '');
       break;
     }
-    case ENTITY_REFERENCE_NODE: {
+    case NodeCode.ENTITY_REFERENCE_NODE: {
       writer.writeEntityRef(node.nodeName);
       break;
     }
-    case PROCESSING_INSTRUCTION_NODE: {
+    case NodeCode.PROCESSING_INSTRUCTION_NODE: {
       writer.writeProcessingInstruction(node.nodeName, node.nodeValue ?? '');
       break;
     }
-    case COMMENT_NODE: {
+    case NodeCode.COMMENT_NODE: {
       writer.writeComment(node.nodeValue ?? '');
       break;
     }
-    case DOCUMENT_TYPE_NODE: {
+    case NodeCode.DOCUMENT_TYPE_NODE: {
       writer.writeDTD(doctype(node));
       break;
     }
@@ -115,8 +101,8 @@ function writeLeaf(writer: StreamWriter, node: WritableNode): void {
 
 /** Ends an element or a document once its children are written. */
 function writeEnd(writer: StreamWriter, node: WritableNode): void {
-  if (node.nodeType === ELEMENT_NODE) writer.writeEndElement();
-  else if (node.nodeType === DOCUMENT_NODE) writer.writeEndDocument();
+  if (node.nodeType === NodeCode.ELEMENT_NODE) writer.writeEndElement();
+  else if (node.nodeType === NodeCode.DOCUMENT_NODE) writer.writeEndDocument();
 }
 
 /** A DOCTYPE from a document type node. */
@@ -132,10 +118,10 @@ function prefixAndLocalName(node: WritableNode): [string, string] {
 
 /** The URI a DOM Level 1 element's prefix is declared for by its own or its ancestors' attributes. */
 function declaredURI(node: WritableNode, prefix: string): string {
-  const name = declarationName(prefix);
+  const name = xmlnsAttributeName(prefix);
   for (
     let element: WritableNode | null = node;
-    element !== null && element.nodeType === ELEMENT_NODE;
+    element !== null && element.nodeType === NodeCode.ELEMENT_NODE;
     element = element.parentNode
   ) {
     const declaration = attributesOf(element).find((attr) => attr.nodeName === name);

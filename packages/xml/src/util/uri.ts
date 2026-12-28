@@ -1,21 +1,14 @@
 import { HEX_DIGITS_PER_BYTE } from '@/util/bytes';
-import { Char, isSurrogate } from '@/util/chars';
+import { Char } from '@/util/chars';
 import { upperHex } from '@/util/numbers';
-import { absoluteURI, SCHEME, splitAt } from '@/util/uri-resolution';
+import { absoluteURI, SCHEME } from '@/util/uri-resolution';
 
 /** The percent-escape of each ASCII character. */
 const ASCII_ESCAPES = Array.from({ length: Char.NON_ASCII }, (_, code) => `%${upperHex(code, HEX_DIGITS_PER_BYTE)}`);
 
-/** U+FFFD as percent-escaped UTF-8, which a lone surrogate becomes. */
-const REPLACEMENT_ESCAPE = encodeURIComponent('\uFFFD');
-
 /** A character as `%HH`, one per byte of its UTF-8; a lone surrogate as U+FFFD. */
 export function percentEscape(character: string): string {
-  const code = character.codePointAt(0) as number;
-  const escape = ASCII_ESCAPES[code];
-  if (escape !== undefined) return escape;
-  // encodeURIComponent escapes a character's UTF-8 bytes, but throws for a lone surrogate.
-  return isSurrogate(code) ? REPLACEMENT_ESCAPE : encodeURIComponent(character);
+  return ASCII_ESCAPES[character.codePointAt(0) as number] ?? encodeURIComponent(character.toWellFormed());
 }
 
 /**
@@ -25,18 +18,9 @@ export function percentEscape(character: string): string {
 // oxlint-disable-next-line no-control-regex -- finding control characters is the point
 const NEEDS_ESCAPING = /[\u0000-\u0020"<>\\^`{|}\u007F-\u{10FFFF}]+/gu;
 
-/** A run of characters to escape, at once unless it holds a lone surrogate; encodeURIComponent escapes them all. */
-function escapeRun(run: string): string {
-  try {
-    return encodeURIComponent(run);
-  } catch {
-    return Array.from(run, percentEscape).join('');
-  }
-}
-
-/** Escapes each character a URI reference may not hold as `%HH`, one per byte of its UTF-8. */
+/** Escapes each character a URI reference may not hold as `%HH`, one per byte of its UTF-8; a lone surrogate as U+FFFD. */
 export function escapeURI(uri: string): string {
-  return uri.replaceAll(NEEDS_ESCAPING, escapeRun);
+  return uri.replaceAll(NEEDS_ESCAPING, (run) => encodeURIComponent(run.toWellFormed()));
 }
 
 /** Whether a URI reference is absolute, starting with a scheme such as `http:`. */
@@ -96,13 +80,14 @@ export function resolveTargetURI(reference: string, baseURI: string | undefined)
 }
 
 /** The target URI of a reference once escaped as XML Base says, or the reference as written when it has none. */
-export function resolveEscapedTargetURI(reference: string, baseURI: string | undefined): string {
+export function escapeAndResolveTargetURI(reference: string, baseURI: string | undefined): string {
   return escapeAndResolveURI(reference, baseURI) ?? reference;
 }
 
 /** A URI reference split at its first `#`: what comes before, and its fragment identifier, undefined when it has none. */
 export function splitFragment(uri: string): [string, string | undefined] {
-  return splitAt(uri, '#');
+  const hash = uri.indexOf('#');
+  return hash === -1 ? [uri, undefined] : [uri.slice(0, hash), uri.slice(hash + 1)];
 }
 
 /** The ID a bare-name fragment identifier names, its percent-escapes decoded (RFC 3986 §2.1); undefined for a broken escape. */

@@ -1,9 +1,6 @@
-import { type Chunk, type ChunkSource, DecodingFailureError, PENDING } from '@/input/source';
+import { type Chunk, type ChunkSource, InvalidBytesError, PENDING } from '@/input/source';
 import { Char } from '@/util/chars';
 import type { Tokenizer } from './tokenizer.ts';
-
-// A module-level constant, so V8 can inline it.
-const { LESS_THAN } = Char;
 
 /**
  * Moves text from the source into the tokenizer's buffer.
@@ -53,7 +50,7 @@ export class ChunkReader {
     const chunk = this.#source.read();
     if (chunk === PENDING) return false;
     if (chunk === undefined) tokenizer.final = true;
-    else tokenizer.append(chunk);
+    else tokenizer.append(chunk, this.#source.isLatin1);
     return true;
   }
 
@@ -65,7 +62,7 @@ export class ChunkReader {
     if (this.#charsToAppend === 0) {
       this.#charsToAppend = Math.max(1, tokenizer.buffer.length - tokenizer.tokenStart);
       // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-      this.#sawMarkupStart = tokenizer.buffer.charCodeAt(tokenizer.tokenStart) === LESS_THAN;
+      this.#sawMarkupStart = tokenizer.buffer.charCodeAt(tokenizer.tokenStart) === Char.LESS_THAN;
       this.#sawTokenEnd = false;
     }
     let appended = false;
@@ -81,7 +78,7 @@ export class ChunkReader {
         tokenizer.final = true;
         break;
       }
-      tokenizer.append(chunk);
+      tokenizer.append(chunk, this.#source.isLatin1);
       this.#charsToAppend -= chunk.length;
       appended = true;
       if (this.#charsToAppend <= 0) break;
@@ -101,7 +98,7 @@ export class ChunkReader {
     try {
       return this.#source.read();
     } catch (error) {
-      if (!(error instanceof DecodingFailureError) || !appendedAlready) throw error;
+      if (!(error instanceof InvalidBytesError) || !appendedAlready) throw error;
       return null;
     }
   }

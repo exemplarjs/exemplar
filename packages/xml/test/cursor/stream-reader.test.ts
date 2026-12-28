@@ -1,4 +1,4 @@
-import { cursor, parseEveryWay, reader } from '@test/helpers/parse';
+import { cursor, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { EventType, type InputOptions, type StreamReader, type XMLError, XMLInputFactory } from '@/index';
 import { DTD_COMPLETE, DTD_ITEMS, EVENT_OFFSET, INCLUDED_DECLARATIONS } from '@/internal';
@@ -14,7 +14,7 @@ function events(xml: string | Uint8Array, options: InputOptions = {}): EventType
 }
 
 /** Reads to the first event of a type. */
-function at(xml: string, type: EventType, options: InputOptions = {}): StreamReader {
+function readerAt(xml: string, type: EventType, options: InputOptions = {}): StreamReader {
   const r = reader(xml, options);
   while (r.next() !== type);
   return r;
@@ -88,7 +88,7 @@ describe('events', () => {
   it('skips whitespace outside the root unless reportPrologWhitespace is on (Woodstox P_REPORT_PROLOG_WHITESPACE)', () => {
     expect(events('\n<a/>\n')).toEqual([1, 2]);
     expect(events('\n<a/>\n', { reportPrologWhitespace: true })).toEqual([6, 1, 2, 6]);
-    const r = at(' \t<a/>', EventType.SPACE, { reportPrologWhitespace: true });
+    const r = readerAt(' \t<a/>', EventType.SPACE, { reportPrologWhitespace: true });
     expect([r.text(), r.isWhitespace()]).toEqual([' \t', true]);
   });
 
@@ -108,10 +108,10 @@ describe('events', () => {
   });
 
   it('refuses a DOCTYPE when disallowDoctype is on (Xerces disallow-doctype-decl)', () => {
-    expect(() => parseEveryWay('<!DOCTYPE a><a/>', { disallowDoctype: true })).toThrow(
+    expect(() => parseAllModes('<!DOCTYPE a><a/>', { disallowDoctype: true })).toThrow(
       expect.objectContaining({ code: 'DOCTYPE_DISALLOWED', line: 1, column: 1 })
     );
-    expect(parseEveryWay('<a/>', { disallowDoctype: true })).toBe('<a></a>');
+    expect(parseAllModes('<a/>', { disallowDoctype: true })).toBe('<a></a>');
   });
 
   it('rejects a PI target with a colon only when namespace-aware (Namespaces §7)', () => {
@@ -184,7 +184,7 @@ describe('accessors', () => {
   });
 
   it('give no names, namespaces or attributes for events that are not tags', () => {
-    const r = at('<a x="1"><?p d?></a>', EventType.PROCESSING_INSTRUCTION);
+    const r = readerAt('<a x="1"><?p d?></a>', EventType.PROCESSING_INSTRUCTION);
     expect([r.name(), r.localName(), r.prefix(), r.namespaceURI(), r.namespaceCount(), r.attributeCount()]).toEqual([
       '',
       '',
@@ -236,7 +236,7 @@ describe('accessors', () => {
       ['<a xmlns:p="u" x="1"/>', { namespaceAware: false }],
     ];
     for (const [xml, options] of cases) {
-      const r = at(xml, EventType.START_ELEMENT, options);
+      const r = readerAt(xml, EventType.START_ELEMENT, options);
       const count = r.attributeCount();
       expect(r.attributeName(count - 1)).not.toBe('');
       for (const index of [count, count + 1, 100, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 32]) {
@@ -277,12 +277,12 @@ describe('accessors', () => {
   });
 
   it('give a PI with no data an empty string', () => {
-    const r = at('<a><?p?></a>', EventType.PROCESSING_INSTRUCTION);
+    const r = readerAt('<a><?p?></a>', EventType.PROCESSING_INSTRUCTION);
     expect([r.piTarget(), r.piData()]).toEqual(['p', '']);
   });
 
   it('normalize line ends in PI data (§2.11)', () => {
-    expect(at('<a><?p x\r\ny\rz?></a>', EventType.PROCESSING_INSTRUCTION).piData()).toBe('x\ny\nz');
+    expect(readerAt('<a><?p x\r\ny\rz?></a>', EventType.PROCESSING_INSTRUCTION).piData()).toBe('x\ny\nz');
   });
 
   it('tell whitespace-only character data', () => {
@@ -296,7 +296,7 @@ describe('accessors', () => {
   });
 
   it('tell whitespace-only text that came from an entity', () => {
-    const r = at('<!DOCTYPE a [<!ENTITY s "  "><!ENTITY t "x">]><a>&s;&t;</a>', EventType.CHARACTERS);
+    const r = readerAt('<!DOCTYPE a [<!ENTITY s "  "><!ENTITY t "x">]><a>&s;&t;</a>', EventType.CHARACTERS);
     expect([r.text(), r.isWhitespace()]).toEqual(['  ', true]);
     expect([r.next(), r.isWhitespace()]).toEqual([EventType.CHARACTERS, false]);
   });
@@ -318,7 +318,7 @@ describe('accessors', () => {
 
   it('give the DOCTYPE as written for the DTD event, with its public id and internal subset', () => {
     const xml = '<!DOCTYPE a PUBLIC "-//A//EN" "a.dtd" [<!ENTITY e "x">]><a/>';
-    const r = at(xml, EventType.DTD);
+    const r = readerAt(xml, EventType.DTD);
     expect(r.text()).toBe('<!DOCTYPE a PUBLIC "-//A//EN" "a.dtd" [<!ENTITY e "x">]>');
     expect(r.doctype()).toMatchObject({
       name: 'a',
@@ -671,6 +671,17 @@ describe('checkNormalization (XML 1.1 §2.13, DOM check-character-normalization)
     ]);
   });
 
+  it.each([
+    ['with markup', '<b>e\u0301</b>'],
+    ['without markup', 'e\u0301'],
+  ])("checks an entity's replacement text %s", (_, value) => {
+    const doc = `<!DOCTYPE a [<!ENTITY e "${value}">]><a>&e;&e;</a>`;
+    expect(reported(`<?xml version="1.1"?>${doc}`, { checkNormalization: true })).toEqual([
+      'warning NOT_FULLY_NORMALIZED',
+    ]);
+    expect(reported(doc, { checkNormalization: true })).toEqual([]);
+  });
+
   it('says nothing when off, for normalized text, or for XML 1.0', () => {
     expect(reported(xml)).toEqual([]);
     expect(reported('<?xml version="1.1"?><a>é</a>', { checkNormalization: true })).toEqual([]);
@@ -698,7 +709,7 @@ describe('internal hooks', () => {
   });
 
   it('give what the DTD held, in order, for SAX', () => {
-    const r = at('<!DOCTYPE a [<!--c--><?p d?><!ELEMENT a ANY>]><a/>', EventType.DTD);
+    const r = readerAt('<!DOCTYPE a [<!--c--><?p d?><!ELEMENT a ANY>]><a/>', EventType.DTD);
     expect(r[DTD_ITEMS]().map((item) => item.kind)).toEqual(['comment', 'pi', 'element']);
     expect(reader('<a/>')[DTD_ITEMS]()).toEqual([]);
   });

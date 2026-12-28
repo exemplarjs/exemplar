@@ -1,10 +1,7 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import type { Document } from './document.ts';
 import { NamedNodeMap } from './lists.ts';
 import { holdsNoChildren, Node } from './node.ts';
-
-// Module-level constants, so V8 can inline them.
-const { DOCUMENT_TYPE_NODE } = NodeType;
 
 /** The DOCTYPE, with the entities and notations the DTD declares. */
 export class DocumentType extends Node {
@@ -34,7 +31,7 @@ export class DocumentType extends Node {
   }
 
   get nodeType(): number {
-    return DOCUMENT_TYPE_NODE;
+    return NodeCode.DOCUMENT_TYPE_NODE;
   }
 
   get nodeName(): string {

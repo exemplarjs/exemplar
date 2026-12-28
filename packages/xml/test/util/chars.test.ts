@@ -1,17 +1,15 @@
-import { errorOf, parseEveryWay } from '@test/helpers/parse';
+import { errorOf, parseAllModes } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import {
   byCodePoint,
   byCodeUnit,
   Char,
   codePointLabel,
-  codePointOf,
   highSurrogateOf,
   containsNonChar,
   isAsciiDigit,
   isChar,
   isHighSurrogate,
-  isLowSurrogate,
   isRestrictedChar,
   isSurrogate,
   lowSurrogateOf,
@@ -32,9 +30,7 @@ const CHARACTERS: Record<keyof typeof Char, string> = {
   APOSTROPHE: "'",
   LEFT_PAREN: '(',
   RIGHT_PAREN: ')',
-  ASTERISK: '*',
   PLUS: '+',
-  COMMA: ',',
   HYPHEN: '-',
   PERIOD: '.',
   SLASH: '/',
@@ -47,9 +43,7 @@ const CHARACTERS: Record<keyof typeof Char, string> = {
   GREATER_THAN: '>',
   QUESTION: '?',
   UPPER_A: 'A',
-  UPPER_E: 'E',
   UPPER_F: 'F',
-  UPPER_N: 'N',
   UPPER_Z: 'Z',
   LEFT_BRACKET: '[',
   RIGHT_BRACKET: ']',
@@ -59,15 +53,14 @@ const CHARACTERS: Record<keyof typeof Char, string> = {
   LOWER_X: 'x',
   LOWER_Z: 'z',
   VERTICAL_BAR: '|',
-  TILDE: '~',
   DELETE: '\u007F',
   NON_ASCII: '\u0080',
   NEXT_LINE: '\u0085',
   C1_LAST: '\u009F',
+  LATIN_1_LAST: '\u00FF',
   LINE_SEPARATOR: '\u2028',
   BYTE_ORDER_MARK: '\uFEFF',
   NONCHARACTER_FFFE: '\uFFFE',
-  NONCHARACTER_FFFF: '\uFFFF',
 };
 
 describe('Char', () => {
@@ -77,22 +70,21 @@ describe('Char', () => {
 });
 
 describe('surrogates', () => {
-  it.each([0x1_00_00, 0x1_f6_00, 0x2_00_0b, 0x10_ff_ff])('split U+%s into a pair and join it again', (codePoint) => {
+  it.each([0x1_00_00, 0x1_f6_00, 0x2_00_0b, 0x10_ff_ff])('split U+%s into a pair', (codePoint) => {
     const pair = String.fromCodePoint(codePoint);
     const [high, low] = [highSurrogateOf(codePoint), lowSurrogateOf(codePoint)];
     expect([high, low]).toEqual([pair.charCodeAt(0), pair.charCodeAt(1)]);
-    expect(codePointOf(high, low)).toBe(codePoint);
   });
 
-  it('tells high from low surrogates, and both from other code units', () => {
+  it('tells surrogates, and high ones, from other code units', () => {
     const units = [0xd7_ff, Unicode.HIGH_SURROGATE_FIRST, 0xdb_ff, Unicode.LOW_SURROGATE_FIRST, 0xdf_ff, 0xe0_00];
-    expect(units.map((c) => [isSurrogate(c), isHighSurrogate(c), isLowSurrogate(c)])).toEqual([
-      [false, false, false],
-      [true, true, false],
-      [true, true, false],
-      [true, false, true],
-      [true, false, true],
-      [false, false, false],
+    expect(units.map((c) => [isSurrogate(c), isHighSurrogate(c)])).toEqual([
+      [false, false],
+      [true, true],
+      [true, true],
+      [true, false],
+      [true, false],
+      [false, false],
     ]);
   });
 
@@ -159,7 +151,7 @@ describe('characters (§2.2 [2], XML 1.1 §2.2 [2])', () => {
   });
 
   it('allows C0 controls in XML 1.1 only as references', () => {
-    expect(parseEveryWay('<?xml version="1.1"?><a>&#x1;</a>')).toBe('<a>\u0001</a>');
+    expect(parseAllModes('<?xml version="1.1"?><a>&#x1;</a>')).toBe('<a>\u0001</a>');
     expect(errorOf('<?xml version="1.1"?><a>\u0001</a>').code).toBe('WF_INVALID_CHARACTER');
   });
 

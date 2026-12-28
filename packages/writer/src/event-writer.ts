@@ -1,22 +1,7 @@
-import { AsyncEventReader, EventType, type StartElementEvent, type XMLEvent } from '@exemplarjs/xml';
+import { AsyncEventReader, type StartElementEvent, type XMLEvent } from '@exemplarjs/xml';
 import { XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import { EventCode } from '@exemplarjs/xml/internal/constants';
 import type { StreamWriter } from './stream-writer.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  ENTITY_REFERENCE,
-  DTD,
-  CDATA,
-  START_ENTITY,
-  END_ENTITY,
-} = EventType;
 
 /** How many of an async iterable's events are written between waits for the destination to have room. */
 const EVENTS_PER_DRAIN = 1024;
@@ -69,46 +54,46 @@ export class EventWriter {
   #write(event: XMLEvent): void {
     const writer = this.#writer;
     switch (event.type) {
-      case START_ELEMENT: {
+      case EventCode.START_ELEMENT: {
         this.#startElement(event);
         break;
       }
-      case END_ELEMENT: {
+      case EventCode.END_ELEMENT: {
         // A name without a prefix is its local name, which needs no new string.
         writer.writeEndElement(event.name.prefix === '' ? event.name.localName : event.name.toString());
         break;
       }
-      case CHARACTERS:
-      case SPACE: {
+      case EventCode.CHARACTERS:
+      case EventCode.SPACE: {
         writer.writeCharacters(event.text);
         break;
       }
-      case CDATA: {
+      case EventCode.CDATA: {
         writer.writeCData(event.text);
         break;
       }
-      case COMMENT: {
+      case EventCode.COMMENT: {
         writer.writeComment(event.text);
         break;
       }
-      case PROCESSING_INSTRUCTION: {
+      case EventCode.PROCESSING_INSTRUCTION: {
         writer.writeProcessingInstruction(event.target, event.data);
         break;
       }
-      case DTD: {
+      case EventCode.DTD: {
         writer.writeDTD(event.text);
         break;
       }
-      case ENTITY_REFERENCE: {
+      case EventCode.ENTITY_REFERENCE: {
         writer.writeEntityRef(event.name);
         break;
       }
-      case START_DOCUMENT: {
+      case EventCode.START_DOCUMENT: {
         writer.writeStartDocument(event.version ?? '1.0', undefined, event.standalone);
         break;
       }
-      case START_ENTITY:
-      case END_ENTITY: {
+      case EventCode.START_ENTITY:
+      case EventCode.END_ENTITY: {
         // The expanded content is written; its boundaries add nothing.
         break;
       }

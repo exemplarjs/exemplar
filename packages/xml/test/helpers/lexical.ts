@@ -1,10 +1,11 @@
 import { canonical } from '@test/helpers/parse';
 import { utf8 } from '@exemplarjs/test-support';
-import { SINGLE_BYTE_TABLES } from '@/encodings/tables';
 import { type InputOptions, type Source, XMLError } from '@/index';
+import { SINGLE_BYTE_TABLES } from '@/input/encodings/tables';
 import { PENDING, type TextSource } from '@/input/source';
-import { ScanError } from '@/scan/scanner';
-import { Token, Tokenizer, type TokenizerOptions } from '@/tokenizer/tokenizer';
+import { ScanError } from '@/tokenizer/scanner';
+import * as Token from '@/tokenizer/token';
+import { Tokenizer, type TokenizerOptions } from '@/tokenizer/tokenizer';
 
 /** Bytes from their values. */
 export function bytes(...values: number[]): Uint8Array {
@@ -17,7 +18,7 @@ export function join(...arrays: Uint8Array[]): Uint8Array {
 }
 
 /** UTF-8 text around raw bytes, such as bytes of another encoding or bad ones. */
-export function framed(before: string, raw: readonly number[], after = ''): Uint8Array {
+export function embedBytes(before: string, raw: readonly number[], after = ''): Uint8Array {
   return join(utf8(before), bytes(...raw), utf8(after));
 }
 
@@ -46,7 +47,7 @@ export function singleByte(name: string, text: string): Uint8Array {
 }
 
 /** Splits bytes into chunks of one size. */
-export function split(data: Uint8Array, size: number): Uint8Array[] {
+export function toChunks(data: Uint8Array, size: number): Uint8Array[] {
   return Array.from({ length: Math.ceil(data.length / size) }, (_, i) => data.subarray(i * size, (i + 1) * size));
 }
 
@@ -65,6 +66,7 @@ export function textSource(...chunks: (string | null)[]): TextSource {
   const queue = [...chunks];
   return {
     detection: undefined,
+    isLatin1: false,
     read() {
       if (queue.length === 0) return undefined;
       return queue.shift() ?? PENDING;
@@ -129,6 +131,6 @@ export function tokens(chunks: readonly (string | null)[], options: Partial<Toke
 }
 
 /** Splits a string into pieces of one size. */
-export function pieces(text: string, size: number): string[] {
+export function toTextChunks(text: string, size: number): string[] {
   return Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
 }

@@ -3,7 +3,7 @@ import {
   BYTE_ORDER_MARK,
   canonicalEncoding,
   type DecoderRegistry,
-  detect,
+  detectEncoding,
   ErrorFactory,
   containsNonChar,
   startsWithBytes,
@@ -27,7 +27,7 @@ const { UTF16BE, UTF16LE } = BYTE_ORDER_MARK;
 
 /** The encoding XML's rules give text that begins as an XML document does, without a BOM; undefined for other text. */
 function encodingByXmlRules(bytes: Uint8Array): string | undefined {
-  const detection = detect(bytes, true);
+  const detection = detectEncoding(bytes, true);
   if (detection === undefined || detection.byteOrderMark !== undefined) return undefined;
   // An ASCII-compatible encoding is detected only for text that starts with an XML declaration.
   const startsAsXml = detection.family !== 'ascii' || startsWithBytes(bytes, XML_DECLARATION_START);

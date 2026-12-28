@@ -34,4 +34,30 @@ describe.skipIf(hasNoCollector)('a stream reader', () => {
     expect(readThrough(end, close)).toBe(outcome);
     expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
   });
+
+  it('does not retain a stream from a resolver once it is read', async () => {
+    /** A stream of a small entity, which holds on to a large buffer the entity is at the start of. */
+    const streamed = (): AsyncIterable<Uint8Array> => {
+      const buffer = new Uint8Array(RETAINED_TEXT_LENGTH);
+      const { written } = new TextEncoder().encodeInto('<b/>', buffer);
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield buffer.subarray(0, written);
+        },
+      };
+    };
+    const entityResolver = { resolveEntity: () => ({ stream: streamed() }) };
+    const options = { accessExternalEntities: 'all', entityResolver } as const;
+    const reader = new XMLInputFactory(options).createAsyncStreamReader(
+      '<!DOCTYPE a [<!ENTITY e SYSTEM "e">]><a>&e;</a>'
+    );
+    const before = memoryInUse();
+    for (let ends = 0; ends < 1;) {
+      const event = reader.next();
+      if (event === EventType.NEED_INPUT) await reader.fill();
+      else if (event === EventType.END_ELEMENT) ends++;
+    }
+    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
+    expect(reader.next()).toBe(EventType.END_ELEMENT);
+  });
 });

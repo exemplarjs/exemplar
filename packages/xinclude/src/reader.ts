@@ -11,10 +11,10 @@ import {
   XMLError,
 } from '@exemplarjs/xml';
 import {
-  abandon,
+  ignoreRejection,
   ADD_FILTER,
   ATTRIBUTE_DEFAULT,
-  type AsyncOpenedSource,
+  type AsyncInputSource,
   type DecoderRegistry,
   type EntityListener,
   ErrorFactory,
@@ -22,11 +22,11 @@ import {
   INCLUDED_DECLARATIONS,
   isAllWhitespace,
   isCharacterData,
-  LISTEN_ENTITIES,
-  type OpenedSource,
+  SET_ENTITY_LISTENER,
+  type InputSource,
   openSource,
   type ResolvedOptions,
-  resolveEscapedTargetURI,
+  escapeAndResolveTargetURI,
 } from '@exemplarjs/xml/internal';
 import { Declarations } from './declarations.ts';
 import {
@@ -145,20 +145,20 @@ export class XIncludeReader extends SplicingReader {
 
   constructor(
     source: Source | undefined,
-    opened: OpenedSource,
+    inputSource: InputSource,
     options: ResolvedOptions,
     registry: DecoderRegistry,
-    input: AsyncOpenedSource | undefined,
+    input: AsyncInputSource | undefined,
     context: InclusionContext,
     pointer: readonly PointerScheme[] = []
   ) {
-    super(opened, options, registry, input);
+    super(inputSource, options, registry, input);
     if (!options.namespaceAware)
       throw ErrorFactory.create(InvalidArgumentError, 'XInclude needs a namespace-aware reader');
     this.#source = source;
     this.#options = options;
     this.#registry = registry;
-    this.#documentURI = opened.systemId ?? opened.baseURI ?? '';
+    this.#documentURI = inputSource.systemId ?? inputSource.baseURI ?? '';
     this.#context = context;
     this.#scopes = new ScopeStack(this.#documentURI);
     if (pointer.length > 0) this.#selection = new Selection(pointer);
@@ -407,7 +407,7 @@ export class XIncludeReader extends SplicingReader {
       if (isLoop) this.#fatal(ErrorCode.XINCLUDE_LOOP, `${uri} includes itself`);
     };
     if (isIntraDocument) checkLoop(this.#documentURI);
-    else checkLoop(resolveEscapedTargetURI(href, base || undefined));
+    else checkLoop(escapeAndResolveTargetURI(href, base || undefined));
     return this.#acquire(isIntraDocument, href, base, headersOf(include), (source, uri) => {
       checkLoop(uri);
       this.#inclusion = this.#openInclusion(source, uri, schemes, parent, inclusionKey(uri, xpointer), isIntraDocument);
@@ -467,12 +467,12 @@ export class XIncludeReader extends SplicingReader {
   /** A reader for an included document, which carries on the chain of inclusions and the listener for entities. */
   #includedReader(source: ResolvedSource, uri: string, key: string, pointer: readonly PointerScheme[]): XIncludeReader {
     const object = { ...source, systemId: uri };
-    const opened = openSource(object, this.#registry);
+    const inputSource = openSource(object, this.#registry);
     const context = { ...this.#context, chain: [...this.#context.chain, key] };
     // An asynchronous reader reads included documents with asynchronous readers, which wait for resolvers too.
-    const input = this.#context.async ? { opened, queue: undefined, pump: undefined } : undefined;
-    const reader = new XIncludeReader(object, opened, this.#options, this.#registry, input, context, pointer);
-    if (this.#listener !== undefined) reader[LISTEN_ENTITIES](this.#listener);
+    const input = this.#context.async ? { inputSource, queue: undefined, pump: undefined } : undefined;
+    const reader = new XIncludeReader(object, inputSource, this.#options, this.#registry, input, context, pointer);
+    if (this.#listener !== undefined) reader[SET_ENTITY_LISTENER](this.#listener);
     return reader;
   }
 
@@ -484,7 +484,7 @@ export class XIncludeReader extends SplicingReader {
     const isPromise = found instanceof Promise;
     if (!isPromise && !isStreamOnly(found)) return resume(found, found.systemId ?? uri);
     if (!this.#context.async) {
-      if (isPromise) abandon(found);
+      if (isPromise) ignoreRejection(found);
       const how = isPromise ? 'with a promise' : 'with a stream';
       throw ErrorFactory.create(
         AsyncReaderRequiredError,
@@ -637,9 +637,9 @@ export class XIncludeReader extends SplicingReader {
     return this.#filters !== undefined;
   }
 
-  override [LISTEN_ENTITIES](listener: EntityListener | undefined): void {
+  override [SET_ENTITY_LISTENER](listener: EntityListener | undefined): void {
     this.#listener = listener;
-    super[LISTEN_ENTITIES](listener === undefined ? undefined : this.#ownEntities(listener));
+    super[SET_ENTITY_LISTENER](listener === undefined ? undefined : this.#ownEntities(listener));
   }
 
   /** Passes on the entities expanded in the document's own content, not those in content an xi:include ignores (§3.1). */
@@ -652,8 +652,8 @@ export class XIncludeReader extends SplicingReader {
       endEntity: (name) => {
         if (!ignored()) listener.endEntity(name);
       },
-      readExternal: (name, inputEncoding, xmlEncoding, xmlVersion) =>
-        listener.readExternal?.(name, inputEncoding, xmlEncoding, xmlVersion),
+      externalEntity: (name, inputEncoding, xmlEncoding, xmlVersion) =>
+        listener.externalEntity?.(name, inputEncoding, xmlEncoding, xmlVersion),
     };
   }
 

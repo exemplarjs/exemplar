@@ -1,38 +1,38 @@
-import { parseEveryWay } from '@test/helpers/parse';
+import { parseAllModes } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { decodeReferences, normalizeAttributeValue, normalizeLineEnds, rawIndexMapper } from '@/util/normalize';
 
 describe('line ends (§2.11)', () => {
   it('normalizes CRLF and a lone CR to LF in character data', () => {
-    expect(parseEveryWay('<a>x\r\ny\rz\n</a>')).toBe('<a>x&#10;y&#10;z&#10;</a>');
+    expect(parseAllModes('<a>x\r\ny\rz\n</a>')).toBe('<a>x&#10;y&#10;z&#10;</a>');
     expect(normalizeLineEnds('a\r\n\rb', false)).toBe('a\n\nb');
   });
 
   it('keeps a CR written as a character reference', () => {
-    expect(parseEveryWay('<a>&#13;\r\n</a>')).toBe('<a>&#13;&#10;</a>');
+    expect(parseAllModes('<a>&#13;\r\n</a>')).toBe('<a>&#13;&#10;</a>');
   });
 
   it('normalizes NEL, LS and CR NEL in XML 1.1 only', () => {
-    expect(parseEveryWay('<?xml version="1.1"?><a>1\u00852\u20283\r\u00854</a>')).toBe('<a>1&#10;2&#10;3&#10;4</a>');
-    expect(parseEveryWay('<a>1\u00852\u20283</a>')).toBe('<a>1\u00852\u20283</a>');
+    expect(parseAllModes('<?xml version="1.1"?><a>1\u00852\u20283\r\u00854</a>')).toBe('<a>1&#10;2&#10;3&#10;4</a>');
+    expect(parseAllModes('<a>1\u00852\u20283</a>')).toBe('<a>1\u00852\u20283</a>');
   });
 
   it('normalizes line ends in comments, PIs and CDATA sections', () => {
-    expect(parseEveryWay('<a><?p x\r\ny?><![CDATA[1\r2]]></a>')).toBe('<a><?p x\ny?>1&#10;2</a>');
+    expect(parseAllModes('<a><?p x\r\ny?><![CDATA[1\r2]]></a>')).toBe('<a><?p x\ny?>1&#10;2</a>');
   });
 
   it('normalizes line ends in long runs of text', () => {
     const long = 'x'.repeat(100);
-    expect(parseEveryWay(`<a>${long}\r\n${long}</a>`)).toBe(`<a>${long}&#10;${long}</a>`);
+    expect(parseAllModes(`<a>${long}\r\n${long}</a>`)).toBe(`<a>${long}&#10;${long}</a>`);
   });
 
   it('normalizes line ends between tags and keeps whitespace-only text', () => {
-    expect(parseEveryWay('<r a="1"\r\n b="2">\r  <c/>\n</r>')).toBe('<r a="1" b="2">&#10;  <c></c>&#10;</r>');
-    expect(parseEveryWay('<doc> \n<e/> </doc>')).toBe('<doc> &#10;<e></e> </doc>');
+    expect(parseAllModes('<r a="1"\r\n b="2">\r  <c/>\n</r>')).toBe('<r a="1" b="2">&#10;  <c></c>&#10;</r>');
+    expect(parseAllModes('<doc> \n<e/> </doc>')).toBe('<doc> &#10;<e></e> </doc>');
   });
 
   it('keeps CRs written as character references, whatever follows them', () => {
-    expect(parseEveryWay('<xml>&#xd;&#x0d;\n</xml>')).toBe('<xml>&#13;&#13;&#10;</xml>');
+    expect(parseAllModes('<xml>&#xd;&#x0d;\n</xml>')).toBe('<xml>&#13;&#13;&#10;</xml>');
   });
 
   it('turns CRLF into LF, and a lone CR into LF, in XML 1.0', () => {
@@ -73,29 +73,29 @@ describe('decodeReferences', () => {
 
 describe('attribute-value normalization (§3.3.3)', () => {
   it('turns each literal whitespace character into a space, CRLF into one', () => {
-    expect(parseEveryWay('<a b="1\t2\n3\r\n4\r5"/>')).toBe('<a b="1 2 3 4 5"></a>');
+    expect(parseAllModes('<a b="1\t2\n3\r\n4\r5"/>')).toBe('<a b="1 2 3 4 5"></a>');
     expect(normalizeAttributeValue('a\r\nb', false, false)).toBe('a b');
   });
 
   it('keeps whitespace written as character references', () => {
-    expect(parseEveryWay('<a b="&#9;&#10;&#13;&#32;"/>')).toBe('<a b="&#9;&#10;&#13; "></a>');
+    expect(parseAllModes('<a b="&#9;&#10;&#13;&#32;"/>')).toBe('<a b="&#9;&#10;&#13; "></a>');
   });
 
   it('does not collapse or trim spaces in CDATA attributes', () => {
-    expect(parseEveryWay('<a b="  x  y  "/>')).toBe('<a b="  x  y  "></a>');
+    expect(parseAllModes('<a b="  x  y  "/>')).toBe('<a b="  x  y  "></a>');
   });
 
   it('normalizes NEL and LS to a space in XML 1.1', () => {
-    expect(parseEveryWay('<?xml version="1.1"?><a b="1\u00852\u20283"/>')).toBe('<a b="1 2 3"></a>');
+    expect(parseAllModes('<?xml version="1.1"?><a b="1\u00852\u20283"/>')).toBe('<a b="1 2 3"></a>');
   });
 
   it('normalizes whitespace in long attribute values', () => {
     const long = 'v'.repeat(80);
-    expect(parseEveryWay(`<a b="${long}\t${long}"/>`)).toBe(`<a b="${long} ${long}"></a>`);
+    expect(parseAllModes(`<a b="${long}\t${long}"/>`)).toBe(`<a b="${long} ${long}"></a>`);
   });
 
   it('decodes references after normalizing, so a reference to the quote does not end the value', () => {
-    expect(parseEveryWay('<r a="x&#10;y\tz\r\nw" b="&#34;&quot;" c="&lt;&amp;"/>')).toBe(
+    expect(parseAllModes('<r a="x&#10;y\tz\r\nw" b="&#34;&quot;" c="&lt;&amp;"/>')).toBe(
       '<r a="x&#10;y z w" b="&quot;&quot;" c="&lt;&amp;"></r>'
     );
   });

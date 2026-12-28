@@ -1,30 +1,13 @@
-import { EventType } from '@/cursor/event-type';
+import * as EventCode from '@/cursor/event-codes';
 import type { Doctype } from '@/cursor/stream-reader';
 import type { EntityDeclaration } from '@/dtd/declarations';
-import type { SAXAttributes, SAXLocator } from '@/util/structure';
+import type { SAXAttributes, SAXLocator } from '@/util/structure-check';
 import { resolveTargetURI } from '@/util/uri';
 import { AsyncEventReader } from './event-reader.ts';
-import type { Attribute, CharactersEvent, EndElementEvent, StartElementEvent, XMLEvent } from './events.ts';
+import type { Attribute, EndElementEvent, StartElementEvent, XMLEvent } from './events.ts';
 
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  END_DOCUMENT,
-  ENTITY_REFERENCE,
-  DTD,
-  CDATA,
-  START_ENTITY,
-  END_ENTITY,
-} = EventType;
-
-/** The events other than an element's start or end tag or character data. */
-type OtherEvent = Exclude<XMLEvent, StartElementEvent | EndElementEvent | CharactersEvent>;
+/** The events other than an element's start or end tag. */
+type OtherEvent = Exclude<XMLEvent, StartElementEvent | EndElementEvent>;
 
 /** The SAX handler methods events are passed to; any SAX handler has them. */
 export interface EventHandler {
@@ -145,37 +128,23 @@ export class EventDispatcher {
     const handler = this.#handler;
     this.#locator.event = event;
     if (!this.#started) this.#start(event);
-    switch (event.type) {
-      case START_ELEMENT: {
-        for (const { prefix, namespaceURI } of event.namespaces) handler.startPrefixMapping?.(prefix, namespaceURI);
-        this.#attributes.list = event.attributes;
-        const { name } = event;
-        handler.startElement?.(name.namespaceURI, name.localName, name.toString(), this.#attributes);
-        break;
-      }
-      case END_ELEMENT: {
-        const { name } = event;
-        handler.endElement?.(name.namespaceURI, name.localName, name.toString());
-        for (const { prefix } of event.namespaces) handler.endPrefixMapping?.(prefix);
-        break;
-      }
-      case CHARACTERS: {
-        handler.characters?.(event.text);
-        break;
-      }
-      case CDATA: {
-        handler.startCDATA?.();
-        handler.characters?.(event.text);
-        handler.endCDATA?.();
-        break;
-      }
-      case SPACE: {
-        handler.ignorableWhitespace?.(event.text);
-        break;
-      }
-      default: {
-        this.#otherEvent(event);
-      }
+    if (event.type === EventCode.START_ELEMENT) {
+      for (const { prefix, namespaceURI } of event.namespaces) handler.startPrefixMapping?.(prefix, namespaceURI);
+      this.#attributes.list = event.attributes;
+      const { name } = event;
+      handler.startElement?.(name.namespaceURI, name.localName, name.toString(), this.#attributes);
+    } else if (event.type === EventCode.END_ELEMENT) {
+      const { name } = event;
+      handler.endElement?.(name.namespaceURI, name.localName, name.toString());
+      for (const { prefix } of event.namespaces) handler.endPrefixMapping?.(prefix);
+    } else if (event.type === EventCode.CHARACTERS) {
+      handler.characters?.(event.text);
+    } else if (event.type === EventCode.CDATA) {
+      handler.startCDATA?.();
+      handler.characters?.(event.text);
+      handler.endCDATA?.();
+    } else {
+      this.#otherEvent(event);
     }
   }
 
@@ -190,49 +159,24 @@ export class EventDispatcher {
   /** Notes a START_DOCUMENT's version and encoding or, for events without one, starts the document itself. */
   #start(event: XMLEvent | undefined): void {
     this.#started = true;
-    if (event?.type !== START_DOCUMENT) {
-      this.#handler.startDocument?.();
-      return;
-    }
-    this.#locator.xmlVersion = event.version ?? '1.0';
+    if (event?.type === EventCode.START_DOCUMENT) this.#locator.xmlVersion = event.version ?? '1.0';
+    else this.#handler.startDocument?.();
   }
 
-  /** Passes on an event other than an element or character data. */
+  /** Passes on an event other than an element, text or CDATA. */
   #otherEvent(event: OtherEvent): void {
     const handler = this.#handler;
-    switch (event.type) {
-      case START_DOCUMENT: {
-        handler.startDocument?.();
-        break;
-      }
-      case END_DOCUMENT: {
-        this.#ended = true;
-        handler.endDocument?.();
-        break;
-      }
-      case COMMENT: {
-        handler.comment?.(event.text);
-        break;
-      }
-      case PROCESSING_INSTRUCTION: {
-        handler.processingInstruction?.(event.target, event.data);
-        break;
-      }
-      case DTD: {
-        this.#dtd(event.doctype);
-        break;
-      }
-      case ENTITY_REFERENCE: {
-        handler.skippedEntity?.(event.name);
-        break;
-      }
-      case START_ENTITY: {
-        handler.startEntity?.(event.name);
-        break;
-      }
-      case END_ENTITY: {
-        handler.endEntity?.(event.name);
-      }
+    if (event.type === EventCode.SPACE) handler.ignorableWhitespace?.(event.text);
+    else if (event.type === EventCode.COMMENT) handler.comment?.(event.text);
+    else if (event.type === EventCode.PROCESSING_INSTRUCTION) handler.processingInstruction?.(event.target, event.data);
+    else if (event.type === EventCode.START_DOCUMENT) handler.startDocument?.();
+    else if (event.type === EventCode.DTD) this.#dtd(event.doctype);
+    else if (event.type === EventCode.ENTITY_REFERENCE) handler.skippedEntity?.(event.name);
+    else if (event.type === EventCode.START_ENTITY) handler.startEntity?.(event.name);
+    else if (event.type === EventCode.END_ENTITY) handler.endEntity?.(event.name);
+    else if (event.type === EventCode.END_DOCUMENT) {
+      this.#ended = true;
+      handler.endDocument?.();
     }
   }
 
@@ -240,21 +184,20 @@ export class EventDispatcher {
   #dtd(doctype: Doctype): void {
     const handler = this.#handler;
     handler.startDTD?.(doctype.name, doctype.publicId, doctype.systemId);
-    for (const notation of doctype.notations) {
-      const { systemId } = notation;
-      const absolute = systemId === undefined ? undefined : resolveTargetURI(systemId, notation.baseURI);
-      handler.notationDecl?.(notation.name, notation.publicId, absolute);
+    for (const { name, publicId, systemId, baseURI } of doctype.notations) {
+      const absolute = systemId === undefined ? undefined : resolveTargetURI(systemId, baseURI);
+      handler.notationDecl?.(name, publicId, absolute);
     }
     for (const entity of doctype.entities) {
       const systemId = entity.systemId === undefined ? '' : resolveTargetURI(entity.systemId, entity.baseURI);
-      declareEntity(handler, entity.name, entity, systemId);
+      reportEntity(handler, entity.name, entity, systemId);
     }
     handler.endDTD?.();
   }
 }
 
 /** Reports an entity declaration as SAX does: internal with its value, or external or unparsed with `systemId`. */
-export function declareEntity(handler: EventHandler, name: string, entity: EntityDeclaration, systemId: string): void {
+export function reportEntity(handler: EventHandler, name: string, entity: EntityDeclaration, systemId: string): void {
   if (entity.value !== undefined) handler.internalEntityDecl?.(name, entity.value);
   else if (entity.notation === undefined) handler.externalEntityDecl?.(name, entity.publicId, systemId);
   else handler.unparsedEntityDecl?.(name, entity.publicId, systemId, entity.notation);

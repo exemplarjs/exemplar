@@ -1,4 +1,4 @@
-import { canonical, cursor, errorOf, parseEveryWay, reader } from '@test/helpers/parse';
+import { canonical, cursor, errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { canonicalOfAsync } from '@exemplarjs/test-support';
 import type { CatalogProcessor } from '@/config/options';
@@ -13,12 +13,13 @@ import {
 import { accessAllows, accessRefusedError, DTD_COMPLETE } from '@/internal';
 
 /** A resolver serving texts by absolute URI, recording what it was asked; a reading one keeps to the access list, as the bundled ones do. */
-function memory(files: Record<string, string>, asked: ResolveRequest[] = [], reading = true): EntityResolver {
+function memory(files: Record<string, string>, asked: ResolveRequest[] = [], checksAccess = true): EntityResolver {
   return {
     resolveEntity(request) {
       asked.push(request);
       const uri = new URL(request.systemId ?? '', request.baseURI).href;
-      if (reading && request.access !== undefined && !accessAllows(request.access, uri)) throw accessRefusedError(uri);
+      if (checksAccess && request.access !== undefined && !accessAllows(request.access, uri))
+        throw accessRefusedError(uri);
       const text = files[uri];
       return text === undefined ? undefined : { systemId: uri, text };
     },
@@ -153,7 +154,7 @@ describe('external DTDs and entities through resolvers (§4.2.2, §5.1)', () => 
       accessExternalDTD: 'all',
       entityResolver: memory(files),
     };
-    const located = (text: string): number[] => {
+    const errorLocation = (text: string): number[] => {
       try {
         canonical({ text, systemId: DOC }, options);
       } catch (error) {
@@ -162,9 +163,9 @@ describe('external DTDs and entities through resolvers (§4.2.2, §5.1)', () => 
       }
       throw new Error('The document was accepted');
     };
-    expect(located('<!DOCTYPE a [<!ENTITY x SYSTEM "bad.ent">]><a>&x;</a>')).toEqual([4, 6, offset]);
-    expect(located('<!DOCTYPE a SYSTEM "bad.dtd"><a/>')).toEqual([4, 6, offset]);
-    expect(located('<!DOCTYPE a [<!ENTITY % p SYSTEM "bad.dtd">%p;]><a/>')).toEqual([4, 6, offset]);
+    expect(errorLocation('<!DOCTYPE a [<!ENTITY x SYSTEM "bad.ent">]><a>&x;</a>')).toEqual([4, 6, offset]);
+    expect(errorLocation('<!DOCTYPE a SYSTEM "bad.dtd"><a/>')).toEqual([4, 6, offset]);
+    expect(errorLocation('<!DOCTYPE a [<!ENTITY % p SYSTEM "bad.dtd">%p;]><a/>')).toEqual([4, 6, offset]);
   });
 
   it('rejects an XML 1.1 entity in an XML 1.0 document (§4.3.4)', () => {
@@ -251,7 +252,7 @@ describe('standalone="yes" (§2.9, §4.1)', () => {
   });
 
   it('still applies internal declarations', () => {
-    expect(parseEveryWay('<?xml version="1.0" standalone="yes"?><!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>')).toBe(
+    expect(parseAllModes('<?xml version="1.0" standalone="yes"?><!DOCTYPE a [<!ENTITY e "x">]><a>&e;</a>')).toBe(
       '<a>x</a>'
     );
   });

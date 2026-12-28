@@ -75,7 +75,7 @@ async function saxCanonicalAsync(source: Source, options: InputOptions): Promise
   return written();
 }
 
-/** Every way SAX reads a document: as given, and as bytes fed in chunks unless the text has lone surrogates. */
+/** Every mode in which SAX reads a document: as given, and as bytes fed in chunks unless the text has lone surrogates. */
 function saxWays(doc: Document, options: InputOptions): [string, () => Promise<string>][] {
   const ways: [string, () => Promise<string>][] = [
     ['SAX', () => Promise.resolve(outcome(() => saxCanonical(sourceOf(doc), options)))],
@@ -95,7 +95,7 @@ function saxWays(doc: Document, options: InputOptions): [string, () => Promise<s
   return ways;
 }
 
-/** Reads a document with the cursor and every way with SAX; all must agree. Returns the cursor's outcome. */
+/** Reads a document with the cursor and in every mode with SAX; all must agree. Returns the cursor's outcome. */
 async function agreed(doc: Document | string, options: InputOptions = {}): Promise<string> {
   const d = typeof doc === 'string' ? { xml: doc } : doc;
   const cursor = outcome(() => canonicalOf(new XMLInputFactory(options).createStreamReader(sourceOf(d))));
@@ -106,22 +106,22 @@ async function agreed(doc: Document | string, options: InputOptions = {}): Promi
   return cursor;
 }
 
-/** Reads a well-formed document every way; returns its canonical form. */
-export async function readEveryWay(doc: Document | string, options: InputOptions = {}): Promise<string> {
+/** Reads a well-formed document in every mode; returns its canonical form. */
+export async function readAllModes(doc: Document | string, options: InputOptions = {}): Promise<string> {
   const result = await agreed(doc, options);
   if (!result.startsWith('accepted ')) throw new Error(`The document was ${result}`);
   return result.slice('accepted '.length);
 }
 
-/** Reads a malformed document every way; returns its error's code and location, as `CODE at line:column`. */
-export async function errorEveryWay(doc: Document | string, options: InputOptions = {}): Promise<string> {
+/** Reads a malformed document in every mode; returns its error's code and location, as `CODE at line:column`. */
+export async function errorAllModes(doc: Document | string, options: InputOptions = {}): Promise<string> {
   const result = await agreed(doc, options);
   if (!result.startsWith('rejected ')) throw new Error(`The document was ${result}`);
   return result.slice('rejected '.length);
 }
 
 /** Reads a document's expanded names with the cursor and with SAX; both must agree. Returns them. */
-export function namesEveryWay(doc: Document | string, options: InputOptions = {}): string[] {
+export function namesAllModes(doc: Document | string, options: InputOptions = {}): string[] {
   const d = typeof doc === 'string' ? { xml: doc } : doc;
   const cursor = namesOf(new XMLInputFactory(options).createStreamReader(sourceOf(d)));
   const { handler, names } = namesHandler();

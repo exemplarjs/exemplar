@@ -5,8 +5,9 @@ import type { ErrorHandler } from '@/errors/xml-error';
 import { AsyncEventReader, EventReader } from '@/events/event-reader';
 import type { XMLEvent } from '@/events/events';
 import type { StreamReaderDelegate } from '@/filters/delegate';
-import { DecoderRegistry } from '@/input/decoders';
+import { DecoderRegistry } from '@/input/encodings/decoder-registry';
 import { openAsyncSource, openSource, type Source } from '@/input/source';
+import { computeIfAbsent } from '@/util/maps';
 import { type InputOptions, type ResolvedOptions, resolveOptions } from './options.ts';
 
 /**
@@ -25,21 +26,21 @@ export class XMLInputFactory {
   /** @internal */
   readonly options: ResolvedOptions;
   /** The options as given, which `withOptions` starts from. */
-  readonly #givenOptions: InputOptions;
+  readonly #inputOptions: InputOptions;
   /** The built-in decoders and any the options add. */
   readonly #decoders: DecoderRegistry;
   /** The options with each set of overrides the other reading APIs give, merged once for each. */
-  readonly #withOverrides = new WeakMap<Partial<ResolvedOptions>, ResolvedOptions>();
+  readonly #mergedOptions = new WeakMap<Partial<ResolvedOptions>, ResolvedOptions>();
 
   constructor(options: InputOptions = {}) {
-    this.#givenOptions = options;
+    this.#inputOptions = options;
     this.options = resolveOptions(options);
     this.#decoders = new DecoderRegistry(this.options.decoders);
   }
 
   /** A factory with the same options but for the ones given. */
   withOptions(overrides: InputOptions): XMLInputFactory {
-    return new XMLInputFactory({ ...this.#givenOptions, ...overrides });
+    return new XMLInputFactory({ ...this.#inputOptions, ...overrides });
   }
 
   /**
@@ -53,21 +54,17 @@ export class XMLInputFactory {
     async: boolean,
     errorHandler?: ErrorHandler
   ): StreamReader {
-    let options = this.#withOverrides.get(overrides);
-    if (options === undefined) {
-      options = { ...this.options, ...overrides };
-      this.#withOverrides.set(overrides, options);
-    }
-    if (errorHandler !== undefined) options = { ...options, errorHandler };
-    return this.#openReader(source, options, async);
+    const options = computeIfAbsent(this.#mergedOptions, overrides, () => ({ ...this.options, ...overrides }));
+    return this.#openReader(source, errorHandler === undefined ? options : { ...options, errorHandler }, async);
   }
 
   /** Opens a source and returns a cursor over it, or with XInclude on, the XInclude processor's reader. */
   #openReader(source: Source | undefined, options: ResolvedOptions, async: boolean): StreamReader {
     const asyncInput = async ? openAsyncSource(source, this.#decoders) : undefined;
-    const opened = asyncInput?.opened ?? openSource(source as Source, this.#decoders);
-    if (options.xinclude) return options.xinclude.createReader(source, opened, options, this.#decoders, asyncInput);
-    return new StreamReader(opened, options, this.#decoders, asyncInput);
+    const inputSource = asyncInput?.inputSource ?? openSource(source as Source, this.#decoders);
+    if (options.xinclude)
+      return options.xinclude.createReader(source, inputSource, options, this.#decoders, asyncInput);
+    return new StreamReader(inputSource, options, this.#decoders, asyncInput);
   }
 
   /** Creates a pull reader over a document. */

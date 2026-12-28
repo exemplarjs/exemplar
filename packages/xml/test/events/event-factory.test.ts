@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { EventType, QName, XMLEventFactory, XMLInputFactory, type XMLEvent } from '@/index';
 
-const events = new XMLEventFactory();
+const eventFactory = new XMLEventFactory();
 
 /** The parts of an event the tests compare. */
-function shown(event: XMLEvent): unknown {
+function summary(event: XMLEvent): unknown {
   switch (event.type) {
     case EventType.START_ELEMENT: {
       const attributes = event.attributes.map(
@@ -37,29 +37,47 @@ function shown(event: XMLEvent): unknown {
 describe('XMLEventFactory (StAX XMLEventFactory)', () => {
   it('makes start and end tags by name, or by prefix, namespace URI and local name', () => {
     const name = new QName('urn:p', 'a', 'p');
-    const attribute = events.createAttribute('x', '1');
-    const namespace = events.createNamespace('p', 'urn:p');
-    expect(shown(events.createStartElement(name, [attribute], [namespace]))).toEqual([
+    const attribute = eventFactory.createAttribute('x', '1');
+    const namespace = eventFactory.createNamespace('p', 'urn:p');
+    expect(summary(eventFactory.createStartElement(name, [attribute], [namespace]))).toEqual([
       EventType.START_ELEMENT,
       'p:a',
       'urn:p',
       ['||x=1 CDATA true'],
       ['p=urn:p'],
     ]);
-    expect(shown(events.createStartElement('q', 'urn:q', 'b'))).toEqual([
+    expect(summary(eventFactory.createStartElement('q', 'urn:q', 'b'))).toEqual([
       EventType.START_ELEMENT,
       'q:b',
       'urn:q',
       [],
       [],
     ]);
-    expect(shown(events.createEndElement(name, [namespace]))).toEqual([EventType.END_ELEMENT, 'p:a', 'urn:p', ['p']]);
-    expect(shown(events.createEndElement('q', 'urn:q', 'b'))).toEqual([EventType.END_ELEMENT, 'q:b', 'urn:q', []]);
+    expect(summary(eventFactory.createEndElement(name, [namespace]))).toEqual([
+      EventType.END_ELEMENT,
+      'p:a',
+      'urn:p',
+      ['p'],
+    ]);
+    expect(summary(eventFactory.createEndElement('q', 'urn:q', 'b'))).toEqual([
+      EventType.END_ELEMENT,
+      'q:b',
+      'urn:q',
+      [],
+    ]);
+  });
+
+  it('refuses null for the attributes or namespaces of a tag', () => {
+    const none = null as unknown as undefined;
+    const name = new QName('', 'a', '');
+    expect(() => eventFactory.createStartElement(name, none)).toThrow(TypeError);
+    expect(() => eventFactory.createStartElement(name, [], none)).toThrow(TypeError);
+    expect(() => eventFactory.createEndElement(name, none)).toThrow(TypeError);
   });
 
   it('makes attributes by local name, by name, or by prefix, namespace URI and local name, and namespaces', () => {
-    const byQName = events.createAttribute(new QName('urn:p', 'x', 'p'), '2');
-    const byStrings = events.createAttribute('q', 'urn:q', 'y', '3');
+    const byQName = eventFactory.createAttribute(new QName('urn:p', 'x', 'p'), '2');
+    const byStrings = eventFactory.createAttribute('q', 'urn:q', 'y', '3');
     expect([
       byQName.toString(),
       byQName.namespaceURI,
@@ -67,7 +85,7 @@ describe('XMLEventFactory (StAX XMLEventFactory)', () => {
       byStrings.toString(),
       byStrings.namespaceURI,
     ]).toEqual(['p:x', 'urn:p', '2', 'q:y', 'urn:q']);
-    expect([events.createNamespace('urn:d'), events.createNamespace('p', 'urn:p')]).toEqual([
+    expect([eventFactory.createNamespace('urn:d'), eventFactory.createNamespace('p', 'urn:p')]).toEqual([
       { prefix: '', namespaceURI: 'urn:d' },
       { prefix: 'p', namespaceURI: 'urn:p' },
     ]);
@@ -75,16 +93,16 @@ describe('XMLEventFactory (StAX XMLEventFactory)', () => {
 
   it('makes the document, character data, comments, processing instructions and entity references', () => {
     expect([
-      shown(events.createStartDocument('UTF-8', '1.1', true)),
-      shown(events.createStartDocument()),
-      shown(events.createEndDocument()),
-      shown(events.createCharacters('t')),
-      shown(events.createCData('c')),
-      shown(events.createIgnorableSpace(' ')),
-      shown(events.createComment('n')),
-      shown(events.createProcessingInstruction('pi', 'd')),
-      shown(events.createEntityReference('e', 'x')),
-      shown(events.createEntityReference('f')),
+      summary(eventFactory.createStartDocument('UTF-8', '1.1', true)),
+      summary(eventFactory.createStartDocument()),
+      summary(eventFactory.createEndDocument()),
+      summary(eventFactory.createCharacters('t')),
+      summary(eventFactory.createCData('c')),
+      summary(eventFactory.createIgnorableSpace(' ')),
+      summary(eventFactory.createComment('n')),
+      summary(eventFactory.createProcessingInstruction('pi', 'd')),
+      summary(eventFactory.createEntityReference('e', 'x')),
+      summary(eventFactory.createEntityReference('f')),
     ]).toEqual([
       [EventType.START_DOCUMENT, '1.1', 'UTF-8', true],
       [EventType.START_DOCUMENT, undefined, undefined, undefined],
@@ -99,7 +117,7 @@ describe('XMLEventFactory (StAX XMLEventFactory)', () => {
     ]);
   });
 
-  it('places its events where setLocation says, or nowhere in particular', () => {
+  it('gives its events the location set by setLocation, or line 0, column 0', () => {
     const factory = new XMLEventFactory();
     expect(factory.createComment('a').location).toEqual({ line: 0, column: 0, offset: 0 });
     factory.setLocation({ line: 3, column: 2, offset: 10, systemId: 'file:///a.xml' });
@@ -112,11 +130,11 @@ describe('XMLEventFactory (StAX XMLEventFactory)', () => {
     const read = [...new XMLInputFactory().createEventReader('<a/>')].find(
       (event) => event.type === EventType.START_ELEMENT
     );
-    const made = events.createStartElement('', '', 'a');
+    const made = eventFactory.createStartElement('', '', 'a');
     expect(Object.getPrototypeOf(made)).toBe(Object.getPrototypeOf(read));
     expect([
       made.attribute('x'),
-      events.createStartElement('', '', 'b', [events.createAttribute('x', '1')]).attribute('x')?.value,
+      eventFactory.createStartElement('', '', 'b', [eventFactory.createAttribute('x', '1')]).attribute('x')?.value,
     ]).toEqual([undefined, '1']);
   });
 });

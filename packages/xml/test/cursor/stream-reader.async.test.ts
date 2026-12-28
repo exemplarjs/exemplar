@@ -6,7 +6,7 @@ import { type AsyncStreamReader, EventType, type InputOptions, type Source, XMLE
 const encoder = new TextEncoder();
 
 /** Reads an asynchronous cursor to its end, awaiting input; returns each event as type and name or text, and NEED for each wait. */
-async function drive(reader: AsyncStreamReader): Promise<string[]> {
+async function readEvents(reader: AsyncStreamReader): Promise<string[]> {
   const out: string[] = [];
   try {
     for (let e = reader.next(); e !== EventType.END_DOCUMENT; e = reader.next()) {
@@ -35,7 +35,7 @@ describe('the asynchronous cursor (Aalto’s non-blocking reader)', () => {
   it('starts at NEED_INPUT and reports START_DOCUMENT from next()', async () => {
     const reader = asyncReader('<a/>');
     expect([reader.eventType(), reader.hasNext()]).toEqual([EventType.NEED_INPUT, true]);
-    expect(await drive(reader)).toEqual(['7 ', '1 a', '2 a']);
+    expect(await readEvents(reader)).toEqual(['7 ', '1 a', '2 a']);
   });
 
   it('returns NEED_INPUT until a fed chunk completes the XML declaration', () => {
@@ -150,7 +150,7 @@ describe('the asynchronous cursor (Aalto’s non-blocking reader)', () => {
       seen.push(r.eventType());
       return r.eventType() !== EventType.COMMENT;
     });
-    const events = await drive(reader);
+    const events = await readEvents(reader);
     expect(events.filter((e) => e !== 'NEED')).toEqual(['7 ', '1 a', '1 b', '2 b', '2 a']);
     expect(seen).not.toContain(EventType.NEED_INPUT);
     expect(seen).not.toContain(EventType.END_DOCUMENT);
@@ -166,21 +166,21 @@ describe('the asynchronous cursor (Aalto’s non-blocking reader)', () => {
         expected = `error ${(error as XMLError).code} ${(error as XMLError).line}:${(error as XMLError).column}`;
       }
       const bytes = encoder.encode(xml);
-      const events = await drive(asyncReader(bytes));
+      const events = await readEvents(asyncReader(bytes));
       expect(events.at(-1)).toBe(expected);
     }
   });
 });
 
 /** A stream of the document's bytes, a few at a time, so that most tokens cross a chunk boundary. */
-async function* trickle(xml: string, size = 3): AsyncGenerator<Uint8Array> {
+async function* chunked(xml: string, size = 3): AsyncGenerator<Uint8Array> {
   const bytes = encoder.encode(xml);
   for (let i = 0; i < bytes.length; i += size) yield bytes.subarray(i, i + size);
 }
 
 describe('pending input', () => {
   it('throws, rather than return NEED_INPUT for ever, when next() is called again without fill()', () => {
-    const reader = asyncReader(trickle('<a/>'));
+    const reader = asyncReader(chunked('<a/>'));
     expect(reader.next()).toBe(EventType.NEED_INPUT);
     expect(() => reader.next()).toThrow(
       'The reader needs more input: await fill(), or feed it, before calling next() again'
@@ -222,8 +222,8 @@ describe('pending input', () => {
   });
 
   it('reads through a document a few bytes at a time with fill() between', async () => {
-    const reader = asyncReader(trickle('<a>xy<b/></a>'));
-    expect(await drive(reader)).toEqual(expect.arrayContaining(['1 a', '1 b', '2 b', '2 a']));
+    const reader = asyncReader(chunked('<a>xy<b/></a>'));
+    expect(await readEvents(reader)).toEqual(expect.arrayContaining(['1 a', '1 b', '2 b', '2 a']));
   });
 });
 
@@ -233,7 +233,7 @@ describe('nextTagAsync and elementTextAsync', () => {
   it('read across chunk boundaries what nextTag and elementText read from a whole document', async () => {
     const whole = new XMLInputFactory().createStreamReader(XML);
     const expected = [whole.nextTag(), whole.name(), whole.nextTag(), whole.name(), whole.elementText()];
-    const reader = asyncReader(trickle(XML));
+    const reader = asyncReader(chunked(XML));
     const read = [
       await reader.nextTagAsync(),
       reader.name(),
@@ -252,10 +252,10 @@ describe('nextTagAsync and elementTextAsync', () => {
   });
 
   it('fail as nextTag and elementText do on content they cannot skip or keep', async () => {
-    const text = asyncReader(trickle('<a>x<b/></a>'));
+    const text = asyncReader(chunked('<a>x<b/></a>'));
     await text.nextTagAsync();
     await expect(text.nextTagAsync()).rejects.toThrow('Expected a start or end tag');
-    const child = asyncReader(trickle('<a>x<b/></a>'));
+    const child = asyncReader(chunked('<a>x<b/></a>'));
     await child.nextTagAsync();
     await expect(child.elementTextAsync()).rejects.toThrow('elementTextAsync() found a child element');
     const notStart = asyncReader('<a/>');
@@ -263,12 +263,12 @@ describe('nextTagAsync and elementTextAsync', () => {
   });
 
   it('are what nextTag and elementText name when input is pending in an asynchronous reader', async () => {
-    const tag = asyncReader(trickle('<a> <b/></a>'));
+    const tag = asyncReader(chunked('<a> <b/></a>'));
     await tag.nextTagAsync();
     expect(() => tag.nextTag()).toThrow(
       'nextTag() cannot wait for input; use nextTagAsync() with an asynchronous reader'
     );
-    const text = asyncReader(trickle('<a>some text</a>'));
+    const text = asyncReader(chunked('<a>some text</a>'));
     await text.nextTagAsync();
     expect(() => text.elementText()).toThrow(
       'elementText() cannot wait for input; use elementTextAsync() with an asynchronous reader'
@@ -278,7 +278,7 @@ describe('nextTagAsync and elementTextAsync', () => {
 
 describe('skipElementAsync', () => {
   it('skips an element across chunk boundaries, stopping at its end tag', async () => {
-    const reader = asyncReader(trickle('<a><b>x<c><b/></c></b><e/></a>'));
+    const reader = asyncReader(chunked('<a><b>x<c><b/></c></b><e/></a>'));
     await reader.nextTagAsync();
     await reader.nextTagAsync();
     await reader.skipElementAsync();
@@ -288,9 +288,9 @@ describe('skipElementAsync', () => {
 
   it('needs a START_ELEMENT, and skipElement throws when input is pending', async () => {
     await expect(asyncReader('<a/>').skipElementAsync()).rejects.toThrow('skipElementAsync() needs a START_ELEMENT');
-    const waiting = asyncReader(trickle('<a>some text</a>'));
-    await waiting.nextTagAsync();
-    expect(() => waiting.skipElement()).toThrow(
+    const pending = asyncReader(chunked('<a>some text</a>'));
+    await pending.nextTagAsync();
+    expect(() => pending.skipElement()).toThrow(
       'skipElement() cannot wait for input; use skipElementAsync() with an asynchronous reader'
     );
   });
@@ -298,7 +298,7 @@ describe('skipElementAsync', () => {
 
 describe('forEachEvent', () => {
   it('calls back for every event, START_DOCUMENT to END_DOCUMENT, awaiting input between', async () => {
-    const reader = asyncReader(trickle('<a x="1">t<b/></a>'));
+    const reader = asyncReader(chunked('<a x="1">t<b/></a>'));
     const seen: string[] = [];
     await reader.forEachEvent((type, r) => {
       seen.push(type === EventType.START_ELEMENT ? `${type} ${r.name()} ${r.attributeCount()}` : String(type));
@@ -308,7 +308,7 @@ describe('forEachEvent', () => {
   });
 
   it('goes on from the current event, and stops with what the callback throws', async () => {
-    const reader = asyncReader(trickle('<a><b/><c/></a>'));
+    const reader = asyncReader(chunked('<a><b/><c/></a>'));
     await reader.nextTagAsync();
     const names: string[] = [];
     const stop = new Error('stop');
@@ -323,26 +323,26 @@ describe('forEachEvent', () => {
   });
 
   it('rejects with the error that ends the document', async () => {
-    const reader = asyncReader(trickle('<a></b>'));
+    const reader = asyncReader(chunked('<a></b>'));
     await expect(reader.forEachEvent(() => undefined)).rejects.toMatchObject({ code: 'WF_END_TAG_MISMATCH' });
   });
 });
 
 describe('resolvers in the asynchronous cursor', () => {
-  const ENTITY = '<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]>';
+  const DOCTYPE = '<!DOCTYPE a [<!ENTITY x SYSTEM "x.xml">]>';
 
   /** Options whose resolver answers every request with what `answer` gives. */
-  const resolving = (answer: () => unknown): InputOptions => ({
+  const withResolver = (answer: () => unknown): InputOptions => ({
     accessExternalDTD: 'all',
     accessExternalEntities: 'all',
     entityResolver: { resolveEntity: answer as never },
   });
 
   it('awaits a promise, then expands what it gives', async () => {
-    const options = resolving(() => Promise.resolve({ text: '<b/>' }));
-    expect(await drive(asyncReader(`${ENTITY}<a>&x;&x;</a>`, options))).toEqual([
+    const options = withResolver(() => Promise.resolve({ text: '<b/>' }));
+    expect(await readEvents(asyncReader(`${DOCTYPE}<a>&x;&x;</a>`, options))).toEqual([
       '7 ',
-      `11 ${ENTITY}`,
+      `11 ${DOCTYPE}`,
       '1 a',
       'NEED',
       '1 b',
@@ -354,8 +354,8 @@ describe('resolvers in the asynchronous cursor', () => {
   });
 
   it('uses a resolver that answers at once without returning NEED_INPUT', async () => {
-    const options = resolving(() => ({ text: '<b/>' }));
-    expect(await drive(asyncReader(`${ENTITY}<a>&x;</a>`, options))).not.toContain('NEED');
+    const options = withResolver(() => ({ text: '<b/>' }));
+    expect(await readEvents(asyncReader(`${DOCTYPE}<a>&x;</a>`, options))).not.toContain('NEED');
   });
 
   it('reads a stream a resolver answers with in full', async () => {
@@ -367,10 +367,10 @@ describe('resolvers in the asynchronous cursor', () => {
           controller.close();
         },
       });
-    const options = resolving(() => ({ stream: stream() }));
-    expect(await drive(asyncReader(`${ENTITY}<a>&x;</a>`, options))).toEqual([
+    const options = withResolver(() => ({ stream: stream() }));
+    expect(await readEvents(asyncReader(`${DOCTYPE}<a>&x;</a>`, options))).toEqual([
       '7 ',
-      `11 ${ENTITY}`,
+      `11 ${DOCTYPE}`,
       '1 a',
       'NEED',
       '1 b',
@@ -381,27 +381,27 @@ describe('resolvers in the asynchronous cursor', () => {
   });
 
   it('reports a skipped entity when the promise gives nothing, inside an internal entity too', async () => {
-    const options = resolving(() => Promise.resolve(undefined));
+    const options = withResolver(() => Promise.resolve(undefined));
     const xml = '<!DOCTYPE a [<!ENTITY i "[&x;]"><!ENTITY x SYSTEM "x.xml">]><a>&i;</a>';
-    const events = await drive(asyncReader(xml, options));
+    const events = await readEvents(asyncReader(xml, options));
     expect(events.slice(2)).toEqual(['1 a', '4 [', 'NEED', '9 x', '4 ]', '2 a']);
   });
 
   it('throws what a rejected promise failed with, at the reference', async () => {
-    const options = resolving(() => Promise.reject(new RangeError('refused')));
-    const inContent = await drive(asyncReader(`${ENTITY}<a>&x;</a>`, options));
-    const inDtd = await drive(asyncReader('<!DOCTYPE a SYSTEM "a.dtd"><a/>', options));
+    const options = withResolver(() => Promise.reject(new RangeError('refused')));
+    const inContent = await readEvents(asyncReader(`${DOCTYPE}<a>&x;</a>`, options));
+    const inDtd = await readEvents(asyncReader('<!DOCTYPE a SYSTEM "a.dtd"><a/>', options));
     expect([inContent.at(-1), inDtd.at(-1)]).toEqual(['thrown RangeError: refused', 'thrown RangeError: refused']);
   });
 
   it('reads the DTD again after each answer, reporting its recoverable errors once', async () => {
     const errors: string[] = [];
     const options: InputOptions = {
-      ...resolving(() => Promise.resolve({ text: '<!ELEMENT a ANY>' })),
+      ...withResolver(() => Promise.resolve({ text: '<!ELEMENT a ANY>' })),
       errorHandler: { error: (e) => errors.push(e.code) },
     };
     const xml = '<!DOCTYPE a SYSTEM "a.dtd" [<!ENTITY % p SYSTEM "p.ent">%undeclared;%p;]><a/>';
-    const events = await drive(asyncReader(xml, options));
+    const events = await readEvents(asyncReader(xml, options));
     expect(events.filter((e) => e === 'NEED')).toHaveLength(2);
     expect(errors).toEqual(['VC_ENTITY_DECLARED']);
   });
@@ -409,22 +409,22 @@ describe('resolvers in the asynchronous cursor', () => {
   it('reads the DTD again after each answer, reporting its warnings once', async () => {
     const warnings: string[] = [];
     const options: InputOptions = {
-      ...resolving(() => Promise.resolve({ text: '<!ELEMENT a ANY>' })),
+      ...withResolver(() => Promise.resolve({ text: '<!ELEMENT a ANY>' })),
       errorHandler: { warning: (e) => warnings.push(e.code) },
     };
     const xml = '<!DOCTYPE a SYSTEM "a.dtd" [<!ENTITY e "1"><!ENTITY e "2"><!ENTITY % p SYSTEM "p.ent">%p;]><a/>';
-    await drive(asyncReader(xml, options));
+    await readEvents(asyncReader(xml, options));
     expect(warnings).toEqual(['DTD_DUPLICATE_ENTITY']);
   });
 
   it('reports the held-back recoverable errors before a fatal error in the DTD', async () => {
-    const heard: string[] = [];
+    const calls: string[] = [];
     const options: InputOptions = {
-      ...resolving(() => Promise.resolve({ text: '<!ELEMENT a ANY><!BAD>' })),
-      errorHandler: { error: (e) => heard.push(`error ${e.code}`), fatalError: (e) => heard.push(`fatal ${e.code}`) },
+      ...withResolver(() => Promise.resolve({ text: '<!ELEMENT a ANY><!BAD>' })),
+      errorHandler: { error: (e) => calls.push(`error ${e.code}`), fatalError: (e) => calls.push(`fatal ${e.code}`) },
     };
-    const result = await drive(asyncReader('<!DOCTYPE a SYSTEM "a.dtd" [%u;]><a/>', options));
-    expect(heard).toEqual(['error VC_ENTITY_DECLARED', 'fatal WF_DECLARATION']);
+    const result = await readEvents(asyncReader('<!DOCTYPE a SYSTEM "a.dtd" [%u;]><a/>', options));
+    expect(calls).toEqual(['error VC_ENTITY_DECLARED', 'fatal WF_DECLARATION']);
     expect(result.at(-1)).toMatch(/^error WF_DECLARATION/);
   });
 });

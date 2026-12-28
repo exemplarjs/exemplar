@@ -1,4 +1,4 @@
-import { namesEveryWay, readEveryWay } from '@test/helpers/agreement';
+import { namesAllModes, readAllModes } from '@test/helpers/agreement';
 import { describe, expect, it } from 'vitest';
 
 const XML = 'http://www.w3.org/XML/1998/namespace';
@@ -184,20 +184,20 @@ describe('SAX agrees with the cursor on namespaces (Namespaces in XML 1.0)', () 
       ['+p=u', '{u}a', '+p=', 'b', '/b', '-p', '/{u}a', '-p'],
     ],
   ])('%s', (_title, xml, names) => {
-    expect(namesEveryWay(xml)).toEqual(names);
+    expect(namesAllModes(xml)).toEqual(names);
   });
 
   it('reads 3,000 nested elements that each declare a prefix', () => {
     const depth = 3000;
     const open = Array.from({ length: depth }, (_, i) => `<p${i}:e xmlns:p${i}="urn:${i}">`).join('');
     const close = Array.from({ length: depth }, (_, i) => `</p${depth - 1 - i}:e>`).join('');
-    const names = namesEveryWay(open + close, { limits: { elementDepth: depth } });
+    const names = namesAllModes(open + close, { limits: { elementDepth: depth } });
     expect(names).toHaveLength(depth * 4);
     expect(names.slice(-2)).toEqual(['/{urn:0}e', '-p0']);
   });
 
   it('writes the canonical form with qualified names', async () => {
-    expect(await readEveryWay('<p:a xmlns:p="urn:p" p:x="1"><p:b/></p:a>')).toBe('<p:a p:x="1"><p:b></p:b></p:a>');
+    expect(await readAllModes('<p:a xmlns:p="urn:p" p:x="1"><p:b/></p:a>')).toBe('<p:a p:x="1"><p:b></p:b></p:a>');
   });
 });
 
@@ -218,6 +218,6 @@ describe('SAX agrees with the cursor without namespace processing', () => {
       '<r><?a:b d?>x</r>',
     ],
   ])('reads %s', async (_title, xml, expected) => {
-    expect(await readEveryWay(xml, { namespaceAware: false })).toBe(expected);
+    expect(await readAllModes(xml, { namespaceAware: false })).toBe(expected);
   });
 });

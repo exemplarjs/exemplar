@@ -1,6 +1,7 @@
+import * as EventCode from '@/cursor/event-codes';
 import { EventType } from '@/cursor/event-type';
 import type { Location } from '@/errors/xml-error';
-import { NO_LOCATION } from '@/util/structure';
+import { NO_LOCATION } from '@/util/structure-check';
 import {
   Attribute,
   type CharactersEvent,
@@ -20,20 +21,6 @@ import {
   type StartElementEvent,
   type XMLEvent,
 } from './events.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  END_DOCUMENT,
-  ENTITY_REFERENCE,
-  CDATA,
-} = EventType;
 
 /**
  * Makes event objects, as StAX's `XMLEventFactory` does, the same as those an event reader gives.
@@ -62,12 +49,12 @@ export class XMLEventFactory {
   /** The start of a document, with what its XML declaration would say. */
   createStartDocument(encoding?: string, version?: string, standalone?: boolean): StartDocumentEvent {
     const details = { version, encoding, standalone };
-    return this.#event(START_DOCUMENT, undefined, '', details) as StartDocumentEvent;
+    return this.#event(EventCode.START_DOCUMENT, undefined, '', details) as StartDocumentEvent;
   }
 
   /** The end of a document. */
   createEndDocument(): EndDocumentEvent {
-    return this.#event(END_DOCUMENT, undefined, '') as EndDocumentEvent;
+    return this.#event(EventCode.END_DOCUMENT, undefined, '') as EndDocumentEvent;
   }
 
   /** A start tag, by name or by prefix, namespace URI and local name, with its attributes and the namespaces it declares. */
@@ -90,18 +77,12 @@ export class XMLEventFactory {
     fourth?: Iterable<Attribute>,
     fifth?: Iterable<Namespace>
   ): StartElementEvent {
-    const byName = typeof first !== 'string';
-    const name = byName ? first : new QName(second as string, third as string, first);
-    const attributes = (byName ? second : fourth) as Iterable<Attribute> | undefined;
-    const namespaces = (byName ? third : fifth) as Iterable<Namespace> | undefined;
-    return this.#event(
-      START_ELEMENT,
-      name,
-      '',
-      undefined,
-      attributes === undefined ? NO_ATTRIBUTES : [...attributes],
-      namespaces === undefined ? NO_NAMESPACES : [...namespaces]
-    ) as StartElementEvent;
+    const type = EventCode.START_ELEMENT;
+    const tag =
+      typeof first === 'string'
+        ? this.#tagEvent(type, new QName(second as string, third as string, first), fourth, fifth)
+        : this.#tagEvent(type, first, second as Iterable<Attribute>, third as Iterable<Namespace>);
+    return tag as StartElementEvent;
   }
 
   /** An end tag, by name or by prefix, namespace URI and local name, with the namespaces going out of scope. */
@@ -118,17 +99,12 @@ export class XMLEventFactory {
     third?: string,
     fourth?: Iterable<Namespace>
   ): EndElementEvent {
-    const byName = typeof first !== 'string';
-    const name = byName ? first : new QName(second as string, third as string, first);
-    const namespaces = (byName ? second : fourth) as Iterable<Namespace> | undefined;
-    return this.#event(
-      END_ELEMENT,
-      name,
-      '',
-      undefined,
-      NO_ATTRIBUTES,
-      namespaces === undefined ? NO_NAMESPACES : [...namespaces]
-    ) as EndElementEvent;
+    const type = EventCode.END_ELEMENT;
+    const tag =
+      typeof first === 'string'
+        ? this.#tagEvent(type, new QName(second as string, third as string, first), undefined, fourth)
+        : this.#tagEvent(type, first, undefined, second as Iterable<Namespace>);
+    return tag as EndElementEvent;
   }
 
   /** An attribute, by local name, by name, or by prefix, namespace URI and local name; of type CDATA, and specified. */
@@ -151,32 +127,44 @@ export class XMLEventFactory {
 
   /** Text. */
   createCharacters(text: string): CharactersEvent {
-    return this.#event(CHARACTERS, undefined, text) as CharactersEvent;
+    return this.#event(EventCode.CHARACTERS, undefined, text) as CharactersEvent;
   }
 
   /** A CDATA section. */
   createCData(text: string): CharactersEvent {
-    return this.#event(CDATA, undefined, text) as CharactersEvent;
+    return this.#event(EventCode.CDATA, undefined, text) as CharactersEvent;
   }
 
   /** Whitespace in element content, which only a validator can tell apart from text. */
   createIgnorableSpace(text: string): CharactersEvent {
-    return this.#event(SPACE, undefined, text) as CharactersEvent;
+    return this.#event(EventCode.SPACE, undefined, text) as CharactersEvent;
   }
 
   /** A comment. */
   createComment(text: string): CommentEvent {
-    return this.#event(COMMENT, undefined, text) as CommentEvent;
+    return this.#event(EventCode.COMMENT, undefined, text) as CommentEvent;
   }
 
   /** A processing instruction. */
   createProcessingInstruction(target: string, data: string): ProcessingInstructionEvent {
-    return this.#event(PROCESSING_INSTRUCTION, target, data) as ProcessingInstructionEvent;
+    return this.#event(EventCode.PROCESSING_INSTRUCTION, target, data) as ProcessingInstructionEvent;
   }
 
   /** A reference to an entity that is not expanded; `text` is its replacement text, when known. */
   createEntityReference(name: string, text = ''): EntityReferenceEvent {
-    return this.#event(ENTITY_REFERENCE, name, text) as EntityReferenceEvent;
+    return this.#event(EventCode.ENTITY_REFERENCE, name, text) as EntityReferenceEvent;
+  }
+
+  /** A start or end tag, with copies of the lists it is given. */
+  #tagEvent(
+    type: EventType,
+    name: QName,
+    attributes?: Iterable<Attribute>,
+    namespaces?: Iterable<Namespace>
+  ): XMLEvent {
+    const attributeList = attributes === undefined ? NO_ATTRIBUTES : [...attributes];
+    const namespaceList = namespaces === undefined ? NO_NAMESPACES : [...namespaces];
+    return this.#event(type, name, '', undefined, attributeList, namespaceList);
   }
 
   /** An event, where `setLocation` last put them. */

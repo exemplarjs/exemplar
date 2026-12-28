@@ -2,7 +2,7 @@ import * as events from '@exemplarjs/xml';
 import {
   cursorOf,
   type EntityListener,
-  LISTEN_ENTITIES,
+  SET_ENTITY_LISTENER,
   resolveTargetURI,
   type StreamReader,
 } from '@exemplarjs/xml/internal';
@@ -46,7 +46,7 @@ export class CursorLoader implements EntityListener {
     this.reader = reader;
     this.#builder = builder;
     this.#keepsSpace = keepsSpace;
-    cursorOf(reader)[LISTEN_ENTITIES](this);
+    cursorOf(reader)[SET_ENTITY_LISTENER](this);
   }
 
   /** Adds what one event reports; returns true at the end of the document. */
@@ -158,7 +158,7 @@ export class CursorLoader implements EntityListener {
   }
 
   /** Declares bindings on the element just added, as an element built on its own inherits them from its ancestors. */
-  inherit(bindings: ReadonlyMap<string, string>): void {
+  inheritNamespaces(bindings: ReadonlyMap<string, string>): void {
     for (const [prefix, uri] of bindings) this.#builder.namespace(prefix, uri);
   }
 

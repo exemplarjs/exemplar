@@ -1,6 +1,6 @@
 import { escapeAndResolveURI, XML_NAMESPACE } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { checkName, checkQualifiedName, fail, orNull } from '@/names';
-import { NodeType } from '@/node-type';
 import { Attr } from './attr.ts';
 import type { Document } from './document.ts';
 import { NamedNodeMap, type NodeList } from './lists.ts';
@@ -10,7 +10,6 @@ import { type Node, NodeFlag } from './node.ts';
 import { NO_TYPE, type TypeInfo } from './type-info.ts';
 
 // Module-level constants, so V8 can inline them.
-const { ELEMENT_NODE, ENTITY_REFERENCE_NODE } = NodeType;
 const { ATTRIBUTE_MAP } = NodeFlag;
 
 /** The attribute maps of elements that have one in use, kept beside them. */
@@ -58,7 +57,7 @@ export class Element extends NamedNode {
   }
 
   get nodeType(): number {
-    return ELEMENT_NODE;
+    return NodeCode.ELEMENT_NODE;
   }
 
   get tagName(): string {
@@ -267,7 +266,7 @@ function elementBase(element: Element): string | null {
     // An external entity's top elements carry its URI themselves.
     const entity = entityBases.get(current);
     const above = baseParent(current);
-    if (entity !== undefined || above?.nodeType !== ELEMENT_NODE) {
+    if (entity !== undefined || above?.nodeType !== NodeCode.ELEMENT_NODE) {
       inherited = entity ?? above?.baseURI ?? null;
       break;
     }
@@ -285,7 +284,7 @@ function xmlBase(element: Element): string {
 /** The node an element inherits its base URI from: its parent or document, past the entity references that pass it on. */
 function baseParent(element: Element): Node | null {
   let above = element._parent ?? element._owner;
-  while (above?.nodeType === ENTITY_REFERENCE_NODE && above._parent !== null) above = above._parent;
+  while (above?.nodeType === NodeCode.ENTITY_REFERENCE_NODE && above._parent !== null) above = above._parent;
   return above;
 }
 

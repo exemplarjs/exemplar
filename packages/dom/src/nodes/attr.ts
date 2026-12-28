@@ -1,5 +1,5 @@
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { fail } from '@/names';
-import { NodeType } from '@/node-type';
 import type { Document } from './document.ts';
 import type { Element } from './element.ts';
 import { NamedNode } from './named-node.ts';
@@ -8,7 +8,6 @@ import { Text } from './text.ts';
 import { NO_TYPE, type TypeInfo } from './type-info.ts';
 
 // Module-level constants, so V8 can inline them.
-const { ATTRIBUTE_NODE } = NodeType;
 const { SPECIFIED, ID, CHILD_LIST } = NodeFlag;
 
 /**
@@ -48,7 +47,7 @@ export class Attr extends NamedNode {
   }
 
   get nodeType(): number {
-    return ATTRIBUTE_NODE;
+    return NodeCode.ATTRIBUTE_NODE;
   }
 
   get name(): string {

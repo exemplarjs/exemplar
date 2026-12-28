@@ -1,15 +1,12 @@
-import { NodeType } from '@/node-type';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { CharacterData } from './character-data.ts';
 import type { Document } from './document.ts';
 import type { Node } from './node.ts';
 
-// Module-level constants, so V8 can inline them.
-const { COMMENT_NODE } = NodeType;
-
 /** A comment. */
 export class Comment extends CharacterData {
   get nodeType(): number {
-    return COMMENT_NODE;
+    return NodeCode.COMMENT_NODE;
   }
 
   get nodeName(): string {

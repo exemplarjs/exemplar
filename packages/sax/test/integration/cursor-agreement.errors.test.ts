@@ -1,4 +1,4 @@
-import { errorEveryWay } from '@test/helpers/agreement';
+import { errorAllModes } from '@test/helpers/agreement';
 import { describe, expect, it } from 'vitest';
 import { utf16 } from '@exemplarjs/test-support';
 import type { InputOptions } from '@exemplarjs/xml';
@@ -53,17 +53,17 @@ describe('SAX and the cursor reject the same malformed prolog (§2.1, §2.8)', (
     ['<!ATTENTION> in the prolog', '<!ATTENTION><r/>', 'WF_MARKUP at 1:1'],
     ['<!X at the end', '<!X', 'WF_MARKUP at 1:1'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await errorEveryWay(xml)).toBe(expected);
+    expect(await errorAllModes(xml)).toBe(expected);
   });
 
   it('rejects a second byte order mark, which is character data before the root', async () => {
     expect(
-      await errorEveryWay({ xml: new Uint8Array([0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x3c, 0x50, 0x2f, 0x3e]) })
+      await errorAllModes({ xml: new Uint8Array([0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf, 0x3c, 0x50, 0x2f, 0x3e]) })
     ).toBe('WF_CONTENT_OUTSIDE_ROOT at 1:1');
   });
 
   it('rejects a byte order mark after a space, which is character data', async () => {
-    expect(await errorEveryWay({ xml: new Uint8Array([0x20, 0xef, 0xbb, 0xbf, 0x3c, 0x50, 0x2f, 0x3e]) })).toBe(
+    expect(await errorAllModes({ xml: new Uint8Array([0x20, 0xef, 0xbb, 0xbf, 0x3c, 0x50, 0x2f, 0x3e]) })).toBe(
       'WF_CONTENT_OUTSIDE_ROOT at 1:1'
     );
   });
@@ -91,11 +91,11 @@ describe('SAX and the cursor reject the same malformed DOCTYPE (§2.8, §2.5)', 
       'WF_PE_IN_INTERNAL_SUBSET at 1:42',
     ],
   ])('%s', async (_title, xml, expected) => {
-    expect(await errorEveryWay(xml)).toBe(expected);
+    expect(await errorAllModes(xml)).toBe(expected);
   });
 
   it('rejects a DOCTYPE when DOCTYPEs are disallowed', async () => {
-    expect(await errorEveryWay('<!DOCTYPE a><a/>', { disallowDoctype: true })).toBe('DOCTYPE_DISALLOWED at 1:1');
+    expect(await errorAllModes('<!DOCTYPE a><a/>', { disallowDoctype: true })).toBe('DOCTYPE_DISALLOWED at 1:1');
   });
 });
 
@@ -140,7 +140,7 @@ describe('SAX and the cursor reject the same malformed elements (§3.1)', () => 
       { limits: { elementDepth: 2 } },
     ],
   ])('%s', async (_title, xml, expected, options) => {
-    expect(await errorEveryWay(xml, options)).toBe(expected);
+    expect(await errorAllModes(xml, options)).toBe(expected);
   });
 });
 
@@ -195,19 +195,19 @@ describe('SAX and the cursor reject the same malformed attributes (§3.1, §3.3.
     ],
     ['a name longer than the limit', '<abcdef/>', 'LIMIT_NAME_LENGTH at 1:2', { limits: { nameLength: 3 } }],
   ])('%s', async (_title, xml, expected, options) => {
-    expect(await errorEveryWay(xml, options)).toBe(expected);
+    expect(await errorAllModes(xml, options)).toBe(expected);
   });
 
   it('finds two attributes of one expanded name among many (NSC: Attributes Unique)', async () => {
     const others = Array.from({ length: 20 }, (_, i) => `o${i}="${i}"`).join(' ');
-    const error = await errorEveryWay(`<r xmlns:a="u" xmlns:b="u" ${others} a:x="1" b:x="2"/>`);
+    const error = await errorAllModes(`<r xmlns:a="u" xmlns:b="u" ${others} a:x="1" b:x="2"/>`);
     expect(error).toMatch(/^NS_DUPLICATE_ATTRIBUTE /);
   });
 
   it.each([15, 16, 17, 32, 64, 256])('finds a repeated attribute in the last place of %i', async (n) => {
     const names = Array.from({ length: n - 1 }, (_, i) => `a${i}="${i}"`);
     const xml = `<r ${names.join(' ')} a0="again"/>`;
-    const error = await errorEveryWay(xml, { limits: { attributesPerElement: 300 } });
+    const error = await errorAllModes(xml, { limits: { attributesPerElement: 300 } });
     expect(error).toMatch(/^WF_DUPLICATE_ATTRIBUTE /);
   });
 });
@@ -283,7 +283,7 @@ describe('SAX and the cursor reject the same malformed text and references (§2.
       'WF_UNPARSED_ENTITY at 1:73',
     ],
   ])('%s', async (_title, xml, expected) => {
-    expect(await errorEveryWay(xml)).toBe(expected);
+    expect(await errorAllModes(xml)).toBe(expected);
   });
 
   it('stops a billion laughs at the expansion limit', async () => {
@@ -297,7 +297,7 @@ describe('SAX and the cursor reject the same malformed text and references (§2.
       const references = `&${from};`.repeat(10);
       levels.push(`<!ENTITY ${to} "${references}">`);
     }
-    const error = await errorEveryWay(`<!DOCTYPE l [${levels.join('')}]><l>&e;</l>`);
+    const error = await errorAllModes(`<!DOCTYPE l [${levels.join('')}]><l>&e;</l>`);
     expect(error).toMatch(/^LIMIT_ENTITY_EXPANSIONS /);
   });
 });
@@ -316,7 +316,7 @@ describe('SAX and the cursor reject the same malformed CDATA, comments and PIs (
     ['a PI target starting with a digit', '<?1bad?><r/>', 'WF_PI at 1:3'],
     ['a PI cut off by the end', '<root><?pi ', 'WF_UNEXPECTED_END at 1:11'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await errorEveryWay(xml)).toBe(expected);
+    expect(await errorAllModes(xml)).toBe(expected);
   });
 });
 
@@ -339,7 +339,7 @@ describe('SAX and the cursor reject the same characters XML does not allow (§2.
     ],
     ['a C1 control written in XML 1.1', '<?xml version="1.1"?><r>\u0080</r>', 'WF_INVALID_CHARACTER at 1:25'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await errorEveryWay(xml)).toBe(expected);
+    expect(await errorAllModes(xml)).toBe(expected);
   });
 });
 
@@ -386,13 +386,13 @@ describe('SAX and the cursor reject the same namespace errors (Namespaces in XML
     ['a colon in an entity name', '<!DOCTYPE r [<!ENTITY a:b "x">]><r/>', 'NS_COLON at 1:26'],
     ['a colon starting an entity reference', '<r>&:c;</r>', 'NS_COLON at 1:5'],
   ])('%s', async (_title, xml, expected) => {
-    expect(await errorEveryWay(xml)).toBe(expected);
+    expect(await errorAllModes(xml)).toBe(expected);
   });
 });
 
 describe('SAX and the cursor reject the same bytes (§4.3.3)', () => {
   it('rejects UTF-16 bytes that declare UTF-8', async () => {
-    expect(await errorEveryWay({ xml: utf16('<?xml version="1.0" encoding="UTF-8"?><a/>', true) })).toBe(
+    expect(await errorAllModes({ xml: utf16('<?xml version="1.0" encoding="UTF-8"?><a/>', true) })).toBe(
       'ENCODING_MISMATCH at 1:1'
     );
   });
@@ -401,18 +401,18 @@ describe('SAX and the cursor reject the same bytes (§4.3.3)', () => {
     ['a lone 0xC0', [0x3c, 0x61, 0x3e, 0xc0, 0x3c, 0x2f, 0x61, 0x3e]],
     ['a truncated three-byte sequence', [0x3c, 0x61, 0x3e, 0xe8, 0x3c, 0x2f, 0x61, 0x3e]],
   ])('rejects %s in UTF-8, without substituting U+FFFD', async (_title, bytes) => {
-    expect(await errorEveryWay({ xml: Uint8Array.from(bytes) })).toBe('ENCODING_INVALID_BYTES at 1:4');
+    expect(await errorAllModes({ xml: Uint8Array.from(bytes) })).toBe('ENCODING_INVALID_BYTES at 1:4');
   });
 
   it('rejects UTF-16 that loses its last byte', async () => {
-    expect(await errorEveryWay({ xml: utf16('<a/>', true).subarray(0, 9) })).toBe('ENCODING_INVALID_BYTES at 1:4');
+    expect(await errorAllModes({ xml: utf16('<a/>', true).subarray(0, 9) })).toBe('ENCODING_INVALID_BYTES at 1:4');
   });
 
   it('rejects a document of one 0xFF byte', async () => {
-    expect(await errorEveryWay({ xml: new Uint8Array([0xff]) })).toBe('ENCODING_INVALID_BYTES at 1:1');
+    expect(await errorAllModes({ xml: new Uint8Array([0xff]) })).toBe('ENCODING_INVALID_BYTES at 1:1');
   });
 
   it('rejects UTF-16 without a byte order mark or a declaration (§4.3.3)', async () => {
-    expect(await errorEveryWay({ xml: new Uint8Array([0x3c, 0x00, 0x3f, 0x00]) })).toBe('ENCODING_UNDECLARED at 1:1');
+    expect(await errorAllModes({ xml: new Uint8Array([0x3c, 0x00, 0x3f, 0x00]) })).toBe('ENCODING_UNDECLARED at 1:1');
   });
 });

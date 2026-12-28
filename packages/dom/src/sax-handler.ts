@@ -12,6 +12,7 @@ import {
   type SAXLocator,
   StructureCheck,
 } from '@exemplarjs/xml/internal';
+import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import {
   Attr,
   CDATASection,
@@ -23,11 +24,10 @@ import {
   Entity,
   NO_ATTRIBUTES,
   type Node,
-  NodeType,
   Notation,
   ProcessingInstruction,
   Text,
-} from './nodes/index.ts';
+} from '@/nodes';
 import {
   addDeclared,
   type ContentOptions,
@@ -37,9 +37,6 @@ import {
   sealDoctype,
   xmlnsAttribute,
 } from './tree-builder.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const { TEXT_NODE } = NodeType;
 
 /**
  * A SAX handler that builds a DOM tree from the events it is given, as
@@ -62,9 +59,9 @@ export class DOMBuildingHandler {
   readonly #implementation: DOMImplementation;
   readonly #options: ContentOptions;
   /** Where the events are, for the errors the checks throw. */
-  readonly #where = (): Location => locationOf(this.#locator);
-  #structure = new StructureCheck(this.#where);
-  #nameCheck = new NameCheck(this.#where);
+  readonly #locate = (): Location => locationOf(this.#locator);
+  #structure = new StructureCheck(this.#locate);
+  #nameCheck = new NameCheck(this.#locate);
   #locator: SAXLocator | undefined;
   #building: Document | undefined;
   #finished: Document | undefined;
@@ -106,7 +103,7 @@ export class DOMBuildingHandler {
     this.#building = document;
     this.#current = document;
     this.#finished = undefined;
-    this.#structure = new StructureCheck(this.#where);
+    this.#structure = new StructureCheck(this.#locate);
     this.#pendingPrefixes.length = 0;
     this.#pendingURIs.length = 0;
     this.#elementOnly.clear();
@@ -119,7 +116,7 @@ export class DOMBuildingHandler {
   endDocument(): void {
     this.#structure.endDocument();
     // A new check, as this one holds names sliced from the document just read.
-    this.#nameCheck = new NameCheck(this.#where);
+    this.#nameCheck = new NameCheck(this.#locate);
     const document = this.#started();
     document._changed();
     this.#finished = document;
@@ -168,7 +165,7 @@ export class DOMBuildingHandler {
 
   characters(text: string): void {
     if (this.#structure.depth === 0) {
-      this.#structure.outsideRoot(isAllWhitespace(text));
+      this.#structure.textOutsideRoot(isAllWhitespace(text));
       return;
     }
     if (this.#inCDATA && !this.#options.coalescing) this.#cdataText(text);
@@ -273,7 +270,7 @@ export class DOMBuildingHandler {
     const node = new Text(this.#started(), text);
     node._ignorable = kind === 'ignorable';
     const last = current._last;
-    if (last?.nodeType === TEXT_NODE) joinText(last as Text, node);
+    if (last?.nodeType === NodeCode.TEXT_NODE) joinText(last as Text, node);
     else current._append(node);
   }
 

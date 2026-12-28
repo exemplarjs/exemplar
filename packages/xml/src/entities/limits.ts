@@ -1,8 +1,8 @@
 import type { Limits } from '@/config/options';
 import { ErrorCode } from '@/errors/codes';
 
-/** A limit an expansion went over: the error's code and message. */
-export interface ExceededLimit {
+/** What an entity breaks, such as a limit it goes over: the fatal error's code and message. */
+export interface EntityProblem {
   readonly code: ErrorCode;
   readonly message: string;
 }
@@ -27,63 +27,57 @@ export class EntityCounter {
   }
 
   /** Records an expansion of an internal general entity of `size` characters; returns the limit it goes over. */
-  countGeneralExpansion(size: number): ExceededLimit | undefined {
-    return this.#countExpansion() ?? this.#checkEntitySize(size, false) ?? this.#addToTotal(size);
+  countGeneralExpansion(size: number): EntityProblem | undefined {
+    return this.countExpansion() ?? this.#checkEntitySize(size, false) ?? this.#addToTotal(size);
   }
 
   /** Records an expansion of an internal parameter entity; one inside a markup declaration doesn't count toward the total. */
-  countParameterExpansion(size: number, countsTowardTotal: boolean): ExceededLimit | undefined {
+  countParameterExpansion(size: number, countsTowardTotal: boolean): EntityProblem | undefined {
     return (
-      this.#countExpansion() ??
+      this.countExpansion() ??
       this.#checkEntitySize(size, true) ??
       (countsTowardTotal ? this.#addToTotal(size) : undefined)
     );
   }
 
-  /** Records an expansion of an external entity, which counts only as one; a general entity's text counts as it is read. */
-  countExternalExpansion(): ExceededLimit | undefined {
-    return this.#countExpansion();
-  }
-
   /** Records `size` more characters read from an external general entity, `lengthSoFar` of it in all; returns the limit it goes over. */
-  countExternalText(size: number, lengthSoFar: number): ExceededLimit | undefined {
+  countExternalText(size: number, lengthSoFar: number): EntityProblem | undefined {
     return this.#checkEntitySize(lengthSoFar, false) ?? this.#addToTotal(size);
   }
 
-  /** Counts one more expansion; returns the limit it goes over. */
-  #countExpansion(): ExceededLimit | undefined {
-    const limit = this.#limits.entityExpansions;
-    if (++this.#expansions <= limit) return undefined;
-    return { code: ErrorCode.LIMIT_ENTITY_EXPANSIONS, message: `More than ${limit} entity expansions` };
+  /** Records one more expansion, of an entity whose text is counted apart or not at all; returns the limit it goes over. */
+  countExpansion(): EntityProblem | undefined {
+    const code = ErrorCode.LIMIT_ENTITY_EXPANSIONS;
+    return checkLimit(++this.#expansions, this.#limits.entityExpansions, code, 'More than # entity expansions');
   }
 
   /** Checks one entity, `length` characters long so far, against its kind's limit. */
-  #checkEntitySize(length: number, isParameter: boolean): ExceededLimit | undefined {
+  #checkEntitySize(length: number, isParameter: boolean): EntityProblem | undefined {
     const limit = isParameter ? this.#limits.parameterEntitySize : this.#limits.generalEntitySize;
-    if (length <= limit) return undefined;
-    return {
-      code: isParameter ? ErrorCode.LIMIT_PARAMETER_ENTITY_SIZE : ErrorCode.LIMIT_GENERAL_ENTITY_SIZE,
-      message: `An entity is longer than ${limit} characters`,
-    };
+    const code = isParameter ? ErrorCode.LIMIT_PARAMETER_ENTITY_SIZE : ErrorCode.LIMIT_GENERAL_ENTITY_SIZE;
+    return checkLimit(length, limit, code, 'An entity is longer than # characters');
   }
 
   /** Adds `size` characters to the total; returns the limit it goes over. */
-  #addToTotal(size: number): ExceededLimit | undefined {
-    const limit = this.#limits.totalEntitySize;
+  #addToTotal(size: number): EntityProblem | undefined {
     this.#totalSize += size;
-    if (this.#totalSize <= limit) return undefined;
-    return {
-      code: ErrorCode.LIMIT_TOTAL_ENTITY_SIZE,
-      message: `Entities expand to more than ${limit} characters in all`,
-    };
+    const message = 'Entities expand to more than # characters in all';
+    return checkLimit(this.#totalSize, this.#limits.totalEntitySize, ErrorCode.LIMIT_TOTAL_ENTITY_SIZE, message);
   }
 
   /** Records one node produced inside an entity; returns the limit it goes over. */
-  countEntityNode(): ExceededLimit | undefined {
-    if (++this.#entityNodes <= this.#limits.entityReferenceNodes) return undefined;
-    return {
-      code: ErrorCode.LIMIT_ENTITY_REPLACEMENT,
-      message: `Entities produce more than ${this.#limits.entityReferenceNodes} nodes`,
-    };
+  countEntityNode(): EntityProblem | undefined {
+    const limit = this.#limits.entityReferenceNodes;
+    return checkLimit(
+      ++this.#entityNodes,
+      limit,
+      ErrorCode.LIMIT_ENTITY_REPLACEMENT,
+      'Entities produce more than # nodes'
+    );
   }
+}
+
+/** The problem with an amount over its limit, which `#` stands for in the message; undefined within it. */
+function checkLimit(amount: number, limit: number, code: ErrorCode, message: string): EntityProblem | undefined {
+  return amount <= limit ? undefined : { code, message: message.replace('#', String(limit)) };
 }

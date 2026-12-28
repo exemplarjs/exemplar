@@ -1,4 +1,4 @@
-import { errorOf, parseEveryWay } from '@test/helpers/parse';
+import { errorOf, parseAllModes } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { EntityCounter } from '@/entities/limits';
 import { DEFAULT_LIMITS } from '@/index';
@@ -10,7 +10,7 @@ describe('limits', () => {
 
   it('stops elements nested deeper than elementDepth', () => {
     const nested = (depth: number) => '<a>'.repeat(depth) + '</a>'.repeat(depth);
-    expect(() => parseEveryWay(nested(100))).not.toThrow();
+    expect(() => parseAllModes(nested(100))).not.toThrow();
     expect(errorOf(nested(101)).code).toBe('LIMIT_ELEMENT_DEPTH');
     expect(errorOf(nested(4), { limits: { elementDepth: 3 } }).code).toBe('LIMIT_ELEMENT_DEPTH');
   });
@@ -18,7 +18,7 @@ describe('limits', () => {
   it('stops a start tag with more than attributesPerElement attributes', () => {
     const attributes = (count: number) => Array.from({ length: count }, (_, i) => ` a${i}="1"`).join('');
     const tag = (count: number) => `<e${attributes(count)}/>`;
-    expect(() => parseEveryWay(tag(200))).not.toThrow();
+    expect(() => parseAllModes(tag(200))).not.toThrow();
     expect(errorOf(tag(201)).code).toBe('LIMIT_ATTRIBUTES');
   });
 
@@ -37,7 +37,7 @@ describe('EntityCounter', () => {
     expect([
       counter.countGeneralExpansion(1),
       counter.countParameterExpansion(1, true),
-      counter.countExternalExpansion(),
+      counter.countExpansion(),
     ]).toEqual([undefined, undefined, undefined]);
     expect(counter.countParameterExpansion(1, false)).toEqual({
       code: 'LIMIT_ENTITY_EXPANSIONS',
@@ -81,7 +81,7 @@ describe('EntityCounter', () => {
 
   it('counts an external entity as an expansion, and an external general entity’s text as it is read', () => {
     const one = counterOf({ generalEntitySize: 6 });
-    expect([one.countExternalExpansion(), one.countExternalText(4, 4), one.countExternalText(2, 6)]).toEqual([
+    expect([one.countExpansion(), one.countExternalText(4, 4), one.countExternalText(2, 6)]).toEqual([
       undefined,
       undefined,
       undefined,
@@ -89,9 +89,9 @@ describe('EntityCounter', () => {
     expect(one.countExternalText(1, 7)).toMatchObject({ code: 'LIMIT_GENERAL_ENTITY_SIZE' });
     const all = counterOf({ totalEntitySize: 10 });
     expect([
-      all.countExternalExpansion(),
+      all.countExpansion(),
       all.countExternalText(6, 6),
-      all.countExternalExpansion(),
+      all.countExpansion(),
       all.countExternalText(4, 4),
     ]).toEqual([undefined, undefined, undefined, undefined]);
     expect(all.countExternalText(1, 5)).toMatchObject({ code: 'LIMIT_TOTAL_ENTITY_SIZE' });

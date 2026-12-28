@@ -1,21 +1,8 @@
-import { type AsyncStreamReader, EventType, type StreamReader as PublicStreamReader } from '@exemplarjs/xml';
+import { type AsyncStreamReader, type EventType, type StreamReader as PublicStreamReader } from '@exemplarjs/xml';
 import type { StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import { ReaderInput, type StreamReader, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import { EventCode } from '@exemplarjs/xml/internal/constants';
 import type { StreamWriter } from './stream-writer.ts';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const {
-  START_ELEMENT,
-  END_ELEMENT,
-  PROCESSING_INSTRUCTION,
-  CHARACTERS,
-  COMMENT,
-  SPACE,
-  START_DOCUMENT,
-  ENTITY_REFERENCE,
-  DTD,
-  CDATA,
-} = EventType;
 
 /** A reader `StreamWriter.copy` can read: a cursor or a delegate. */
 export type CopiedReader = PublicStreamReader | AsyncStreamReader | StreamReaderDelegate;
@@ -41,40 +28,40 @@ class ReaderCopy {
     const reader = this.#reader;
     const writer = this.#writer;
     switch (type) {
-      case START_ELEMENT: {
+      case EventCode.START_ELEMENT: {
         this.#startElement();
         break;
       }
-      case END_ELEMENT: {
+      case EventCode.END_ELEMENT: {
         writer.writeEndElement();
         break;
       }
-      case CHARACTERS:
-      case SPACE: {
+      case EventCode.CHARACTERS:
+      case EventCode.SPACE: {
         writer.writeCharacters(reader.text());
         break;
       }
-      case CDATA: {
+      case EventCode.CDATA: {
         writer.writeCData(reader.text());
         break;
       }
-      case COMMENT: {
+      case EventCode.COMMENT: {
         writer.writeComment(reader.text());
         break;
       }
-      case PROCESSING_INSTRUCTION: {
+      case EventCode.PROCESSING_INSTRUCTION: {
         writer.writeProcessingInstruction(reader.piTarget(), reader.piData());
         break;
       }
-      case DTD: {
+      case EventCode.DTD: {
         writer.writeDTD(reader.text());
         break;
       }
-      case ENTITY_REFERENCE: {
+      case EventCode.ENTITY_REFERENCE: {
         writer.writeEntityRef(reader.name());
         break;
       }
-      case START_DOCUMENT: {
+      case EventCode.START_DOCUMENT: {
         if (!this.#input.isElement)
           writer.writeStartDocument(reader.version() ?? '1.0', undefined, reader.standalone());
         break;
@@ -88,7 +75,7 @@ class ReaderCopy {
   }
 
   /** Declares on an element read on its own the namespaces it inherits, unless the output has them in scope. */
-  inherit(bindings: ReadonlyMap<string, string>): void {
+  inheritNamespaces(bindings: ReadonlyMap<string, string>): void {
     for (const [prefix, uri] of bindings) {
       if (this.#writer.namespaceOf(prefix) !== uri) this.#writer.writeNamespace(prefix, uri);
     }
@@ -119,12 +106,12 @@ class ReaderCopy {
 
 /** Writes what a reader with its whole input reads, from where it stands. */
 export function copyReader(writer: StreamWriter, reader: CopiedReader): void {
-  const input = new ReaderInput(reader as StreamReader, { consumer: 'StreamWriter.copy', mode: 'sync' });
+  const input = new ReaderInput(reader as StreamReader, { method: 'StreamWriter.copy', mode: 'sync' });
   input.read(new ReaderCopy(input, writer));
 }
 
 /** Writes what a reader reads, from where it stands, waiting for its input and for the destination to have room. */
 export function copyReaderAsync(writer: StreamWriter, reader: CopiedReader): Promise<void> {
-  const input = new ReaderInput(reader as StreamReader, { consumer: 'StreamWriter.copyAsync', mode: 'async' });
+  const input = new ReaderInput(reader as StreamReader, { method: 'StreamWriter.copyAsync', mode: 'async' });
   return input.readAsync(new ReaderCopy(input, writer));
 }

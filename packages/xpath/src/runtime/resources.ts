@@ -1,6 +1,6 @@
 import { XdmError } from '@exemplarjs/xdm';
 import type { Resolution, ResolvedSource } from '@exemplarjs/xml';
-import { abandon, computeIfAbsent, ErrorFactory, readStream, splitFragment } from '@exemplarjs/xml/internal';
+import { ignoreRejection, computeIfAbsent, ErrorFactory, readStream, splitFragment } from '@exemplarjs/xml/internal';
 import type { CollectionMember, ResourceOptions } from '@/api/evaluation-options';
 import { dynamicError, isStackOverflow, XPathException } from '@/api/xpath-exception';
 import { attempt, type Awaitable } from './awaitable.ts';
@@ -39,7 +39,7 @@ const VALUE_NEEDED_SYNCHRONOUSLY = 'An async function was called where its value
 
 /** Raises the TypeError for a promise a synchronous evaluation meets; the promise is dropped, so its rejection is silenced. */
 export function failNotAwaited(pending: Promise<unknown>, message: string): never {
-  abandon(pending);
+  ignoreRejection(pending);
   throw ErrorFactory.create(PromiseNotAwaitedError, message);
 }
 
@@ -110,7 +110,7 @@ export class ResourcePool {
     );
     // A promise is kept until it settles, so that every later question for the key waits for it.
     if (answer instanceof Promise) {
-      abandon(answer);
+      ignoreRejection(answer);
       answers.set(key, answer);
     }
     return answer;

@@ -1,27 +1,18 @@
 import { ErrorCode } from '@/errors/codes';
 import type { ChunkSource } from '@/input/source';
-import { TABLES_REPLACEMENT_TEXT, TABLES_XML_10, TABLES_XML_11 } from '@/scan/classes';
-import {
-  MORE,
-  scanAttributeValue,
-  scanError,
-  ScanFlag,
-  scanName,
-  type ScanState,
-  scanText,
-  scanTo,
-  skipSpacesTabsAndLineFeeds,
-  Terminator,
-  type TerminatorKind,
-} from '@/scan/scanner';
 import { grown } from '@/util/arrays';
-import { Char, isChar } from '@/util/chars';
 import {
-  CHARACTER_REFERENCE_OPEN_LENGTH,
-  HEX_REFERENCE_OPEN_LENGTH,
-  PREDEFINED_ENTITIES,
-  readDigits,
-} from '@/util/references';
+  ABOVE_LATIN_1,
+  Char,
+  codePointLabel,
+  isChar,
+  isHighSurrogate,
+  isRestrictedChar,
+  SURROGATE_PAIR_LENGTH,
+  Unicode,
+} from '@/util/chars';
+import { CHARACTER_REFERENCE_OPEN_LENGTH, PREDEFINED_ENTITIES, readCharacterReference } from '@/util/references';
+import { isWhitespaceChar } from '@/util/whitespace';
 import { ChunkReader } from './chunk-reader.ts';
 import {
   couldStartDeclaration,
@@ -30,152 +21,58 @@ import {
   DeclarationParser,
   startsWithDeclaration,
 } from './declaration.ts';
-import { DoctypeToken } from './doctype.ts';
+import { DoctypeScanner } from './doctype.ts';
 import { LineCounter } from './lines.ts';
-import { Needle, SearchCache } from './search.ts';
+import * as Needle from './needles.ts';
+import * as ScanFlag from './scan-flags.ts';
+import { MORE, sameSpan, scanError, scanName, type ScanState, skipSpacesTabsAndLineFeeds } from './scanner.ts';
+import { NOT_SEARCHED, SearchCache } from './search.ts';
 import {
-  bufferEnded,
+  requireMore,
   CDATA_CLOSE_LENGTH,
   CDATA_OPEN_LENGTH,
+  COMMENT_CLOSE_LENGTH,
   COMMENT_OPEN_LENGTH,
-  isWordPrefix,
-  EMPTY_TAG_CLOSE_LENGTH,
   END_TAG_OPEN_LENGTH,
+  findCommentEnd,
+  isWordPrefix,
   PI_CLOSE_LENGTH,
   PI_OPEN_LENGTH,
-  scanCommentClose,
   scanRequiredName,
   skipWhitespace,
-  throwUnexpected,
+  handleMismatch,
   XML_DECLARATION_OPEN_LENGTH,
 } from './syntax.ts';
-
-// Keys of the private methods: symbols rather than #names, which V8 optimizes less well on the hot path.
-const DECLARATION_PENDING: unique symbol = Symbol('declarationPending');
-const REPORT_NEED_INPUT: unique symbol = Symbol('reportNeedInput');
-const FILL: unique symbol = Symbol('fill');
-const DROP_BEFORE_TOKEN: unique symbol = Symbol('dropBeforeToken');
-const FIND_TEXT_END: unique symbol = Symbol('findTextEnd');
-const FIND_ORDINARY_TEXT_END: unique symbol = Symbol('findOrdinaryTextEnd');
-const SEARCH_TEXT_END: unique symbol = Symbol('searchTextEnd');
-const FIND_VALUE_END: unique symbol = Symbol('findValueEnd');
-const FIND_DATA_END: unique symbol = Symbol('findDataEnd');
-const CHECK_DATA_BEFORE: unique symbol = Symbol('checkDataBefore');
-const SCAN_TOKEN: unique symbol = Symbol('scanToken');
-const SCAN_TEXT_TOKEN: unique symbol = Symbol('scanTextToken');
-const SCAN_TEXT_FROM: unique symbol = Symbol('scanTextFrom');
-const END_TEXT_TOKEN: unique symbol = Symbol('endTextToken');
-const SCAN_ENTITY_REFERENCE: unique symbol = Symbol('scanEntityReference');
-const SCAN_REFERENCE: unique symbol = Symbol('scanReference');
-const SCAN_CHARACTER_REFERENCE: unique symbol = Symbol('scanCharacterReference');
-const SCAN_MARKUP: unique symbol = Symbol('scanMarkup');
-const SCAN_COMMENT_CDATA_OR_DOCTYPE: unique symbol = Symbol('scanCommentCdataOrDoctype');
-const SCAN_START_TAG: unique symbol = Symbol('scanStartTag');
-const END_START_TAG: unique symbol = Symbol('endStartTag');
-const SCAN_ATTRIBUTES: unique symbol = Symbol('scanAttributes');
-const SKIP_ATTRIBUTE_SEPARATOR: unique symbol = Symbol('skipAttributeSeparator');
-const SCAN_START_TAG_END: unique symbol = Symbol('scanStartTagEnd');
-const SCAN_ATTRIBUTE: unique symbol = Symbol('scanAttribute');
-const SCAN_QUOTED_VALUE: unique symbol = Symbol('scanQuotedValue');
-const RECORD_ATTRIBUTE: unique symbol = Symbol('recordAttribute');
-const GROW_ATTRIBUTE_ARRAYS: unique symbol = Symbol('growAttributeArrays');
-const SCAN_END_TAG: unique symbol = Symbol('scanEndTag');
-const SCAN_END_TAG_FULLY: unique symbol = Symbol('scanEndTagFully');
-const SCAN_PI: unique symbol = Symbol('scanPi');
-const SCAN_COMMENT: unique symbol = Symbol('scanComment');
-const SCAN_CDATA: unique symbol = Symbol('scanCdata');
-const END_CONTENT_TOKEN: unique symbol = Symbol('endContentToken');
-const SCAN_DOCTYPE: unique symbol = Symbol('scanDoctype');
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const { TAB, LINE_FEED, CARRIAGE_RETURN, SPACE, EXCLAMATION, DOUBLE_QUOTE, HASH, AMPERSAND } = Char;
-const { APOSTROPHE, SLASH, SEMICOLON, LESS_THAN, EQUALS, GREATER_THAN, QUESTION } = Char;
-const { LOWER_X, NON_ASCII, NEXT_LINE, LINE_SEPARATOR } = Char;
-const { CR: CR_FLAG, REFERENCE: REFERENCE_FLAG, ENTITY: ENTITY_FLAG } = ScanFlag;
-const {
-  LESS_THAN: LESS_THAN_NEEDLE,
-  AMPERSAND: AMPERSAND_NEEDLE,
-  CARRIAGE_RETURN: CARRIAGE_RETURN_NEEDLE,
-  CDATA_END: CDATA_END_NEEDLE,
-  DOUBLE_HYPHEN: DOUBLE_HYPHEN_NEEDLE,
-  PI_END: PI_END_NEEDLE,
-} = Needle;
-const { COMMENT: COMMENT_TERMINATOR, PI: PI_TERMINATOR, CDATA: CDATA_TERMINATOR } = Terminator;
-
-/** The kinds of token the tokenizer produces. */
-export const Token = {
-  START_TAG: 1,
-  END_TAG: 2,
-  /** Character data, which may include character references and references to the predefined entities. */
-  TEXT: 3,
-  CDATA: 4,
-  COMMENT: 5,
-  PI: 6,
-  DOCTYPE: 7,
-  /** A reference to an entity that is neither predefined nor a character reference, such as `&chapter;`. */
-  ENTITY_REFERENCE: 8,
-  /** The end of the input. */
-  END: 9,
-  /** More input has yet to arrive from an asynchronous source. */
-  NEED_INPUT: 10,
-} as const;
+import * as Token from './token.ts';
 
 /** One of the token kinds. */
 export type TokenKind = (typeof Token)[keyof typeof Token];
-
-// Module-level constants, so V8 can inline them; an object's members are read again on every use.
-const {
-  START_TAG: START_TAG_TOKEN,
-  END_TAG: END_TAG_TOKEN,
-  TEXT: TEXT_TOKEN,
-  CDATA: CDATA_TOKEN,
-  COMMENT: COMMENT_TOKEN,
-  PI: PI_TOKEN,
-  DOCTYPE: DOCTYPE_TOKEN,
-  ENTITY_REFERENCE: ENTITY_REFERENCE_TOKEN,
-  END: END_TOKEN,
-  NEED_INPUT: NEED_INPUT_TOKEN,
-} = Token;
-
-/** The needle that ends a comment, a PI and a CDATA section, by terminator. */
-const TERMINATOR_NEEDLES = [DOUBLE_HYPHEN_NEEDLE, PI_END_NEEDLE, CDATA_END_NEEDLE];
-
-/** The attribute arrays before a start tag needs them; growing replaces it, so tokenizers can share it. */
-const NO_ATTRIBUTES = new Int32Array(0);
 
 /** The markup that can start with `<!`. */
 const COMMENT_CDATA_DOCTYPE_OPENERS = ['<!--', '<![CDATA[', '<!DOCTYPE'];
 
 /**
- * A code unit XML 1.0 never allows literally, or a surrogate, which the character scan must check
- * is paired. The fast paths hand any stretch holding one to the character scan.
+ * A code unit `checkCharacter` must see in some version of XML: a control character but tab, LF and CR,
+ * LS, a surrogate, U+FFFE or U+FFFF.
  */
 // oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const FORBIDDEN_OR_SURROGATE_XML_10 = /[\0-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/;
-/** A run of ordinary XML 1.0 character data, which needs no handling: no `<`, `&`, `]`, CR, nor what FORBIDDEN_OR_SURROGATE_XML_10 finds. */
+const SPECIAL_CHARACTER = /[\0-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u2028\uD800-\uDFFF\uFFFE\uFFFF]/g;
+/** A run of character data without `<`, `&`, `]` or any SPECIAL_CHARACTER. */
+const ORDINARY_TEXT_RUN =
+  // oxlint-disable-next-line no-control-regex -- finding control characters is the point
+  /[^<&\]\0-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u2028\uD800-\uDFFF\uFFFE\uFFFF]+/y;
+/** A run of an attribute value without quotes, `<`, `&`, whitespace to normalize or any SPECIAL_CHARACTER. */
 // oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const ORDINARY_TEXT_RUN_XML_10 = /[^<&\]\r\0-\u0008\u000B\u000C\u000E-\u001F\uD800-\uDFFF\uFFFE\uFFFF]+/y;
-/** What FORBIDDEN_OR_SURROGATE_XML_10 finds, or a CR. */
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const FORBIDDEN_SURROGATE_OR_CR_XML_10 = /[\0-\u0008\u000B-\u001F\uD800-\uDFFF\uFFFE\uFFFF]/;
-/** A code unit above U+00FF, without which V8 keeps the buffer at one byte a character. */
-const ABOVE_LATIN_1 = /[\u0100-\uFFFF]/;
-/**
- * Runs of ordinary XML 1.0 attribute values, one for each quote: no closing quote, `&`, `<`,
- * whitespace to normalize, nor what FORBIDDEN_OR_SURROGATE_XML_10 finds.
- */
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const ORDINARY_DOUBLE_QUOTED_RUN_XML_10 = /[^"&<\0-\u001F\uD800-\uDFFF\uFFFE\uFFFF]+/y;
-// oxlint-disable-next-line no-control-regex -- finding control characters is the point
-const ORDINARY_SINGLE_QUOTED_RUN_XML_10 = /[^'&<\0-\u001F\uD800-\uDFFF\uFFFE\uFFFF]+/y;
+const ORDINARY_VALUE_RUN = /[^"'<&\0-\u001F\u007F-\u009F\u2028\uD800-\uDFFF\uFFFE\uFFFF]+/y;
+/** How far into a run of a value its characters are checked one by one; past this a regular expression is faster. */
+const SHORT_VALUE_LENGTH = 24;
+/** The name in an end tag as far as it is ASCII, which must repeat the start tag's and so needs no other check. */
+const ASCII_END_TAG_NAME = /[^\t\n\r >\u0080-\uFFFF]+/y;
 
-/** The capacity an attribute array starts at when it first grows. */
-const FIRST_CAPACITY = 16;
-
-/** Whether buffer indexes `[start, end)` hold what FORBIDDEN_OR_SURROGATE_XML_10 finds. */
-function hasForbiddenOrSurrogate(text: string, start: number, end: number): boolean {
-  return end > start && FORBIDDEN_OR_SURROGATE_XML_10.test(text.slice(start, end));
-}
+/** The attribute arrays before a start tag needs them; growing replaces it, so tokenizers can share it. */
+const NO_ATTRIBUTES = new Int32Array(0);
+/** How many attributes the arrays first grow to hold. */
+const INITIAL_CAPACITY = 16;
 
 /** Where a sticky pattern's match from `start` ends, or `start` if it doesn't match there. */
 function matchEnd(pattern: RegExp, text: string, start: number): number {
@@ -190,7 +87,7 @@ export interface TokenizerOptions {
   /** The text is an entity's replacement text: its line ends are not normalized again and its characters were checked. */
   readonly replacementText?: boolean;
   /** The text is an external entity, which may start with a text declaration rather than an XML declaration. */
-  readonly textDeclaration?: boolean;
+  readonly externalEntity?: boolean;
   /** The document's version, for an entity of it; otherwise the XML declaration decides. */
   readonly version11?: boolean;
 }
@@ -219,9 +116,8 @@ export interface TokenizerOptions {
  * `next()` fills the buffer and scans the token again. If an asynchronous source has nothing yet,
  * `next()` returns NEED_INPUT, and the next call carries on.
  *
- * XML 1.0 text, attribute values and comments take fast paths: native searches and regular
- * expressions that skip characters needing no check. XML 1.1 allows more characters and line
- * ends, so it always goes through the character scan in `scan/scanner.ts`.
+ * Text and values are read in runs of ordinary characters, which native searches and regular
+ * expressions step over; `checkCharacter` checks what a run stops at.
  */
 export class Tokenizer implements ScanState {
   /** The part of the document not yet dropped. */
@@ -231,8 +127,6 @@ export class Tokenizer implements ScanState {
   /** Whether the source has no more text to give. */
   final = false;
   version11 = false;
-  /** The character classes the scanner checks text against: XML 1.0, XML 1.1, or replacement text's. */
-  tables = TABLES_XML_10;
   /** ScanFlag bits the current scan has set. */
   flags = 0;
   /** The index of the first colon in the last name scanned, or -1. */
@@ -272,8 +166,7 @@ export class Tokenizer implements ScanState {
   allAttributeFlags = 0;
   /**
    * The start tag's attributes, one entry per attribute in parallel arrays: the name's span and its
-   * colons, the value's span, and the ScanFlag bits found in the value. They are allocated on the
-   * first attribute, so a tokenizer for replacement text without attributes allocates none.
+   * colons, the value's span, and the ScanFlag bits found in the value.
    */
   attributeNameStart = NO_ATTRIBUTES;
   attributeNameEnd = NO_ATTRIBUTES;
@@ -286,7 +179,7 @@ export class Tokenizer implements ScanState {
   /** The XML or text declaration the text starts with, once `readDeclaration()` has read it. */
   declaration: Declaration | undefined;
   /** The DOCTYPE token's external identifier and internal subset. */
-  readonly doctype = new DoctypeToken();
+  readonly doctype = new DoctypeScanner();
   /** The lines of the text, counted when a location is asked for. */
   readonly lines: LineCounter;
   /** Whether the text is replacement text, whose line ends are not normalized again. */
@@ -297,16 +190,18 @@ export class Tokenizer implements ScanState {
 
   readonly #options: TokenizerOptions;
   readonly #chunks: ChunkReader;
-  /** Where the fast paths' needles next occur in the buffer. */
+  /** Where the characters that end or flag a token next occur in the buffer. */
   readonly #search = new SearchCache();
   /** Whether `readDeclaration()` has read the declaration, or found there is none. */
   #declarationRead = false;
   /** Whether the last fill ran out of input before the token could be scanned again, so the next call fills first. */
-  #waitingForInput = false;
+  #needsInput = false;
   /** Whether character references follow XML 1.1's Char, which allows the C0 controls. */
-  #characterReferences11 = false;
-  /** Whether no chunk has held a code unit above U+00FF, so native searches beat the ordinary-run pattern. */
-  #allOneByte = true;
+  #isVersion11Document = false;
+  /** Whether native searches find the end of text: in XML 1.0 while no character is above U+00FF. */
+  #useNativeSearch = true;
+  /** With native searches, the index `searchTextEnd` next leaves to the ordinary runs, or NOT_SEARCHED. */
+  #nextSpecial = NOT_SEARCHED;
 
   constructor(source: ChunkSource, options: TokenizerOptions) {
     this.#options = options;
@@ -314,21 +209,20 @@ export class Tokenizer implements ScanState {
     this.lines = new LineCounter(this, this.#search);
     this.maxNameLength = options.maxNameLength;
     this.isReplacementText = options.replacementText === true;
-    if (options.version11 === true) this.#useVersion11();
-    else if (this.isReplacementText) this.tables = TABLES_REPLACEMENT_TEXT;
+    if (options.version11 === true) this.useVersion11();
   }
 
-  /** Switches to XML 1.1's rules; replacement text keeps its own character classes and line ends. */
-  #useVersion11(): void {
+  /** Switches to XML 1.1's rules; replacement text keeps its line ends, which were normalized before. */
+  private useVersion11(): void {
     this.version11 = !this.isReplacementText;
-    this.#characterReferences11 = true;
-    this.tables = this.isReplacementText ? TABLES_REPLACEMENT_TEXT : TABLES_XML_11;
+    this.#useNativeSearch &&= this.isReplacementText;
+    this.#isVersion11Document = true;
   }
 
   /** Starts over on new text, keeping the arrays already grown, to tokenize another entity's replacement text. */
   reset(source: ChunkSource): this {
     this.#chunks.reset(source);
-    this.#waitingForInput = false;
+    this.#needsInput = false;
     this.buffer = '';
     this.bufferOffset = 0;
     this.final = false;
@@ -343,14 +237,15 @@ export class Tokenizer implements ScanState {
     this.#declarationRead = false;
     this.#search.clear();
     this.lines.reset();
-    this.#allOneByte = true;
+    this.#nextSpecial = NOT_SEARCHED;
+    this.#useNativeSearch = true;
     return this;
   }
 
   /** Reads the XML declaration, if the document starts with one; returns false while input is pending. */
   readDeclaration(): boolean {
     if (this.#declarationRead) return true;
-    while (!this.final && this[DECLARATION_PENDING]()) {
+    while (!this.final && this.declarationPending()) {
       if (!this.#chunks.read(this)) return false;
     }
     this.#declarationRead = true;
@@ -358,14 +253,14 @@ export class Tokenizer implements ScanState {
     if (this.isReplacementText || !startsWithDeclaration(text)) return true;
     this.tokenStart = 0;
     const parser = new DeclarationParser(text);
-    this.declaration = parser.parse(this.#options.textDeclaration === true ? 'text' : 'xml');
+    this.declaration = parser.parse(this.#options.externalEntity === true ? 'text' : 'xml');
     this.nextTokenStart = parser.end;
-    if (this.declaration.version === '1.1' && this.#options.version11 === undefined) this.#useVersion11();
+    if (this.declaration.version === '1.1' && this.#options.version11 === undefined) this.useVersion11();
     return true;
   }
 
   /** Whether the buffer may begin an XML declaration that has not all arrived. */
-  private [DECLARATION_PENDING](): boolean {
+  private declarationPending(): boolean {
     const text = this.buffer;
     // Short replacement text is read to its end here, which spares its last token a rescan.
     if (text.length < DECLARATION_START_LENGTH) return this.isReplacementText || couldStartDeclaration(text);
@@ -374,39 +269,56 @@ export class Tokenizer implements ScanState {
 
   /** Reads the next token, pulling more text when a token runs past the buffer. */
   next(): TokenKind {
-    if (this.#waitingForInput && !this[FILL]()) return this[REPORT_NEED_INPUT]();
+    if (this.#needsInput && !this.fill()) return this.reportNeedInput();
     for (;;) {
       this.tokenStart = this.nextTokenStart;
       this.flags = 0;
-      const kind = this[SCAN_TOKEN]();
+      const kind = this.scanToken();
       if (kind !== MORE) {
         this.kind = kind;
         return kind;
       }
       this.nextTokenStart = this.tokenStart;
-      if (!this[FILL]()) return this[REPORT_NEED_INPUT]();
+      if (!this.fill()) return this.reportNeedInput();
     }
   }
 
   /** Reports that the source has nothing more yet. */
-  private [REPORT_NEED_INPUT](): TokenKind {
-    this.kind = NEED_INPUT_TOKEN;
-    return NEED_INPUT_TOKEN;
+  private reportNeedInput(): TokenKind {
+    this.kind = Token.NEED_INPUT;
+    return Token.NEED_INPUT;
   }
 
   /** Fills the buffer to scan the current token again; false while the source has nothing yet. */
-  private [FILL](): boolean {
-    this.#waitingForInput = !this.#chunks.fill(this);
-    return !this.#waitingForInput;
+  private fill(): boolean {
+    // The token is scanned again from its start, before where the last search began.
+    this.#nextSpecial = NOT_SEARCHED;
+    this.#needsInput = !this.#chunks.fill(this);
+    return !this.#needsInput;
   }
 
-  /** Appends a chunk to the buffer, dropping the text before the current token first; an empty chunk changes nothing. */
-  append(chunk: string): void {
+  /**
+   * Appends a chunk to the buffer, dropping the text before the current token first; an empty chunk changes nothing.
+   * `isLatin1` says that the chunk is known to have no character above U+00FF.
+   */
+  append(chunk: string, isLatin1: boolean): void {
     if (chunk.length === 0) return;
-    this[DROP_BEFORE_TOKEN]();
+    this.dropBeforeToken();
     this.buffer += chunk;
-    if (this.#allOneByte && ABOVE_LATIN_1.test(chunk)) this.#allOneByte = false;
     this.#search.clear();
+    if (this.#useNativeSearch && !isLatin1 && ABOVE_LATIN_1.test(chunk)) this.#useNativeSearch = false;
+  }
+
+  /** The current token's content as written: its line ends and references are left as they are. */
+  rawValue(): string {
+    const start = this.valueStart;
+    // A single character comes from a table of strings, without a slice.
+    return this.valueEnd - start === 1 ? this.buffer.charAt(start) : this.buffer.slice(start, this.valueEnd);
+  }
+
+  /** The current token's name as written: a tag's, a PI's target, a DOCTYPE's or an entity reference's. */
+  rawName(): string {
+    return this.buffer.slice(this.nameStart, this.nameEnd);
   }
 
   /** Records the name a scan has just read, from `start` to `end`, with the colons the scan counted in it. */
@@ -418,7 +330,7 @@ export class Tokenizer implements ScanState {
   }
 
   /** Drops the text before the current token, which no token needs again. */
-  private [DROP_BEFORE_TOKEN](): void {
+  private dropBeforeToken(): void {
     const discarded = this.tokenStart;
     if (discarded === 0) return;
     this.onDrop?.(this.bufferOffset + discarded);
@@ -430,136 +342,162 @@ export class Tokenizer implements ScanState {
   }
 
   /** Finds where character data from `start` stops, at `<`, `&` or the end of the input; MORE when more text may follow. */
-  private [FIND_TEXT_END](start: number): number {
-    if (this.version11) return scanText(this, start);
+  private findTextEnd(start: number): number {
     const text = this.buffer;
-    // Once a run needs checking, the rest of it stays on the ordinary runs, so no search goes over it twice.
-    let pos = this.#allOneByte ? this[SEARCH_TEXT_END](start) : this[FIND_ORDINARY_TEXT_END](start);
+    let pos = this.#useNativeSearch ? this.searchTextEnd(start) : matchEnd(ORDINARY_TEXT_RUN, text, start);
     for (;;) {
       if (pos >= text.length) return this.final ? pos : MORE;
       // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
       const char = text.charCodeAt(pos);
-      if (char === LESS_THAN || char === AMPERSAND) return pos;
-      // The character scan takes the one code unit the ordinary run stopped at.
-      pos = scanText(this, pos, pos + 1);
+      if (char === Char.LESS_THAN || char === Char.AMPERSAND) return pos;
+      if (text.startsWith(']]>', pos)) {
+        throw scanError(ErrorCode.WF_CDATA_END_IN_TEXT, pos, ']]> is not allowed in character data');
+      }
+      pos = this.checkCharacter(pos);
       if (pos === MORE) return MORE;
-      pos = this[FIND_ORDINARY_TEXT_END](pos);
+      pos = matchEnd(ORDINARY_TEXT_RUN, text, pos);
     }
   }
 
-  /** Where the ordinary run of character data from `start` stops: the first code unit that needs handling. */
-  private [FIND_ORDINARY_TEXT_END](start: number): number {
-    return matchEnd(ORDINARY_TEXT_RUN_XML_10, this.buffer, start);
-  }
-
-  /**
-   * As `[FIND_ORDINARY_TEXT_END]`, but by native searches for `<` and `&`, which are faster on one-byte
-   * text. Falls back to the ordinary run if the stretch holds `]]>` or anything that needs checking.
-   */
-  private [SEARCH_TEXT_END](start: number): number {
+  /** As ORDINARY_TEXT_RUN, by a native search for `<`, faster in Latin-1 text while nothing else needs handling. */
+  private searchTextEnd(start: number): number {
     const text = this.buffer;
     const search = this.#search;
-    const stop = Math.min(
-      search.find(text, LESS_THAN_NEEDLE, start),
-      search.find(text, AMPERSAND_NEEDLE, start),
-      text.length
-    );
-    if (search.find(text, CDATA_END_NEEDLE, start) < stop || hasForbiddenOrSurrogate(text, start, stop)) {
-      return this[FIND_ORDINARY_TEXT_END](start);
+    if (this.#nextSpecial < start) {
+      this.#nextSpecial = Math.min(
+        search.find(text, Needle.AMPERSAND, start),
+        search.find(text, Needle.CDATA_END, start),
+        search.find(text, Needle.FORBIDDEN_LOW, start),
+        search.find(text, Needle.FORBIDDEN_HIGH, start)
+      );
     }
-    if (!this.isReplacementText && search.find(text, CARRIAGE_RETURN_NEEDLE, start) < stop) this.flags |= CR_FLAG;
-    return stop;
+    return Math.min(search.find(text, Needle.LESS_THAN, start), this.#nextSpecial, text.length);
   }
 
   /** Finds where an attribute value from `start` stops, at its closing quote or `&`; MORE when it runs past the buffer. */
-  private [FIND_VALUE_END](start: number, quote: number): number {
-    if (this.version11) return scanAttributeValue(this, start, quote);
+  private findValueEnd(start: number, quote: number): number {
     const text = this.buffer;
-    const ordinaryRun = quote === DOUBLE_QUOTE ? ORDINARY_DOUBLE_QUOTED_RUN_XML_10 : ORDINARY_SINGLE_QUOTED_RUN_XML_10;
     let pos = start;
     for (;;) {
-      pos = matchEnd(ordinaryRun, text, pos);
+      pos = this.skipOrdinaryValue(pos, quote);
       if (pos >= text.length) return MORE;
       // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
       const char = text.charCodeAt(pos);
-      if (char === quote || char === AMPERSAND) return pos;
-      // The character scan takes the one code unit the ordinary run stopped at.
-      pos = scanAttributeValue(this, pos, quote, pos + 1);
-      if (pos === MORE) return MORE;
+      if (char === quote || char === Char.AMPERSAND) return pos;
+      if (char === Char.LESS_THAN) {
+        throw scanError(ErrorCode.WF_LT_IN_ATTRIBUTE, pos, '< is not allowed in an attribute value');
+      }
+      if (isWhitespaceChar(char, false)) {
+        this.flags |= ScanFlag.WHITESPACE;
+        pos++;
+      } else {
+        pos = this.checkCharacter(pos);
+        if (pos === MORE) return MORE;
+      }
     }
   }
 
-  /** Finds the end of a comment, PI or CDATA section's content from `start`: its `--`, `?>` or `]]>`; MORE when it isn't buffered yet. */
-  private [FIND_DATA_END](start: number, terminator: TerminatorKind): number {
-    if (this.version11) return scanTo(this, start, terminator);
-    const end = this.#search.find(this.buffer, TERMINATOR_NEEDLES[terminator] as number, start);
+  /** As ORDINARY_VALUE_RUN, but one by one for the first characters: most runs are short and ASCII. */
+  private skipOrdinaryValue(start: number, quote: number): number {
+    const text = this.buffer;
+    const end = Math.min(start + SHORT_VALUE_LENGTH, text.length);
+    for (let pos = start; pos < end; pos++) {
+      // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
+      const char = text.charCodeAt(pos);
+      if (char > Char.LESS_THAN && char < Char.DELETE) continue;
+      if (char === quote) return pos;
+      const isOrdinary = char >= Char.SPACE && char < Char.LESS_THAN && char !== Char.AMPERSAND;
+      if (!isOrdinary) return matchEnd(ORDINARY_VALUE_RUN, text, pos);
+    }
+    return matchEnd(ORDINARY_VALUE_RUN, text, end);
+  }
+
+  /** Finds the `needle` that ends a comment, PI or CDATA section's content from `start`; MORE when it isn't buffered yet. */
+  findDataEnd(start: number, needle: number): number {
+    const end = this.#search.find(this.buffer, needle, start);
     if (end >= this.buffer.length) return MORE;
-    if (end > start && FORBIDDEN_SURROGATE_OR_CR_XML_10.test(this.buffer.slice(start, end))) {
-      return this[CHECK_DATA_BEFORE](start, terminator, end);
-    }
+    this.checkCharacters(start, end);
     return end;
   }
 
-  /** Checks content the quick test flagged: by the character scan if it holds something to check, else it only holds a CR. */
-  private [CHECK_DATA_BEFORE](start: number, terminator: TerminatorKind, end: number): number {
-    if (hasForbiddenOrSurrogate(this.buffer, start, end)) return scanTo(this, start, terminator);
-    this.flags |= CR_FLAG;
-    return end;
+  /** Checks the characters of `[start, end)`, and flags its line ends. */
+  checkCharacters(start: number, end: number): void {
+    this.flagCarriageReturn(start, end);
+    const content = this.buffer.slice(start, end);
+    SPECIAL_CHARACTER.lastIndex = 0;
+    while (SPECIAL_CHARACTER.test(content))
+      SPECIAL_CHARACTER.lastIndex = this.checkCharacter(start + SPECIAL_CHARACTER.lastIndex - 1) - start;
+  }
+
+  /** Flags a CR in `[start, end)`, which line-end normalization must handle; replacement text went through it before. */
+  private flagCarriageReturn(start: number, end: number): void {
+    const hasCarriageReturn = this.#search.find(this.buffer, Needle.CARRIAGE_RETURN, start) < end;
+    if (hasCarriageReturn && !this.isReplacementText) this.flags |= ScanFlag.CR;
+  }
+
+  /**
+   * Checks the character at `pos`, which an ordinary run may have stopped at, and flags a line end of XML 1.1.
+   * Returns the index after it, or MORE for half of a surrogate pair split between chunks.
+   */
+  private checkCharacter(pos: number): number {
+    // Replacement text was checked, and its line ends normalized, when its entity was declared.
+    if (this.isReplacementText) return pos + 1;
+    const codePoint = this.buffer.codePointAt(pos) as number;
+    if (this.version11 && (codePoint === Char.NEXT_LINE || codePoint === Char.LINE_SEPARATOR)) {
+      this.flags |= ScanFlag.NEL_OR_LS;
+    } else if (!isChar(codePoint, false) || (this.version11 && isRestrictedChar(codePoint))) {
+      if (isHighSurrogate(codePoint) && pos === this.buffer.length - 1 && !this.final) return MORE;
+      throw scanError(ErrorCode.WF_INVALID_CHARACTER, pos, `${codePointLabel(codePoint)} is not allowed here`);
+    }
+    return codePoint >= Unicode.SUPPLEMENTARY_FIRST ? pos + SURROGATE_PAIR_LENGTH : pos + 1;
   }
 
   /** Recognizes the token at `nextTokenStart` from its first character. */
-  private [SCAN_TOKEN](): TokenKind | typeof MORE {
+  private scanToken(): TokenKind | typeof MORE {
     const start = this.nextTokenStart;
-    if (start >= this.buffer.length) return this.final ? END_TOKEN : MORE;
+    if (start >= this.buffer.length) return this.final ? Token.END : MORE;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    return this.buffer.charCodeAt(start) === LESS_THAN ? this[SCAN_MARKUP](start) : this[SCAN_TEXT_TOKEN](start);
+    return this.buffer.charCodeAt(start) === Char.LESS_THAN ? this.scanMarkup(start) : this.scanTextToken(start);
   }
 
   /** Scans character data, which runs over character and predefined references up to markup or another reference. */
-  private [SCAN_TEXT_TOKEN](start: number): TokenKind | typeof MORE {
-    this.valueStart = start;
-    // Indentation between tags is common, and every text table classes it as ordinary.
+  private scanTextToken(start: number): TokenKind | typeof MORE {
+    // Indentation between tags is common, and needs no check.
     const blankEnd = skipSpacesTabsAndLineFeeds(this.buffer, start);
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const onlyBlankBeforeTag = blankEnd < this.buffer.length && this.buffer.charCodeAt(blankEnd) === LESS_THAN;
-    return onlyBlankBeforeTag ? this[END_TEXT_TOKEN](blankEnd) : this[SCAN_TEXT_FROM](start, blankEnd);
+    const onlyBlankBeforeTag = blankEnd < this.buffer.length && this.buffer.charCodeAt(blankEnd) === Char.LESS_THAN;
+    if (onlyBlankBeforeTag) return this.recordContent(Token.TEXT, start, blankEnd, blankEnd);
+    return this.scanTextFrom(start, blankEnd);
   }
 
   /** Scans character data and its references on from `from`, in a text token that began at `start`. */
-  private [SCAN_TEXT_FROM](start: number, from: number): TokenKind | typeof MORE {
+  private scanTextFrom(start: number, from: number): TokenKind | typeof MORE {
     let pos = from;
     for (;;) {
-      pos = this[FIND_TEXT_END](pos);
+      pos = this.findTextEnd(pos);
       if (pos === MORE) return MORE;
       // A read past the end would make V8 call charCodeAt generically here from then on.
       // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-      if (pos >= this.buffer.length || this.buffer.charCodeAt(pos) !== AMPERSAND) break;
-      const afterReference = this[SCAN_REFERENCE](pos);
+      if (pos >= this.buffer.length || this.buffer.charCodeAt(pos) !== Char.AMPERSAND) break;
+      const afterReference = this.scanReference(pos);
       if (afterReference === MORE) return MORE;
       if (afterReference < 0) {
         // An entity reference is a token of its own: end the text before it, or return it.
         if (pos > start) break;
-        return this[SCAN_ENTITY_REFERENCE](pos, -afterReference);
+        return this.recordEntityReference(pos, -afterReference);
       }
-      this.flags |= REFERENCE_FLAG;
+      this.flags |= ScanFlag.REFERENCE;
       pos = afterReference;
     }
-    return this[END_TEXT_TOKEN](pos);
-  }
-
-  /** Ends a text token at `end`. */
-  private [END_TEXT_TOKEN](end: number): TokenKind {
-    this.valueEnd = end;
-    this.valueFlags = this.flags;
-    this.nextTokenStart = end;
-    return TEXT_TOKEN;
+    this.flagCarriageReturn(start, pos);
+    return this.recordContent(Token.TEXT, start, pos, pos);
   }
 
   /** Records the entity reference from the `&` at `ampersand` to `afterSemicolon`. */
-  private [SCAN_ENTITY_REFERENCE](ampersand: number, afterSemicolon: number): TokenKind {
+  private recordEntityReference(ampersand: number, afterSemicolon: number): TokenKind {
     this.recordName(ampersand + 1, afterSemicolon - 1);
     this.nextTokenStart = afterSemicolon;
-    return ENTITY_REFERENCE_TOKEN;
+    return Token.ENTITY_REFERENCE;
   }
 
   /**
@@ -567,200 +505,186 @@ export class Tokenizer implements ScanState {
    * names an entity other than the predefined ones, or MORE. The sign carries that answer so
    * the hot text loop needs no second result.
    */
-  private [SCAN_REFERENCE](ampersand: number): number {
+  private scanReference(ampersand: number): number {
     const text = this.buffer;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    if (text.charCodeAt(ampersand + 1) === HASH) return this[SCAN_CHARACTER_REFERENCE](ampersand);
+    if (text.charCodeAt(ampersand + 1) === Char.HASH) return this.scanCharacterReference(ampersand);
     const nameEnd = scanName(this, ampersand + 1);
     if (nameEnd === MORE) return MORE;
     if (nameEnd === ampersand + 1) throw scanError(ErrorCode.WF_REFERENCE, ampersand, 'Expected a name or # after &');
-    if (nameEnd >= text.length) return bufferEnded(this, ampersand, 'Unterminated reference');
+    if (nameEnd >= text.length) return requireMore(this, ampersand, 'Unterminated reference');
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const hasSemicolon = text.charCodeAt(nameEnd) === SEMICOLON;
+    const hasSemicolon = text.charCodeAt(nameEnd) === Char.SEMICOLON;
     if (!hasSemicolon) throw scanError(ErrorCode.WF_REFERENCE, nameEnd, 'Expected ; to end the reference');
     const namesEntity = this.colonCount !== 0 || !PREDEFINED_ENTITIES.has(text.slice(ampersand + 1, nameEnd));
     return namesEntity ? -(nameEnd + 1) : nameEnd + 1;
   }
 
   /** Scans `&#…;` or `&#x…;` at `ampersand`, checking that it names a Char; returns the index after it, or MORE. */
-  private [SCAN_CHARACTER_REFERENCE](ampersand: number): number {
+  private scanCharacterReference(ampersand: number): number {
     const text = this.buffer;
+    const [digitsEnd, value] = readCharacterReference(text, ampersand + CHARACTER_REFERENCE_OPEN_LENGTH);
+    if (digitsEnd >= text.length) return requireMore(this, ampersand, 'Unterminated reference');
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const isHex = text.charCodeAt(ampersand + CHARACTER_REFERENCE_OPEN_LENGTH) === LOWER_X;
-    const digitsStart = ampersand + (isHex ? HEX_REFERENCE_OPEN_LENGTH : CHARACTER_REFERENCE_OPEN_LENGTH);
-    const [digitsEnd, value] = readDigits(text, digitsStart, isHex);
-    if (digitsEnd >= text.length) return bufferEnded(this, ampersand, 'Unterminated reference');
-    // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const malformed = digitsEnd === digitsStart || text.charCodeAt(digitsEnd) !== SEMICOLON;
+    const malformed = value < 0 || text.charCodeAt(digitsEnd) !== Char.SEMICOLON;
     if (malformed) {
       throw scanError(ErrorCode.WF_CHARACTER_REFERENCE, ampersand, 'Malformed character reference');
     }
-    if (!isChar(value, this.#characterReferences11)) {
+    if (!isChar(value, this.#isVersion11Document)) {
       throw scanError(ErrorCode.WF_CHARACTER_REFERENCE, ampersand, `&#${value}; does not refer to a legal character`);
     }
     return digitsEnd + 1;
   }
 
   /** Recognizes the markup that starts with the `<` at `lessThan`, from the character after it. */
-  private [SCAN_MARKUP](lessThan: number): TokenKind | typeof MORE {
+  private scanMarkup(lessThan: number): TokenKind | typeof MORE {
     // eslint-disable-next-line prefer-code-point -- NaN past the end marks the end
     const afterLessThan = this.buffer.charCodeAt(lessThan + 1);
-    if (Number.isNaN(afterLessThan)) return bufferEnded(this, lessThan, 'Unexpected end after <');
-    if (afterLessThan === SLASH) return this[SCAN_END_TAG](lessThan);
-    if (afterLessThan === QUESTION) return this[SCAN_PI](lessThan);
-    if (afterLessThan !== EXCLAMATION) return this[SCAN_START_TAG](lessThan);
-    return this[SCAN_COMMENT_CDATA_OR_DOCTYPE](lessThan);
+    if (Number.isNaN(afterLessThan)) return requireMore(this, lessThan, 'Unexpected end after <');
+    if (afterLessThan === Char.SLASH) return this.scanEndTag(lessThan);
+    if (afterLessThan === Char.QUESTION) return this.scanPi(lessThan);
+    if (afterLessThan !== Char.EXCLAMATION) return this.scanStartTag(lessThan);
+    return this.scanCommentCdataOrDoctype(lessThan);
   }
 
   /** Recognizes a comment, CDATA section or DOCTYPE from its `<!`. */
-  private [SCAN_COMMENT_CDATA_OR_DOCTYPE](lessThan: number): TokenKind | typeof MORE {
+  private scanCommentCdataOrDoctype(lessThan: number): TokenKind | typeof MORE {
     const text = this.buffer;
-    if (text.startsWith('<!--', lessThan)) return this[SCAN_COMMENT](lessThan);
-    if (text.startsWith('<![CDATA[', lessThan)) return this[SCAN_CDATA](lessThan);
-    if (text.startsWith('<!DOCTYPE', lessThan)) return this[SCAN_DOCTYPE](lessThan);
+    if (text.startsWith('<!--', lessThan)) return this.scanComment(lessThan);
+    if (text.startsWith('<![CDATA[', lessThan)) return this.scanCdata(lessThan);
+    if (text.startsWith('<!DOCTYPE', lessThan)) return this.scanDoctype(lessThan);
     if (isWordPrefix(this, lessThan, COMMENT_CDATA_DOCTYPE_OPENERS)) return MORE;
     throw scanError(ErrorCode.WF_MARKUP, lessThan, 'Unrecognized markup after <!');
   }
 
   /** Scans `<name attributes… >` or `<name… />`. */
-  private [SCAN_START_TAG](lessThan: number): TokenKind | typeof MORE {
+  private scanStartTag(lessThan: number): TokenKind | typeof MORE {
     const nameEnd = scanRequiredName(this, lessThan + 1, ErrorCode.WF_NAME, 'an element name');
     if (nameEnd === MORE) return MORE;
-    this.nameStart = lessThan + 1;
-    this.nameEnd = nameEnd;
-    this.nameFirstColon = this.firstColon;
-    this.nameColonCount = this.colonCount;
+    this.recordName(lessThan + 1, nameEnd);
     this.attributeCount = 0;
     this.allAttributeFlags = 0;
     // Most start tags have no attributes, and these touch none of the attribute state.
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const afterName = this.buffer.charCodeAt(nameEnd);
-    if (afterName === GREATER_THAN) return this[END_START_TAG](nameEnd + 1, false);
-    // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    if (afterName === SLASH && this.buffer.charCodeAt(nameEnd + 1) === GREATER_THAN) {
-      return this[END_START_TAG](nameEnd + EMPTY_TAG_CLOSE_LENGTH, true);
-    }
-    return this[SCAN_ATTRIBUTES](nameEnd);
-  }
-
-  /** Ends a start tag, with the next token at `next`. */
-  private [END_START_TAG](next: number, selfClosing: boolean): TokenKind {
-    this.selfClosing = selfClosing;
-    this.nextTokenStart = next;
-    return START_TAG_TOKEN;
+    if (afterName === Char.GREATER_THAN || afterName === Char.SLASH) return this.scanStartTagEnd(nameEnd, afterName);
+    return this.scanAttributes(nameEnd);
   }
 
   /** Scans a start tag's attributes from `nameEnd`, just after the element name, to the tag's end. */
-  private [SCAN_ATTRIBUTES](nameEnd: number): TokenKind | typeof MORE {
+  private scanAttributes(nameEnd: number): TokenKind | typeof MORE {
     const text = this.buffer;
     let pos = nameEnd;
     for (;;) {
       const beforeSeparator = pos;
-      pos = this[SKIP_ATTRIBUTE_SEPARATOR](pos);
+      pos = this.skipAttributeSeparator(pos);
       if (pos === MORE) return MORE;
       // eslint-disable-next-line prefer-code-point -- NaN past the end marks the end
       const char = text.charCodeAt(pos);
-      if (char === GREATER_THAN || char === SLASH) return this[SCAN_START_TAG_END](pos, char);
-      if (Number.isNaN(char)) return bufferEnded(this, pos, 'Unexpected end in a start tag');
+      if (char === Char.GREATER_THAN || char === Char.SLASH) return this.scanStartTagEnd(pos, char);
+      if (Number.isNaN(char)) return requireMore(this, pos, 'Unexpected end in a start tag');
       if (pos === beforeSeparator)
         throw scanError(ErrorCode.WF_TAG, pos, 'Expected whitespace, > or /> in a start tag');
-      pos = this[SCAN_ATTRIBUTE](pos);
+      pos = this.scanAttribute(pos);
       if (pos === MORE) return MORE;
     }
   }
 
-  /** Skips the whitespace before an attribute or the tag's end; a single space before anything but whitespace takes the quick path. */
-  private [SKIP_ATTRIBUTE_SEPARATOR](start: number): number {
+  /** Skips the whitespace before an attribute or the tag's end; a single space, the most common, takes the quick path. */
+  private skipAttributeSeparator(start: number): number {
     const text = this.buffer;
-    // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-    const first = text.charCodeAt(start);
-    // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
+    // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const second = text.charCodeAt(start + 1);
-    // Most names are ASCII, which one comparison tells from the XML 1.1 line ends.
-    const isLineEnd = second >= NEXT_LINE && (second === NEXT_LINE || second === LINE_SEPARATOR);
-    if (first === SPACE && second > SPACE && !isLineEnd) return start + 1;
-    if (first <= SPACE || first === NEXT_LINE || first === LINE_SEPARATOR) return skipWhitespace(this, start);
-    return start;
+    const isSingleSpace = text.charCodeAt(start) === Char.SPACE && second > Char.SPACE && second < Char.NON_ASCII;
+    return isSingleSpace ? start + 1 : skipWhitespace(this, start);
   }
 
   /** Scans the `>` or `/>` at `pos` that ends a start tag; `char` is the code unit there. */
-  private [SCAN_START_TAG_END](pos: number, char: number): TokenKind | typeof MORE {
-    if (char === GREATER_THAN) {
-      this.selfClosing = false;
-      this.nextTokenStart = pos + 1;
-      return START_TAG_TOKEN;
+  private scanStartTagEnd(pos: number, char: number): TokenKind | typeof MORE {
+    this.selfClosing = char === Char.SLASH;
+    const close = this.selfClosing ? pos + 1 : pos;
+    // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
+    if (this.buffer.charCodeAt(close) !== Char.GREATER_THAN) {
+      if (close >= this.buffer.length) return requireMore(this, pos, 'Unexpected end in a start tag');
+      throw scanError(ErrorCode.WF_TAG, pos, 'Expected > after /');
     }
-    // eslint-disable-next-line prefer-code-point -- NaN past the end marks the end
-    const afterSlash = this.buffer.charCodeAt(pos + 1);
-    if (Number.isNaN(afterSlash)) return bufferEnded(this, pos, 'Unexpected end in a start tag');
-    if (afterSlash !== GREATER_THAN) throw scanError(ErrorCode.WF_TAG, pos, 'Expected > after /');
-    this.selfClosing = true;
-    this.nextTokenStart = pos + EMPTY_TAG_CLOSE_LENGTH;
-    return START_TAG_TOKEN;
+    this.nextTokenStart = close + 1;
+    return Token.START_TAG;
   }
 
   /** Scans `name = "value"` at `nameStart` and records it; returns the index after it, or MORE. */
-  private [SCAN_ATTRIBUTE](nameStart: number): number {
+  private scanAttribute(nameStart: number): number {
     const nameEnd = scanRequiredName(this, nameStart, ErrorCode.WF_TAG, 'an attribute name, > or />');
     if (nameEnd === MORE) return MORE;
     const colon = this.firstColon;
-    const colons = this.colonCount;
+    const colonCount = this.colonCount;
     const text = this.buffer;
     // Most attributes have no whitespace around `=`.
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    let pos = text.charCodeAt(nameEnd) === EQUALS ? nameEnd : skipWhitespace(this, nameEnd);
+    let pos = text.charCodeAt(nameEnd) === Char.EQUALS ? nameEnd : skipWhitespace(this, nameEnd);
     if (pos === MORE) return MORE;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    if (text.charCodeAt(pos) !== EQUALS) {
-      return throwUnexpected(this, pos, ErrorCode.WF_ATTRIBUTE, 'Expected = after the attribute name');
+    if (text.charCodeAt(pos) !== Char.EQUALS) {
+      return handleMismatch(this, pos, ErrorCode.WF_ATTRIBUTE, 'Expected = after the attribute name');
     }
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const afterEquals = text.charCodeAt(pos + 1);
-    if (afterEquals === DOUBLE_QUOTE || afterEquals === APOSTROPHE) pos++;
+    if (afterEquals === Char.DOUBLE_QUOTE || afterEquals === Char.APOSTROPHE) pos++;
     else pos = skipWhitespace(this, pos + 1);
     if (pos === MORE) return MORE;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
     const quote = text.charCodeAt(pos);
-    if (quote !== DOUBLE_QUOTE && quote !== APOSTROPHE) {
-      return throwUnexpected(this, pos, ErrorCode.WF_ATTRIBUTE, 'Expected a quoted attribute value');
+    if (quote !== Char.DOUBLE_QUOTE && quote !== Char.APOSTROPHE) {
+      return handleMismatch(this, pos, ErrorCode.WF_ATTRIBUTE, 'Expected a quoted attribute value');
     }
-    const valueEnd = this[SCAN_QUOTED_VALUE](pos + 1, quote);
+    const valueEnd = this.scanQuotedValue(pos + 1, quote);
     if (valueEnd === MORE) return MORE;
-    this[RECORD_ATTRIBUTE](nameStart, nameEnd, colon, colons, pos + 1, valueEnd);
+    this.recordAttribute(nameStart, nameEnd, colon, colonCount, pos + 1, valueEnd);
     return valueEnd + 1;
   }
 
   /** Scans an attribute value from `start`, just inside its quote, parsing its references; returns the closing quote's index, or MORE. */
-  private [SCAN_QUOTED_VALUE](start: number, quote: number): number {
+  private scanQuotedValue(start: number, quote: number): number {
     this.flags = 0;
     let pos = start;
     for (;;) {
-      pos = this[FIND_VALUE_END](pos, quote);
-      if (pos === MORE) return bufferEnded(this, start, 'Unterminated attribute value');
+      pos = this.findValueEnd(pos, quote);
+      if (pos === MORE) return requireMore(this, start, 'Unterminated attribute value');
       // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
       if (this.buffer.charCodeAt(pos) === quote) return pos;
-      const afterReference = this[SCAN_REFERENCE](pos);
+      const afterReference = this.scanReference(pos);
       if (afterReference === MORE) return MORE;
-      this.flags |= afterReference < 0 ? REFERENCE_FLAG | ENTITY_FLAG : REFERENCE_FLAG;
+      this.flags |= afterReference < 0 ? ScanFlag.REFERENCE | ScanFlag.ENTITY : ScanFlag.REFERENCE;
       pos = Math.abs(afterReference);
     }
   }
 
-  /** Records one attribute's spans, growing the arrays when full. */
-  private [RECORD_ATTRIBUTE](
+  /** Doubles the capacity of every attribute array, or gives them their first. */
+  private growAttributeArrays(): void {
+    this.attributeNameStart = grown(this.attributeNameStart, INITIAL_CAPACITY);
+    this.attributeNameEnd = grown(this.attributeNameEnd, INITIAL_CAPACITY);
+    this.attributeFirstColon = grown(this.attributeFirstColon, INITIAL_CAPACITY);
+    this.attributeColonCount = grown(this.attributeColonCount, INITIAL_CAPACITY);
+    this.attributeValueStart = grown(this.attributeValueStart, INITIAL_CAPACITY);
+    this.attributeValueEnd = grown(this.attributeValueEnd, INITIAL_CAPACITY);
+    this.attributeFlags = grown(this.attributeFlags, INITIAL_CAPACITY);
+  }
+
+  /** Records one attribute's spans. */
+  private recordAttribute(
     nameStart: number,
     nameEnd: number,
     colon: number,
-    colons: number,
+    colonCount: number,
     valueStart: number,
     valueEnd: number
   ): void {
     const index = this.attributeCount;
-    if (index === this.attributeNameStart.length) this[GROW_ATTRIBUTE_ARRAYS]();
+    if (index === this.attributeNameStart.length) this.growAttributeArrays();
     this.attributeNameStart[index] = nameStart;
     this.attributeNameEnd[index] = nameEnd;
     this.attributeFirstColon[index] = colon;
-    this.attributeColonCount[index] = colons;
+    this.attributeColonCount[index] = colonCount;
     this.attributeValueStart[index] = valueStart;
     this.attributeValueEnd[index] = valueEnd;
     this.attributeFlags[index] = this.flags;
@@ -768,97 +692,59 @@ export class Tokenizer implements ScanState {
     this.attributeCount = index + 1;
   }
 
-  /** Doubles the capacity of every attribute array, or gives them their first. */
-  private [GROW_ATTRIBUTE_ARRAYS](): void {
-    this.attributeNameStart = grown(this.attributeNameStart, FIRST_CAPACITY);
-    this.attributeNameEnd = grown(this.attributeNameEnd, FIRST_CAPACITY);
-    this.attributeFirstColon = grown(this.attributeFirstColon, FIRST_CAPACITY);
-    this.attributeColonCount = grown(this.attributeColonCount, FIRST_CAPACITY);
-    this.attributeValueStart = grown(this.attributeValueStart, FIRST_CAPACITY);
-    this.attributeValueEnd = grown(this.attributeValueEnd, FIRST_CAPACITY);
-    this.attributeFlags = grown(this.attributeFlags, FIRST_CAPACITY);
-  }
-
   /**
    * Scans `</name S? >`. Most end tags simply repeat the open element's name, so that case is
    * checked first by comparing code units with the start tag, if it is still in the buffer.
    */
-  private [SCAN_END_TAG](lessThan: number): TokenKind | typeof MORE {
+  private scanEndTag(lessThan: number): TokenKind | typeof MORE {
     const text = this.buffer;
     const openNameLength = this.openElementNameLength;
     const nameStart = lessThan + END_TAG_OPEN_LENGTH;
-    // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const closesAtSameLength = openNameLength > 0 && text.charCodeAt(nameStart + openNameLength) === GREATER_THAN;
-    if (closesAtSameLength) {
-      const openNameStart = this.openElementNameOffset - this.bufferOffset;
-      let matched = 0;
-      if (openNameStart >= 0) {
-        while (
-          matched < openNameLength &&
-          // eslint-disable-next-line prefer-code-point -- compares code units
-          text.charCodeAt(nameStart + matched) === text.charCodeAt(openNameStart + matched)
-        )
-          matched++;
-      }
-      if (matched === openNameLength) {
-        this.nameStart = nameStart;
-        this.nameEnd = nameStart + openNameLength;
-        this.endTagMatchesOpenElement = true;
-        this.nextTokenStart = nameStart + openNameLength + 1;
-        return END_TAG_TOKEN;
-      }
-    }
-    this.endTagMatchesOpenElement = false;
-    return this[SCAN_END_TAG_FULLY](lessThan);
+    const nameEnd = nameStart + openNameLength;
+    const openNameStart = this.openElementNameOffset - this.bufferOffset;
+    this.endTagMatchesOpenElement =
+      openNameLength > 0 &&
+      openNameStart >= 0 &&
+      // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
+      text.charCodeAt(nameEnd) === Char.GREATER_THAN &&
+      sameSpan(text, openNameStart, nameStart, openNameLength);
+    if (!this.endTagMatchesOpenElement) return this.scanEndTagFully(nameStart);
+    this.nameStart = nameStart;
+    this.nameEnd = nameEnd;
+    this.nextTokenStart = nameEnd + 1;
+    return Token.END_TAG;
   }
 
-  /** Scans an end tag that doesn't simply repeat the open element's name, reading its name in full. */
-  private [SCAN_END_TAG_FULLY](lessThan: number): TokenKind | typeof MORE {
+  /** Scans an end tag that doesn't simply repeat the open element's name, from its name. */
+  private scanEndTagFully(nameStart: number): TokenKind | typeof MORE {
     const text = this.buffer;
-    const nameStart = lessThan + END_TAG_OPEN_LENGTH;
-    // ASCII names are read here; anything above ASCII goes to scanName, which checks it.
-    let nameEnd = nameStart;
-    for (; nameEnd < text.length; nameEnd++) {
-      // eslint-disable-next-line prefer-code-point -- steps by code unit; scanName checks surrogate pairs
-      const char = text.charCodeAt(nameEnd);
-      if (
-        char === GREATER_THAN ||
-        char === SPACE ||
-        char === LINE_FEED ||
-        char === TAB ||
-        char === CARRIAGE_RETURN ||
-        char >= NON_ASCII
-      )
-        break;
-    }
-    // eslint-disable-next-line prefer-code-point -- anything above ASCII goes to scanName
-    if (nameEnd < text.length && text.charCodeAt(nameEnd) >= NON_ASCII) nameEnd = scanName(this, nameStart);
+    let nameEnd = matchEnd(ASCII_END_TAG_NAME, text, nameStart);
+    // eslint-disable-next-line prefer-code-point -- scanName checks surrogate pairs
+    if (text.charCodeAt(nameEnd) >= Char.NON_ASCII) nameEnd = scanName(this, nameStart);
     if (nameEnd === MORE) return MORE;
-    if (nameEnd >= text.length) return bufferEnded(this, nameEnd, 'Unexpected end in an end tag');
+    if (nameEnd >= text.length) return requireMore(this, nameEnd, 'Unexpected end in an end tag');
     if (nameEnd === nameStart) throw scanError(ErrorCode.WF_NAME, nameEnd, 'Expected an element name');
     this.nameStart = nameStart;
     this.nameEnd = nameEnd;
+    const close = skipWhitespace(this, nameEnd);
+    if (close === MORE) return MORE;
     // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-    const closeAt = text.charCodeAt(nameEnd) === GREATER_THAN ? nameEnd : skipWhitespace(this, nameEnd);
-    if (closeAt === MORE) return MORE;
-    // eslint-disable-next-line prefer-code-point -- NaN past the end marks the end
-    const char = text.charCodeAt(closeAt);
-    if (Number.isNaN(char)) return bufferEnded(this, closeAt, 'Unexpected end in an end tag');
-    if (char !== GREATER_THAN) throw scanError(ErrorCode.WF_TAG, closeAt, 'Expected > to end the end tag');
-    this.nextTokenStart = closeAt + 1;
-    return END_TAG_TOKEN;
+    if (text.charCodeAt(close) !== Char.GREATER_THAN)
+      return handleMismatch(this, close, ErrorCode.WF_TAG, 'Expected > to end the end tag');
+    this.nextTokenStart = close + 1;
+    return Token.END_TAG;
   }
 
   /** Scans `<?target data?>`; the target goes in the name fields and the data in the value fields. */
-  private [SCAN_PI](lessThan: number): TokenKind | typeof MORE {
+  private scanPi(lessThan: number): TokenKind | typeof MORE {
     const targetStart = lessThan + PI_OPEN_LENGTH;
     const targetEnd = scanRequiredName(this, targetStart, ErrorCode.WF_PI, 'a processing instruction target');
     if (targetEnd === MORE) return MORE;
     this.recordName(targetStart, targetEnd);
     // `xml` in any case is reserved, and `<?xml` itself is a declaration that isn't at the start.
-    const threeCharacterTarget = targetEnd - lessThan === XML_DECLARATION_OPEN_LENGTH;
-    if (threeCharacterTarget && this.buffer.slice(targetStart, targetEnd).toLowerCase() === 'xml') {
-      const declaration = this.buffer.slice(targetStart, targetEnd) === 'xml';
+    const target = targetEnd - lessThan === XML_DECLARATION_OPEN_LENGTH ? this.rawName() : '';
+    if (target.toLowerCase() === 'xml') {
+      const declaration = target === 'xml';
       throw scanError(
         declaration ? ErrorCode.WF_XML_DECLARATION_MISPLACED : ErrorCode.WF_PI_TARGET_XML,
         lessThan,
@@ -866,7 +752,7 @@ export class Tokenizer implements ScanState {
       );
     }
     if (targetEnd + 1 >= this.buffer.length) {
-      return bufferEnded(this, targetEnd, 'Unexpected end in a processing instruction');
+      return requireMore(this, targetEnd, 'Unexpected end in a processing instruction');
     }
     let dataStart = targetEnd;
     if (!this.buffer.startsWith('?>', targetEnd)) {
@@ -874,29 +760,27 @@ export class Tokenizer implements ScanState {
       if (dataStart === MORE) return MORE;
       if (dataStart === targetEnd) throw scanError(ErrorCode.WF_PI, targetEnd, 'Expected whitespace after the target');
     }
-    const dataEnd = this[FIND_DATA_END](dataStart, PI_TERMINATOR);
-    if (dataEnd === MORE) return bufferEnded(this, dataStart, 'Unterminated processing instruction');
-    return this[END_CONTENT_TOKEN](PI_TOKEN, dataStart, dataEnd, dataEnd + PI_CLOSE_LENGTH);
+    const dataEnd = this.findDataEnd(dataStart, Needle.PI_END);
+    if (dataEnd === MORE) return requireMore(this, dataStart, 'Unterminated processing instruction');
+    return this.recordContent(Token.PI, dataStart, dataEnd, dataEnd + PI_CLOSE_LENGTH);
   }
 
   /** Scans `<!-- … -->`, where `--` may only end the comment. */
-  private [SCAN_COMMENT](lessThan: number): TokenKind | typeof MORE {
-    const hyphens = this[FIND_DATA_END](lessThan + COMMENT_OPEN_LENGTH, COMMENT_TERMINATOR);
-    if (hyphens === MORE) return bufferEnded(this, lessThan, 'Unterminated comment');
-    const afterClose = scanCommentClose(this, hyphens);
-    if (afterClose === MORE) return MORE;
-    return this[END_CONTENT_TOKEN](COMMENT_TOKEN, lessThan + COMMENT_OPEN_LENGTH, hyphens, afterClose);
+  private scanComment(lessThan: number): TokenKind | typeof MORE {
+    const end = findCommentEnd(this, lessThan);
+    if (end === MORE) return MORE;
+    return this.recordContent(Token.COMMENT, lessThan + COMMENT_OPEN_LENGTH, end - COMMENT_CLOSE_LENGTH, end);
   }
 
   /** Scans `<![CDATA[ … ]]>`. */
-  private [SCAN_CDATA](lessThan: number): TokenKind | typeof MORE {
-    const dataEnd = this[FIND_DATA_END](lessThan + CDATA_OPEN_LENGTH, CDATA_TERMINATOR);
-    if (dataEnd === MORE) return bufferEnded(this, lessThan, 'Unterminated CDATA section');
-    return this[END_CONTENT_TOKEN](CDATA_TOKEN, lessThan + CDATA_OPEN_LENGTH, dataEnd, dataEnd + CDATA_CLOSE_LENGTH);
+  private scanCdata(lessThan: number): TokenKind | typeof MORE {
+    const dataEnd = this.findDataEnd(lessThan + CDATA_OPEN_LENGTH, Needle.CDATA_END);
+    if (dataEnd === MORE) return requireMore(this, lessThan, 'Unterminated CDATA section');
+    return this.recordContent(Token.CDATA, lessThan + CDATA_OPEN_LENGTH, dataEnd, dataEnd + CDATA_CLOSE_LENGTH);
   }
 
-  /** Records the content of a PI, comment or CDATA section, and where the next token starts. */
-  private [END_CONTENT_TOKEN](kind: TokenKind, start: number, end: number, next: number): TokenKind {
+  /** Records the content of text, a PI, a comment or a CDATA section, and where the next token starts. */
+  private recordContent(kind: TokenKind, start: number, end: number, next: number): TokenKind {
     this.valueStart = start;
     this.valueEnd = end;
     this.valueFlags = this.flags;
@@ -905,10 +789,10 @@ export class Tokenizer implements ScanState {
   }
 
   /** Scans `<!DOCTYPE … >`, whose parts after the name the DOCTYPE token keeps. */
-  private [SCAN_DOCTYPE](lessThan: number): TokenKind | typeof MORE {
+  private scanDoctype(lessThan: number): TokenKind | typeof MORE {
     const end = this.doctype.scan(this, lessThan);
     if (end === MORE) return MORE;
     this.nextTokenStart = end;
-    return DOCTYPE_TOKEN;
+    return Token.DOCTYPE;
   }
 }

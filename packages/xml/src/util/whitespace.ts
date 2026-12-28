@@ -1,16 +1,15 @@
 import { Char } from './chars.ts';
 
-// Module-level constants, so V8 can inline them.
-const { CARRIAGE_RETURN, LINE_FEED, LINE_SEPARATOR, NEXT_LINE, SPACE, TAB } = Char;
-
 /**
  * Whether a code unit is whitespace in markup (S, §2.3 [3]): space, tab, LF or CR. In XML 1.1,
  * NEL and LS count too: line-end normalization turns them into LF (XML 1.1 §2.11), and the
  * scanners read text before it is normalized.
  */
 export function isWhitespaceChar(char: number, version11: boolean): boolean {
-  if (char === SPACE || char === LINE_FEED || char === TAB || char === CARRIAGE_RETURN) return true;
-  return version11 && (char === NEXT_LINE || char === LINE_SEPARATOR);
+  // Every other character but a control is above a space.
+  if (char <= Char.SPACE)
+    return char === Char.SPACE || char === Char.LINE_FEED || char === Char.TAB || char === Char.CARRIAGE_RETURN;
+  return version11 && (char === Char.NEXT_LINE || char === Char.LINE_SEPARATOR);
 }
 
 /** Whether the span `[start, end)` of text holds only whitespace, as `isWhitespaceChar` decides it. */
@@ -33,11 +32,6 @@ export const WHITESPACE_CLASS = String.raw`[\t\n\r ]`;
 /** Runs of whitespace (S); `replaceAll` and `split` both ignore its `lastIndex`. */
 const WHITESPACE_RUN = new RegExp(`${WHITESPACE_CLASS}+`, 'g');
 
-/** Whether a code unit is whitespace (S) in XML 1.0; every other character but a control is above a space. */
-function isXml10Whitespace(char: number): boolean {
-  return char <= SPACE && (char === SPACE || char === LINE_FEED || char === TAB || char === CARRIAGE_RETURN);
-}
-
 /** Where the first run of whitespace that collapsing would change starts: any but a single space between two words; -1 for none. */
 function indexOfUncollapsedWhitespace(text: string): number {
   const { length } = text;
@@ -45,9 +39,9 @@ function indexOfUncollapsedWhitespace(text: string): number {
   for (let i = 0; i < length; i++) {
     // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
     const char = text.charCodeAt(i);
-    if (!isXml10Whitespace(char)) afterSpace = false;
+    if (!isWhitespaceChar(char, false)) afterSpace = false;
     else if (afterSpace) return Math.max(i - 1, 0);
-    else if (char === SPACE) afterSpace = true;
+    else if (char === Char.SPACE) afterSpace = true;
     else return i;
   }
   return afterSpace && length > 0 ? length - 1 : -1;
@@ -63,11 +57,11 @@ export function collapseWhitespace(text: string): string {
   let index = first;
   while (index < length) {
     // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-    while (index < length && isXml10Whitespace(text.charCodeAt(index))) index++;
+    while (index < length && isWhitespaceChar(text.charCodeAt(index), false)) index++;
     if (index === length) break;
     const start = index;
     // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
-    while (index < length && !isXml10Whitespace(text.charCodeAt(index))) index++;
+    while (index < length && !isWhitespaceChar(text.charCodeAt(index), false)) index++;
     collapsed += collapsed === '' ? text.slice(start, index) : ` ${text.slice(start, index)}`;
   }
   return collapsed;
