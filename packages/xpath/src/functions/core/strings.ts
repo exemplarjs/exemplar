@@ -7,7 +7,9 @@ import {
   isChar,
   percentEscape,
   splitWhitespace,
+  SURROGATE_PAIR_LENGTH,
   trimWhitespace,
+  Unicode,
 } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import type { Collation } from '@/functions/collations/collation';
@@ -20,6 +22,8 @@ import {
 } from '@/functions/signatures';
 import { READS_ITEM } from '@/runtime/dynamic-context';
 import { characterCount, characters, collationOf, roundedRange, stringResult } from './values.ts';
+
+const { SUPPLEMENTARY_FIRST } = Unicode;
 
 /** `fn:substring`: the characters from a rounded start for a rounded length, counted in code points. */
 function substring(text: string, start: number, length: number | undefined): string {
@@ -55,16 +59,35 @@ function createTranslator(): (text: string, map: string, translation: string) =>
   };
 }
 
+/** How many code points are made into text by one call: few, as the arguments of a call take up the stack. */
+const CODE_POINT_GROUP_SIZE = 128;
+
 /** `fn:codepoints-to-string`; FOCH0001 for a code point that is not an XML character. */
 function codepointsToString(value: XdmValue): string {
-  const texts: string[] = [];
+  let text = '';
+  let group: number[] = [];
   for (let position = 0; position < value.length; position++) {
     const codePoint = Number((value.at(position) as XdmAtomicValue).value);
     if (!isChar(codePoint, false))
       return dynamicError(XPathErrorCode.INVALID_CODE_POINT, `${codePoint} is not a valid XML character`);
-    texts.push(String.fromCodePoint(codePoint));
+    group.push(codePoint);
+    if (group.length === CODE_POINT_GROUP_SIZE) {
+      text += String.fromCodePoint(...group);
+      group = [];
+    }
   }
-  return texts.join('');
+  return text + String.fromCodePoint(...group);
+}
+
+/** `fn:string-to-codepoints`: the code point of each character. */
+function stringToCodepoints(text: string): XdmValue {
+  const integers: XdmAtomicValue[] = [];
+  for (let offset = 0; offset < text.length;) {
+    const codePoint = text.codePointAt(offset) as number;
+    integers.push(XdmAtomicValue.integer(codePoint));
+    offset += codePoint >= SUPPLEMENTARY_FIRST ? SURROGATE_PAIR_LENGTH : 1;
+  }
+  return sequenceOf(integers);
 }
 
 /** `fn:normalize-unicode`: NFC by default, or the form named; FOCH0003 for a form not supported. */
@@ -174,9 +197,9 @@ export const STRING_FUNCTIONS: readonly FunctionDefinition[] = [
   defineFunction('fn:codepoints-to-string($arg as xs:integer*) as xs:string', ([codes = EMPTY_SEQUENCE]) =>
     stringResult(codepointsToString(codes))
   ),
-  definePlainFunction('fn:string-to-codepoints($arg as xs:string?) as xs:integer*', (_, text = '') => {
-    return sequenceOf(characters(text).map((character) => XdmAtomicValue.integer(character.codePointAt(0) as number)));
-  }),
+  definePlainFunction('fn:string-to-codepoints($arg as xs:string?) as xs:integer*', (_, text = '') =>
+    stringToCodepoints(text)
+  ),
   definePreparedPlainFunction(
     'fn:compare($comparand1 as xs:string?, $comparand2 as xs:string?, $collation? as xs:string) as xs:integer?',
     (evaluationContext) => (_, first?: string, second?: string, uri?: string) =>
