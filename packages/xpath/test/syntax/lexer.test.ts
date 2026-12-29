@@ -84,6 +84,19 @@ describe('tokenize', () => {
     expect(tokenize('\u{10000}x')[0]).toMatchObject({ localName: '\u{10000}x', end: 3 });
   });
 
+  it('ends a name that is not all ASCII at a colon or any other character no name holds', () => {
+    expect(kindsAndTexts('é+aé:üb,é::é é:*')).toEqual([
+      'name é',
+      'symbol +',
+      'name aé:üb',
+      'symbol ,',
+      'name é',
+      'symbol ::',
+      'name é',
+      'namespace-wildcard é:*',
+    ]);
+  });
+
   it('reads wildcards as single tokens', () => {
     const [namespace, braced, local, star] = tokenize('dc:* Q{u}* *:title *');
     expect(namespace).toMatchObject({ kind: TokenKind.NAMESPACE_WILDCARD, prefix: 'dc' });

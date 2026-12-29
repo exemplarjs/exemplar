@@ -33,11 +33,11 @@ const cannotCountObjects = typeof queryObjects !== 'function';
 
 describe.skipIf(cannotCountObjects)('what a compiled stylesheet retains', () => {
   it('retains neither the compiler nor the stylesheet trees', () => {
-    const trees = liveCount(Tree);
+    // Other test files in the worker may have left some alive.
+    const liveCounts = () => [StylesheetCompiler, Frame, Tree].map((constructor) => liveCount(constructor));
+    const before = liveCounts();
     const executable = new XsltCompiler().compile(STYLESHEET);
-    expect(liveCount(StylesheetCompiler)).toBe(0);
-    expect(liveCount(Frame)).toBe(0);
-    expect(liveCount(Tree)).toBe(trees);
+    expect(liveCounts()).toEqual(before);
     expect(executable.transform(parse('<d><b n="2"/><b n="1"/><b n="2"/></d>'))).toBe('<r g="3" k="2">112</r>');
   });
 });

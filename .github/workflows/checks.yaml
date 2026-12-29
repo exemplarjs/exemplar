@@ -31,7 +31,8 @@ jobs:
       matrix:
         include:
           - target: Node
-            command: pnpm test:coverage
+            # The integration tests run on their own, as measuring coverage would make them much slower.
+            command: pnpm test:coverage && pnpm test test/integration
           - target: Bun
             command: pnpm test:bun
             bun: true
@@ -81,12 +82,37 @@ jobs:
       - name: The runner's own tests, and exemplar's consistency and fuzz tests over the suites
         working-directory: exemplar-tests
         run: pnpm test
-      - name: Run the suites on Node, held to the expected failures and the Java references
+      - name: Run every suite but XSLT's on Node, held to the expected failures and the Java references
         working-directory: exemplar-tests
-        run: pnpm conformance
+        run: pnpm conformance xmlts dom xinclude xml-id qt3
       - name: Run the XML suite on Bun
         working-directory: exemplar-tests
         run: bun tools/conformance/src/cli.ts xmlts --processors exemplar
+
+  # The longest suite, in two jobs: exemplar's synchronous transforms with the Java reference, and its asynchronous ones.
+  conformance-xslt:
+    name: conformance (${{ matrix.name }})
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: XSLT
+            # `--processors exemplar` would bring the asynchronous transforms too.
+            command: |
+              node tools/conformance/src/collect.ts xslt30 exemplar
+              node tools/conformance/src/collect.ts xslt30 saxon-he
+              pnpm conformance xslt30 --reuse
+          - name: XSLT, asynchronously
+            command: pnpm conformance xslt30 --processors exemplar-async
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: exemplar
+      - uses: ./exemplar/.github/actions/setup-tests
+      - name: Run the suite on Node, held to the expected failures and the Java reference
+        working-directory: exemplar-tests
+        run: ${{ matrix.command }}
 
   # exemplar-docs' branch of the same name, or else its main: type-checks every sample against this change's build.
   docs:

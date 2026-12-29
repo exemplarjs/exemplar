@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoCollector, RETAINED_LIMIT, memoryInUse, RETAINED_TEXT_LENGTH } from '@exemplarjs/test-support/memory';
+import {
+  hasNoCollector,
+  RETAINED_LIMIT,
+  memoryInUse,
+  memoryRetainedSince,
+  RETAINED_TEXT_LENGTH,
+} from '@exemplarjs/test-support/memory';
 import { EventType, XMLError, XMLInputFactory } from '@/index';
 
 /** What a document of large text ending in `end` comes to: read to its end, failed, or closed at its first text. */
@@ -29,11 +35,14 @@ describe.skipIf(hasNoCollector)('a stream reader', () => {
     ['read to its end', '</r>', false, 'ended'],
     ['that fails partway', '<<</r>', false, 'failed'],
     ['closed partway', '</r>', true, 'closed'],
-  ])('leaves none of its input held for RegExp.input once a document %s is dropped', (_what, end, close, outcome) => {
-    const before = memoryInUse();
-    expect(readThrough(end, close)).toBe(outcome);
-    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
-  });
+  ])(
+    'leaves none of its input held for RegExp.input once a document %s is dropped',
+    async (_what, end, close, outcome) => {
+      const before = memoryInUse();
+      expect(readThrough(end, close)).toBe(outcome);
+      expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+    }
+  );
 
   it('does not retain a stream from a resolver once it is read', async () => {
     /** A stream of a small entity, which holds on to a large buffer the entity is at the start of. */
@@ -57,7 +66,7 @@ describe.skipIf(hasNoCollector)('a stream reader', () => {
       if (event === EventType.NEED_INPUT) await reader.fill();
       else if (event === EventType.END_ELEMENT) ends++;
     }
-    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
     expect(reader.next()).toBe(EventType.END_ELEMENT);
   });
 });

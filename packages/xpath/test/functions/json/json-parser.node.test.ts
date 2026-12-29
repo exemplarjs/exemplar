@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoCollector, RETAINED_LIMIT, memoryInUse, RETAINED_TEXT_LENGTH } from '@exemplarjs/test-support/memory';
+import {
+  hasNoCollector,
+  RETAINED_LIMIT,
+  memoryInUse,
+  memoryRetainedSince,
+  RETAINED_TEXT_LENGTH,
+} from '@exemplarjs/test-support/memory';
 import { parseJson } from '@/functions/json/json-parser';
 import { XPathCompiler, XPathException } from '@/index';
 
@@ -20,10 +26,10 @@ describe.skipIf(hasNoCollector)('parseJson', () => {
   it.each<[string, string, boolean]>([
     ['that ends', ']', false],
     ['that fails', ',]', true],
-  ])('retains none of its text in the regular expressions after a parse %s', (_what, end, fails) => {
+  ])('retains none of its text in the regular expressions after a parse %s', async (_what, end, fails) => {
     const before = memoryInUse();
     expect(parsePadded(end)).toBe(fails);
-    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
   });
 });
 
@@ -43,12 +49,11 @@ describe.skipIf(hasNoCollector)('what parse-json gives', () => {
   it.each([
     ['a key', 'map:keys($m)[. ne "padding"]'],
     ['a string', '$m?*[. ne "padding"][string-length(.) lt 100]'],
-  ])('retains no more than its own text when %s is retained', (_what, expression) => {
+  ])('retains no more than its own text when %s is retained', async (_what, expression) => {
     const before = memoryInUse();
     const retained = retainedFromMap(expression);
-    // Checked before measuring too, which clears any stale reference to the text from the stack on Bun.
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+    // The text is still in use here.
     expect(retained).toBe(SLICED_TEXT);
-    const retainedBytes = memoryInUse() - before;
-    expect([retained, retainedBytes < RETAINED_LIMIT]).toEqual([SLICED_TEXT, true]);
   });
 });

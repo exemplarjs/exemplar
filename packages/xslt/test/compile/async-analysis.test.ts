@@ -66,6 +66,13 @@ describe('what may be async in a stylesheet, by its declarations', () => {
     expect(asyncKeysOf(invalid + CALLS_M)).toEqual(['Q{urn:f}call#0']);
   });
 
+  it('passes over an expression that does not parse, which the compiler will report', () => {
+    const functionOf = (select: string): string =>
+      `<xsl:function name="f:f"><xsl:sequence select="${select}"/></xsl:function>`;
+    expect(asyncKeysOf(functionOf("doc('a.xml')"))).toEqual(['Q{urn:f}f#0']);
+    expect(asyncKeysOf(functionOf("doc('a.xml') +"))).toEqual([]);
+  });
+
   it('passes over text that is not a text value template, comments and processing instructions, and finds a merge source that reads documents', () => {
     const text = `<xsl:template name="t"><r a="x{1}">{</r><!-- {doc('a.xml')} --><?pi {doc('a.xml')}?></xsl:template>`;
     expect(asyncKeysOf(text).includes(TEMPLATES_NODE_KEY)).toBe(false);

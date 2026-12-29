@@ -157,6 +157,22 @@ describe('expanding entities in content (§4.4.2)', () => {
     );
   });
 
+  it.each([
+    [
+      'an unparsed entity (WFC: Parsed Entity)',
+      '<!NOTATION n SYSTEM "n"><!ENTITY e SYSTEM "e" NDATA n>',
+      'WF_UNPARSED_ENTITY',
+    ],
+    [
+      'an entity that refers to itself (WFC: No Recursion)',
+      '<!ENTITY e "&f;"><!ENTITY f "&e;">',
+      'WF_RECURSIVE_ENTITY',
+    ],
+    ['an entity of text that holds ]]> (§2.4)', '<!ENTITY e "x]]>y">', 'WF_CDATA_END_IN_TEXT'],
+  ])('rejects a reference to %s', (_what, declarations, code) => {
+    expect(() => eventsOf(`<!DOCTYPE a [${declarations}]><a>&e;</a>`)).toThrow(expect.objectContaining({ code }));
+  });
+
   it('rejects a reference outside the root element (§2.1, §3)', () => {
     expect(() => eventsOf(`${DOCTYPE}<a/>&t;`)).toThrow(expect.objectContaining({ code: 'WF_CONTENT_OUTSIDE_ROOT' }));
   });

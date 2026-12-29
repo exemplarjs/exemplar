@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoCollector, RETAINED_LIMIT, memoryInUse, RETAINED_TEXT_LENGTH } from '@exemplarjs/test-support/memory';
+import {
+  hasNoCollector,
+  RETAINED_LIMIT,
+  memoryInUse,
+  memoryRetainedSince,
+  RETAINED_TEXT_LENGTH,
+} from '@exemplarjs/test-support/memory';
 import { copyString, copyStringsInGroups } from '@/util/strings';
 
 /** The piece copied, long enough that every engine slices it as a view of its source. */
@@ -31,24 +37,24 @@ function warmUp(): [number, number] {
   return [calls, length];
 }
 
-/** The memory a copied piece keeps, measured after garbage collection. */
-function retainedByCopy(): number {
+/** Checks that a copied piece keeps no more than itself in memory. */
+async function expectSourceReleased(): Promise<void> {
   const before = memoryInUse();
   const copy = copiedPiece();
-  const retained = memoryInUse() - before;
+  expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+  // The copy is still in use here.
   expect(copy).toBe(SLICED_TEXT);
-  return retained;
 }
 
 describe.skipIf(hasNoCollector)('copyString and the string it copies from', () => {
-  it('does not keep the source alive', () => {
-    expect(retainedByCopy()).toBeLessThan(RETAINED_LIMIT);
+  it('does not keep the source alive', async () => {
+    await expectSourceReleased();
   });
 
-  it('does not keep the source alive once the engine has optimized it', () => {
+  it('does not keep the source alive once the engine has optimized it', async () => {
     const [calls, length] = warmUp();
     expect(length).toBe(calls * SLICED_TEXT.length);
-    expect(retainedByCopy()).toBeLessThan(RETAINED_LIMIT);
+    await expectSourceReleased();
   });
 });
 
@@ -63,12 +69,11 @@ function copiedInGroup(): string[] {
 }
 
 describe.skipIf(hasNoCollector)('copyStringsInGroups and the strings it copies from', () => {
-  it('does not keep the source alive', () => {
+  it('does not keep the source alive', async () => {
     const before = memoryInUse();
     const copies = copiedInGroup();
-    // Checked before measuring too, which clears any stale reference to the source from the stack on Bun.
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+    // The copies are still in use here.
     expect(copies).toEqual(['<', SLICED_TEXT, 'c']);
-    const retained = memoryInUse() - before;
-    expect([copies, retained < RETAINED_LIMIT]).toEqual([['<', SLICED_TEXT, 'c'], true]);
   });
 });

@@ -203,6 +203,12 @@ describe('findNamedElements', () => {
     expect([...(found ?? [])]).toEqual([p.index, q.index, lastP.index]);
   });
 
+  it('passes over a name no node of the tree has', () => {
+    const [p] = elementsOf('<r><p/></r>') as [XdmNode];
+    expect([...(findNamedElements([named('absent'), named('p')], p.tree) ?? [])]).toEqual([p.index]);
+    expect([...(findNamedElements([named('absent')], p.tree) ?? [])]).toEqual([]);
+  });
+
   it('finds none when a pattern can match nodes of another kind or elements of any name', () => {
     const [p] = elementsOf('<r><p/></r>') as [XdmNode];
     expect(findNamedElements([named('p'), { kind: NodeKind.TEXT, name: undefined }], p.tree)).toBeUndefined();

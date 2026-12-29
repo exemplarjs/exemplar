@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoCollector, RETAINED_LIMIT, memoryInUse, RETAINED_TEXT_LENGTH } from '@exemplarjs/test-support/memory';
+import {
+  hasNoCollector,
+  RETAINED_LIMIT,
+  memoryInUse,
+  memoryRetainedSince,
+  RETAINED_TEXT_LENGTH,
+} from '@exemplarjs/test-support/memory';
 import { XPathCompiler } from '@/index';
 import { createEvaluationOptions, resolverOf } from '../../helpers/resources.ts';
 
@@ -21,12 +27,11 @@ describe.skipIf(hasNoCollector)('unparsed-text-lines', () => {
   it.each([
     ['line feeds', '\n'],
     ['carriage returns and line feeds', '\r\n'],
-  ])('gives lines ended by %s that retain no more than their own text', (_what, end) => {
+  ])('gives lines ended by %s that retain no more than their own text', async (_what, end) => {
     const before = memoryInUse();
     const retained = firstLineRetained(end);
-    // Checked before measuring too, which clears any stale reference to the text from the stack on Bun.
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+    // The line is still in use here.
     expect(retained).toBe(LINE);
-    const retainedBytes = memoryInUse() - before;
-    expect([retained, retainedBytes < RETAINED_LIMIT]).toEqual([LINE, true]);
   });
 });

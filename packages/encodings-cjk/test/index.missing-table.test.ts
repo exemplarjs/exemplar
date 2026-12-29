@@ -1,15 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCode, XMLError, XMLInputFactory } from '@exemplarjs/xml';
 import { cjkDecoders } from '@/index';
-
-// Tables generated without GBK's entry.
-vi.mock('@/tables.ts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('@/tables.ts')>();
-  const { gbk: _gbk, ...rest } = original.CHARSETS;
-  return { ...original, CHARSETS: rest };
-});
+import { CHARSETS } from '@/tables.ts';
 
 describe('a charset missing from the generated tables', () => {
+  // GBK's entry reads as if it had not been generated.
+  beforeEach(() => void vi.spyOn(CHARSETS, 'gbk', 'get').mockReturnValue(undefined as never));
+  afterEach(() => void vi.restoreAllMocks());
+
   it('fails when its decoder is created', () => {
     expect(() => (cjkDecoders['gbk'] as () => unknown)()).toThrow(/No table for gbk/);
   });

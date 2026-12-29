@@ -1,29 +1,14 @@
+import { setTimeout } from 'node:timers/promises';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
 // Node-only: import it from `.node.test.ts` files, which the browser runs leave out.
 
-/** A loop long enough that Bun compiles it while it runs. */
-const COMPILED_LOOP = 'let sum = 0; for (let i = 0; i < 5000000; i++) sum = (sum * 31 + i) | 0; return sum;';
-
-/**
- * Makes Bun finish the compiles it has started: until then, each keeps alive the values its function was running with.
- * It does so when a function gets hot enough to compile, so the function is a new one each time.
- */
-function finishCompiles(): void {
-  // eslint-disable-next-line typescript/no-implied-eval -- Bun compiles a function only once, and this source is fixed
-  new Function(COMPILED_LOOP)();
-}
+const bun = (globalThis as { Bun?: { gc(force: boolean): void } }).Bun;
 
 /** The engine's garbage collector; undefined on a runtime that does not expose it. */
 function exposedCollector(): (() => void) | undefined {
-  const bun = (globalThis as { Bun?: { gc(force: boolean): void } }).Bun;
-  if (bun !== undefined) {
-    return () => {
-      finishCompiles();
-      bun.gc(true);
-    };
-  }
+  if (bun !== undefined) return () => bun.gc(true);
   try {
     setFlagsFromString('--expose-gc');
     return runInNewContext('gc') as () => void;
@@ -56,4 +41,20 @@ export function memoryInUse(): number {
   collectGarbage();
   const { heapUsed, external } = process.memoryUsage();
   return heapUsed + external;
+}
+
+/** How often to look on Bun, which keeps alive what a function ran with until it has compiled the function. */
+const LOOKS_ON_BUN = 20;
+/** The time between looks, in milliseconds. */
+const LOOK_INTERVAL = 50;
+
+/** The memory in use beyond what was in use before, once it is within the limit or has been given time to be. */
+export async function memoryRetainedSince(before: number): Promise<number> {
+  let retained = memoryInUse() - before;
+  for (let look = 1; bun !== undefined && look < LOOKS_ON_BUN && retained >= RETAINED_LIMIT; look++) {
+    // eslint-disable-next-line no-await-in-loop -- each look comes after a pause
+    await setTimeout(LOOK_INTERVAL);
+    retained = memoryInUse() - before;
+  }
+  return retained;
 }

@@ -205,66 +205,78 @@ describe('the externalFunctions option', () => {
 });
 
 describe('the yieldInterval option', () => {
-  /** A body that takes a while in XPath alone, where no instruction loop counts ticks. */
-  const SLOW_BODY = '<xsl:if test="sum(1 to 2000) lt 0"/>';
-  /** A stylesheet that works for a while in a loop, then asks whether a timer set before it started has run. */
+  /** How long to wait once a timer is set, in milliseconds, so that it is due when the loop first yields. */
+  const TIMER_DUE = 5;
+  const SET_TIMER = '<xsl:sequence select="f:set-timer()"/>';
+  /** Sets the timer again in a body's first run, so that only a yield between runs of the body lets it fire. */
+  const SET_TIMER_IN_FIRST = `<xsl:if test="position() = 1">${SET_TIMER}</xsl:if>`;
+  /** A stylesheet that sets a timer, runs a loop, then asks whether the timer has fired. */
   const timerDeclarations = (loop: string) => `${TEXT_OUTPUT}<xsl:mode name="m"/><xsl:template match="." mode="m"/>
+    <xsl:function name="f:set-timer" exemplar:external="yes"/>
     <xsl:function name="f:timer-fired" exemplar:external="yes"/>
     <xsl:template name="countdown"><xsl:param name="n"/>
-      <xsl:if test="$n gt 0">${SLOW_BODY}<xsl:call-template name="countdown">
+      <xsl:if test="$n gt 0"><xsl:call-template name="countdown">
         <xsl:with-param name="n" select="$n - 1"/></xsl:call-template></xsl:if></xsl:template>
-    <xsl:template match="/">${loop}<xsl:sequence select="f:timer-fired()"/></xsl:template>`;
+    <xsl:template match="/">${SET_TIMER}${loop}<xsl:sequence select="f:timer-fired()"/></xsl:template>`;
 
   /** What that stylesheet gives for a loop, run with the yield interval given. */
   async function runWithTimer(run: Runner, loop: string, yieldInterval: number): Promise<string> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let timerFired = false;
-    const timer = setTimeout(() => (timerFired = true), 0);
+    const setTimer = () => {
+      clearTimeout(timer);
+      timerFired = false;
+      timer = setTimeout(() => (timerFired = true), 0);
+      const due = performance.now() + TIMER_DUE;
+      while (performance.now() < due);
+    };
     const result = await run(timerDeclarations(loop), '<doc/>', {
       yieldInterval,
-      externalFunctions: { 'Q{urn:f}timer-fired': () => timerFired },
+      externalFunctions: { 'Q{urn:f}set-timer': setTimer, 'Q{urn:f}timer-fired': () => timerFired },
     });
     clearTimeout(timer);
     return result;
   }
 
   test.for<[name: string, loop: string]>([
-    ['xsl:for-each', '<xsl:for-each select="1 to 200000"><xsl:if test=". mod 50000 = 0"><n/></xsl:if></xsl:for-each>'],
-    ['xsl:iterate', '<xsl:iterate select="1 to 200000"/>'],
-    ['xsl:apply-templates', '<xsl:apply-templates select="1 to 200000" mode="m"/>'],
+    ['xsl:for-each', '<xsl:for-each select="1 to 1000"><xsl:if test=". mod 500 = 0"><n/></xsl:if></xsl:for-each>'],
+    ['xsl:iterate', '<xsl:iterate select="1 to 1000"/>'],
+    ['xsl:apply-templates', '<xsl:apply-templates select="1 to 1000" mode="m"/>'],
     [
       'xsl:sort',
-      `<xsl:variable name="e"><xsl:for-each select="1 to 200000"><e/></xsl:for-each></xsl:variable>
+      `<xsl:variable name="e"><xsl:for-each select="1 to 1000"><e/></xsl:for-each></xsl:variable>
         <xsl:perform-sort select="$e/e"><xsl:sort select="."/></xsl:perform-sort>`,
     ],
     [
       'xsl:merge',
-      `<xsl:merge><xsl:merge-source select="1 to 200000"><xsl:merge-key select="1"/></xsl:merge-source>
+      `<xsl:merge><xsl:merge-source select="1 to 1000"><xsl:merge-key select="1"/></xsl:merge-source>
         <xsl:merge-action/></xsl:merge>`,
     ],
-    ['xsl:for-each-group keys', '<xsl:for-each-group select="1 to 200000" group-by="1"/>'],
-    ['xsl:for-each-group patterns', '<xsl:for-each-group select="1 to 200000" group-starting-with=".[. lt 0]"/>'],
+    ['xsl:for-each-group keys', '<xsl:for-each-group select="1 to 1000" group-by="1"/>'],
+    ['xsl:for-each-group patterns', '<xsl:for-each-group select="1 to 1000" group-starting-with=".[. lt 0]"/>'],
     [
       'xsl:call-template',
       '<xsl:call-template name="countdown"><xsl:with-param name="n" select="300"/></xsl:call-template>',
     ],
     [
       'xsl:for-each-group groups',
-      `<xsl:for-each-group select="1 to 2000" group-starting-with=".">${SLOW_BODY}</xsl:for-each-group>`,
+      `<xsl:for-each-group select="1 to 1000" group-starting-with=".">${SET_TIMER_IN_FIRST}</xsl:for-each-group>`,
     ],
     [
       'xsl:merge groups',
-      `<xsl:merge><xsl:merge-source select="1 to 2000"><xsl:merge-key select="."/></xsl:merge-source>
-        <xsl:merge-action>${SLOW_BODY}</xsl:merge-action></xsl:merge>`,
+      `<xsl:merge><xsl:merge-source select="1 to 1000"><xsl:merge-key select="."/></xsl:merge-source>
+        <xsl:merge-action>${SET_TIMER_IN_FIRST}</xsl:merge-action></xsl:merge>`,
     ],
     [
       'xsl:analyze-string',
-      `<xsl:analyze-string select="string-join((1 to 2000) ! 'a')" regex="a">
-        <xsl:matching-substring>${SLOW_BODY}</xsl:matching-substring></xsl:analyze-string>`,
+      `<xsl:analyze-string select="string-join((1 to 1000) ! 'a')" regex="a">
+        <xsl:matching-substring>${SET_TIMER_IN_FIRST}</xsl:matching-substring></xsl:analyze-string>`,
     ],
   ])(
     'yields to the event loop in %s under the asynchronous methods, unless it is 0',
     async ([_, loop], { run, api }) => {
-      expect(await runWithTimer(run, loop, 1)).toBe(String(api.isAsync));
+      // The interval has passed whenever the clock is read.
+      expect(await runWithTimer(run, loop, Number.MIN_VALUE)).toBe(String(api.isAsync));
       expect(await runWithTimer(run, loop, 0)).toBe('false');
     }
   );
