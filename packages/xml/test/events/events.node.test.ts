@@ -4,6 +4,7 @@ import {
   hasNoCollector,
   RETAINED_LIMIT,
   memoryInUse,
+  memoryRetainedSince,
   RETAINED_TEXT_LENGTH,
 } from '@exemplarjs/test-support/memory';
 import { createFilteredReader } from '@/filters';
@@ -33,11 +34,12 @@ describe.skipIf(hasNoCollector)('event objects and the input they were read from
     ['an attribute’s value', (event) => event.attributes[0]?.value ?? ''],
     ['a declared prefix', (event) => event.namespaces[0]?.prefix ?? ''],
     ['a declared namespace', (event) => event.namespaces[0]?.namespaceURI ?? ''],
-  ])('do not keep the input alive through %s', (_what, pick) => {
+  ])('do not keep the input alive through %s', async (_what, pick) => {
     const before = memoryInUse();
     const retained = retainedFromStartTag(pick);
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+    // What was picked is still in use here.
     expect(retained).not.toBe('');
-    expect(memoryInUse() - before).toBeLessThan(RETAINED_LIMIT);
   });
 });
 
@@ -55,10 +57,12 @@ describe.skipIf(hasNoCollector)('an event reader behind a filter that drops ever
       throw new Error('No start tag declares a namespace');
     };
     const namespaces = declared();
-    // A weak reference holds its target until the job that made it ends.
-    await new Promise((resolve) => setImmediate(resolve));
-    collectGarbage();
-    expect(namespaces.deref()).toBeUndefined();
+    const isCollected = (): boolean => {
+      collectGarbage();
+      return namespaces.deref() === undefined;
+    };
+    // A weak reference holds its target until the job that made or read it ends, so the first look may find it.
+    await expect.poll(isCollected).toBe(true);
     expect(events.next().done).toBe(false);
   });
 });

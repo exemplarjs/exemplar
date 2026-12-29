@@ -309,6 +309,25 @@ describe('StreamWriter: character data', () => {
     expect(out).toBe('<a v="x\ty&quot;">> ]]&gt; \r</a>');
   });
 
+  it.each([
+    [['x]]', '>y'], 'x]]&gt;y'],
+    [['x]', ']>y'], 'x]]&gt;y'],
+    [['x]', ']', '>y'], 'x]]&gt;y'],
+    [['x]]', 'a>y'], 'x]]a>y'],
+    [['x]]', '>&'], 'x]]&gt;&amp;'],
+  ])('escapes a > that ends ]]> across the calls %j in minimal mode (§2.4)', (texts, content) => {
+    const write = inRoot((w) => {
+      for (const text of texts) w.writeCharacters(text);
+      w.writeEndElement();
+    });
+    expect(written(write, { escaping: 'minimal' })).toBe(`<r>${content}</r>`);
+  });
+
+  it('does not join text on either side of a tag into ]]> in minimal mode', () => {
+    const write = inRoot((w) => (w.writeCharacters(']]'), w.writeEmptyElement('e'), w.writeCharacters('>')));
+    expect(written(write, { escaping: 'minimal' })).toBe('<r>]]<e/>>');
+  });
+
   it('writes XML 1.1 restricted characters, NEL and LS as references', () => {
     const out = written((w) => {
       w.writeStartDocument('1.1');

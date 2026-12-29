@@ -48,6 +48,8 @@ const XSLT_PROJECTS = xsltConfig.test.projects.map(({ test }) => ({
 
 export default defineConfig({
   test: {
+    // Vitest reads this from the root config alone.
+    silent: 'passed-only',
     projects: [
       ...PACKAGES.map((name) => ({
         extends: `./packages/${name}/vitest.config.ts`,

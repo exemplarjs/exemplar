@@ -10,6 +10,16 @@ describe('compileItemType', () => {
     expect(textOf('map(xsd:string, xsd:integer*)')).toBe('map(xs:string, xs:integer*)');
   });
 
+  it.each(['integer', 'numeric', 'error'])(
+    'raises XPST0051 for the name %s outside the XML Schema namespace (XPath §2.5.5.2)',
+    (localName) => {
+      expect(() => sequenceTypeFromText(`t:${localName}`, () => XS_NAMESPACE)).not.toThrow();
+      expect(() => sequenceTypeFromText(`t:${localName}`, () => 'urn:t')).toThrow(
+        expect.objectContaining({ code: 'XPST0051' })
+      );
+    }
+  );
+
   it('matches nodes only against node tests', () => {
     expect(
       strings('map {} instance of node(), 1 instance of element(), //book[1] instance of element()', LIBRARY)

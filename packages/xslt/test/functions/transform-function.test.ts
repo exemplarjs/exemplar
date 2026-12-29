@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { XPathCompiler } from '@exemplarjs/xpath';
-import { type TransformOptions, transformFunctions, type XsltException, type XsltMessage } from '@/index';
+import {
+  type TransformListener,
+  type TransformOptions,
+  transformFunctions,
+  type XsltException,
+  type XsltMessage,
+} from '@/index';
 import { BASE_URI, codeOf, rootTemplate, stylesheet, transform } from '../helpers/transform.ts';
 
 /** An XPath compiler that has `fn:transform`, and no static base URI. */
@@ -229,6 +235,17 @@ describe('a run fn:transform starts from a stylesheet (F&O §16.3.2)', () => {
     const { result, messages } = runWithListener('', { message: true });
     expect([result, messages]).toEqual(['true', ['inner']]);
     expect(runWithListener(`, 'enable-messages': false()`, { message: true }).messages).toEqual([]);
+  });
+
+  it("passes its traces to the caller's listener, unless enable-trace is false", () => {
+    const labels: unknown[] = [];
+    const listener: TransformListener = { trace: ({ label }) => void labels.push(label) };
+    const body = `<xsl:value-of select="trace(1, 'inner')"/>`;
+    const inner = stylesheet(`<xsl:template name="xsl:initial-template"><r>${body}</r></xsl:template>`);
+    transform(outerDeclarations(`, 'enable-trace': false()`), '<doc/>', { parameters: { inner }, listener });
+    expect(labels).toEqual([]);
+    transform(outerDeclarations(), '<doc/>', { parameters: { inner }, listener });
+    expect(labels).toEqual(['inner']);
   });
 
   it("passes its warnings to the caller's listener", () => {

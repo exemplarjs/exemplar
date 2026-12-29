@@ -22,8 +22,8 @@ export default createVitestConfig({
   // The tests run on the sources, so they replace the names the build does.
   define: BUILD_CONSTANTS,
   test: {
-    // Runs given no listener write to the console, which matters only where a test fails.
-    silent: 'passed-only',
+    // The memory test counts objects with an experimental function of Node's.
+    execArgv: ['--disable-warning=ExperimentalWarning'],
     projects: [
       { test: { name: 'unit', exclude: ['**/node_modules/**', INTEGRATION_TESTS] } },
       ...EXECUTION_MODES.map((executionMode) => ({

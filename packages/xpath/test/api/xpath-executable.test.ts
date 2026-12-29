@@ -685,12 +685,12 @@ describe('XPathExecutable, asynchronously', () => {
 });
 
 describe('XPathExecutable with a resolver that takes its time', () => {
-  it('awaits each document an async resolver supplies a second later, by a URI the expression computes', async () => {
+  it('awaits each document an async resolver supplies later, by a URI the expression computes', async () => {
     const asked: string[] = [];
     const uriResolver = {
       async resolve(href: string) {
         asked.push(href);
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await new Promise((resolve) => setTimeout(resolve, 10));
         return { text: `<book>${href.slice(href.lastIndexOf('/') + 1, -'.xml'.length)}</book>` };
       },
     };

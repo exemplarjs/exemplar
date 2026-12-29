@@ -11,6 +11,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./coverage-setup": {
+      "exemplar-source": "./src/coverage-setup.ts",
+      "types": "./dist/coverage-setup.d.ts",
+      "default": "./dist/coverage-setup.js"
+    },
     "./tsconfig.base.json": "./tsconfigs/tsconfig.base.json",
     "./tsconfig.lib.json": "./tsconfigs/tsconfig.lib.json",
     "./tsconfig.node.json": "./tsconfigs/tsconfig.node.json"

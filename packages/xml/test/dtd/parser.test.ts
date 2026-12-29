@@ -454,6 +454,28 @@ describe('parameter entities (§4.4.8, §2.8)', () => {
     expect(parseAllModes(xml)).toBe('<a>x</a>');
   });
 
+  it('fails at the reference to a parameter entity longer than parameterEntitySize', () => {
+    const xml = '<!DOCTYPE a [<!ENTITY % p "<!--c-->">\n %p;]><a/>';
+    expect(() => canonical(xml, { limits: { parameterEntitySize: 8 } })).not.toThrow();
+    expect(() => canonical(xml, { limits: { parameterEntitySize: 7 } })).toThrow(
+      expect.objectContaining({ code: 'LIMIT_PARAMETER_ENTITY_SIZE', line: 2 })
+    );
+  });
+
+  it('reports a parameter entity a resolver refuses for the access list, and skips it', () => {
+    const codes: string[] = [];
+    const options: InputOptions = {
+      entityResolver: {
+        resolveEntity: () => {
+          throw accessRefusedError('http://example.org/p.ent');
+        },
+      },
+      errorHandler: { error: (e) => codes.push(e.code) },
+    };
+    const held = items('<!DOCTYPE a [<!ENTITY % p SYSTEM "p.ent"> %p;]><a/>', options);
+    expect([held.at(-1), codes]).toEqual([{ kind: 'skippedEntity', name: '%p' }, ['ACCESS_REFUSED']]);
+  });
+
   it('reports an undeclared parameter entity as a validity error', () => {
     expect(recoverableErrors('<!DOCTYPE a [%p;]><a/>')).toEqual(['VC_ENTITY_DECLARED']);
   });

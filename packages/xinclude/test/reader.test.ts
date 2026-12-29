@@ -2,7 +2,17 @@ import { factory, failure, type Files, included, MAIN, read, XI } from '@test/he
 import { describe, expect, it } from 'vitest';
 import { SAXParser } from '@exemplarjs/sax';
 import { errorOf } from '@exemplarjs/test-support';
-import { EventType, type InputOptions, InvalidArgumentError, XMLError, XMLInputFactory } from '@exemplarjs/xml';
+import {
+  type AsyncStreamReader,
+  EventType,
+  type InputOptions,
+  InvalidArgumentError,
+  type StreamReader,
+  XMLError,
+  XMLInputFactory,
+} from '@exemplarjs/xml';
+import { createFilteredReader } from '@exemplarjs/xml/filters';
+import { SET_ENTITY_LISTENER, type StreamReader as Cursor } from '@exemplarjs/xml/internal';
 import { xincludeProcessor } from '@/index';
 
 const FILES: Files = {
@@ -523,6 +533,39 @@ describe('entities in content an xi:include ignores (XInclude §3.1)', () => {
   });
 });
 
+describe('the entity listener hook', () => {
+  /** What a listener is told of one use of the external entity `x`. */
+  const EXPANSION = ['start x', 'read x undefined UTF-8 1.0', 'end x'];
+
+  /** A reader of a document that uses `x` before and after an included element `plain`, and what its listener is told. */
+  function readerWithListener(): { reader: Cursor; calls: string[] } {
+    const files = { ...FILES, 'file:///doc/x.xml': '<?xml version="1.0" encoding="UTF-8"?><x/>' };
+    const text = `<!DOCTYPE r [<!ENTITY x SYSTEM "x.xml">]><r ${XI}>&x;<xi:include href="plain.xml"/>&x;</r>`;
+    const reader = factory(files).createStreamReader({ text, systemId: MAIN }) as Cursor;
+    const calls: string[] = [];
+    reader[SET_ENTITY_LISTENER]({
+      startEntity: (name) => calls.push(`start ${name}`),
+      endEntity: (name) => calls.push(`end ${name}`),
+      externalEntity: (name, input, declared, version) => calls.push(`read ${name} ${input} ${declared} ${version}`),
+    });
+    return { reader, calls };
+  }
+
+  it('is told how an external entity was read, as well as where it starts and ends', () => {
+    const { reader, calls } = readerWithListener();
+    while (reader.next() !== EventType.END_DOCUMENT);
+    expect(calls).toEqual([...EXPANSION, ...EXPANSION]);
+  });
+
+  it('is told nothing more once undefined replaces the listener', () => {
+    const { reader, calls } = readerWithListener();
+    while (reader.next() !== EventType.START_ELEMENT || reader.localName() !== 'plain');
+    reader[SET_ENTITY_LISTENER](undefined);
+    while (reader.next() !== EventType.END_DOCUMENT);
+    expect(calls).toEqual(EXPANSION);
+  });
+});
+
 describe('XIncludeReader', () => {
   it.each([
     ['a resource error', `<r ${XI}><xi:include href="missing.xml"/>after<a/></r>`, 'XINCLUDE_RESOURCE'],
@@ -551,6 +594,51 @@ describe('XIncludeReader', () => {
     expect(plain('<?xml version="1.0"?><!DOCTYPE r><r a="1"><!--c--><s>t</s></r>')).toBe(
       '<r a="1"><!--c--><s>t</s></r>'
     );
+  });
+
+  it('gives event objects the place of each event in the document it was read from', () => {
+    const text = `<r ${XI}>\n <xi:include href="part.xml"/>\n <b/></r>`;
+    const files = { 'file:///doc/part.xml': '<!--c-->\n<p>\n<q/></p>' };
+    const places: string[] = [];
+    for (const { type, location } of factory(files).createEventReader({ text, systemId: MAIN })) {
+      if (type !== EventType.START_ELEMENT) continue;
+      places.push(`${location.systemId}:${location.line}:${location.column}@${location.offset}`);
+    }
+    const partPlaces = ['file:///doc/part.xml:2:1@9', 'file:///doc/part.xml:3:1@13'];
+    expect(places).toEqual([`${MAIN}:1:1@0`, ...partPlaces, `${MAIN}:3:2@${text.indexOf('<b/>')}`]);
+  });
+
+  it('gives only the events every filter accepts, each filter seeing what those before it accepted', () => {
+    const { START_ELEMENT, END_ELEMENT, CHARACTERS, COMMENT } = EventType;
+    const text = `<r ${XI}><!--own-->own<xi:include href="part.xml"/></r>`;
+    const files = { 'file:///doc/part.xml': '<!--c--><p>part</p>' };
+    const seen: EventType[] = [];
+    const reader = createFilteredReader(
+      factory(files).createStreamReader({ text, systemId: MAIN }),
+      (r) => r.eventType() !== COMMENT,
+      (r) => {
+        seen.push(r.eventType());
+        return r.eventType() !== CHARACTERS;
+      }
+    );
+    const given: EventType[] = [];
+    while (reader.next() !== EventType.END_DOCUMENT) given.push(reader.eventType());
+    expect(given).toEqual([START_ELEMENT, START_ELEMENT, END_ELEMENT, END_ELEMENT]);
+    expect(seen).toEqual([START_ELEMENT, CHARACTERS, START_ELEMENT, CHARACTERS, END_ELEMENT, END_ELEMENT]);
+  });
+
+  it('gives event objects whose end tags are named right when a filter drops start tags', () => {
+    const reader = factory(FILES).createStreamReader({
+      text: `<r ${XI}><xi:include href="part.xml"/></r>`,
+      systemId: MAIN,
+    });
+    const isStartOfP = (r: StreamReader | AsyncStreamReader): boolean =>
+      r.eventType() === EventType.START_ELEMENT && r.localName() === 'p';
+    const filtered = createFilteredReader(reader, (r) => !isStartOfP(r));
+    const names: string[] = [];
+    for (const event of new XMLInputFactory().createEventReader(filtered))
+      if (event.type === EventType.END_ELEMENT) names.push(event.name.localName);
+    expect(names).toEqual(['p', 'p', 'part', 'r']);
   });
 
   it('can be closed in the middle of an inclusion', () => {

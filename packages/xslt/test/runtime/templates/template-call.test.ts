@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DynamicContext } from '@exemplarjs/xpath/internal';
+import { itemsToJS, type TransformListener } from '@/index';
 import { Mode } from '@/runtime/templates/modes';
 import { NO_ARGUMENTS } from '@/runtime/templates/rules';
 import { TEMPORARY_OUTPUT, TemplateCall, withCall } from '@/runtime/templates/template-call';
@@ -66,6 +67,22 @@ describe('the output a call writes to (XSLT §25.2, §25.3)', () => {
     const declarations = `<xsl:function name="f:f"><xsl:variable name="v"><xsl:result-document href="x"/></xsl:variable>
       <xsl:sequence select="$v"/></xsl:function><xsl:template match="/"><xsl:sequence select="f:f()"/></xsl:template>`;
     expect(codeOf(() => transform(declarations))).toBe('XTDE1480');
+  });
+});
+
+describe('fn:trace in a template (F&O §3.2.1)', () => {
+  const declarations = `<xsl:output method="text"/>
+    <xsl:template match="/"><xsl:value-of select="trace((1, 2), 'label')"/></xsl:template>`;
+
+  it('gives the listener the value and its label, and leaves the value as it is', () => {
+    const traces: unknown[] = [];
+    const listener: TransformListener = { trace: ({ value, label }) => void traces.push([itemsToJS(value), label]) };
+    expect(transform(declarations, '<doc/>', { listener })).toBe('1 2');
+    expect(traces).toEqual([[[1, 2], 'label']]);
+  });
+
+  it('gives nothing to a listener with no trace method', () => {
+    expect(transform(declarations, '<doc/>', { listener: {} })).toBe('1 2');
   });
 });
 

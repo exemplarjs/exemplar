@@ -69,6 +69,13 @@ describe('elements (§3)', () => {
     expect(errorOf(`<long>${text}</lonG>`).code).toBe('WF_END_TAG_MISMATCH');
   });
 
+  it('rejects an entity that ends an element started outside it, though it starts another like it (§4.3.2)', () => {
+    const xml = '<!DOCTYPE a [<!ENTITY e "</b><b>">]><a><b>&e;</b></a>';
+    const error = { code: 'WF_ENTITY_CONTENT', entities: ['e'] };
+    expect(errorOf(xml)).toMatchObject(error);
+    expect(errorOf(xml, { checkWellFormedness: false })).toMatchObject(error);
+  });
+
   it('matches end tags whose names are not ASCII', () => {
     expect(parseAllModes('<é><ü/></é>')).toBe('<é><ü></ü></é>');
     expect(errorOf('<é></è>').code).toBe('WF_END_TAG_MISMATCH');

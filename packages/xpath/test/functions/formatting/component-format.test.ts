@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { XMLGregorianCalendar, XS } from '@exemplarjs/xdm';
+import { writeMarker } from '@/functions/formatting/component-format';
+import { ENGLISH } from '@/functions/formatting/date-names';
+import { parseDatePicture, type VariableMarker } from '@/functions/formatting/date-picture';
 import { errorCode, strings } from '../../helpers/evaluate.ts';
 
 /** A dateTime of 2003-09-07T09:05:06.456 in a timezone 5 hours west of UTC, formatted by pictures. */
@@ -70,6 +74,17 @@ describe('date and time components', () => {
 
   it('write an era before the common era', () => {
     expect(strings("format-date(xs:date('-0055-03-15'), '[Y] [EN]')")).toEqual(['55 BC']);
+  });
+
+  it('parse the token a marker writes numbers by once, however many values it writes', () => {
+    const marker = parseDatePicture('[Y0001]')[0] as VariableMarker;
+    const write = (date: string): string =>
+      writeMarker(marker, XMLGregorianCalendar.parse(date, XS.date), { language: ENGLISH, calendar: 'AD' });
+    expect(write('2003-09-07')).toBe('2003');
+    const token = marker.numberToken;
+    expect(token).toBeDefined();
+    expect(write('0476-09-04')).toBe('0476');
+    expect(marker.numberToken).toBe(token);
   });
 
   it('raise FOFD1350 for components a value lacks, and FOFD1340 for bad presentations', () => {

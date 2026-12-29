@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hasNoCollector, RETAINED_LIMIT, memoryInUse, RETAINED_TEXT_LENGTH } from '@exemplarjs/test-support/memory';
+import {
+  hasNoCollector,
+  RETAINED_LIMIT,
+  memoryInUse,
+  memoryRetainedSince,
+  RETAINED_TEXT_LENGTH,
+} from '@exemplarjs/test-support/memory';
 import { type Tree, TreeBuilder } from '@/index';
 
 /** A string long enough that every engine slices it as a view of its source. */
@@ -58,11 +64,11 @@ describe.skipIf(hasNoCollector)('a finished tree and the strings it was given', 
         builder.endElement();
       },
     ],
-  ])('does not keep them alive through %s', (_what, step) => {
+  ])('does not keep them alive through %s', async (_what, step) => {
     const before = memoryInUse();
     const tree = treeFromSlices(step);
-    const retained = memoryInUse() - before;
+    expect(await memoryRetainedSince(before)).toBeLessThan(RETAINED_LIMIT);
+    // The tree is still in use here.
     expect(tree.size).toBeGreaterThan(1);
-    expect(retained).toBeLessThan(RETAINED_LIMIT);
   });
 });

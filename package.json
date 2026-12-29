@@ -14,7 +14,7 @@
     "test": "turbo run compile && vitest run",
     "test:bun": "turbo run compile && bun --bun vitest run",
     "test:browser": "turbo run compile && vitest run --config vitest.browser.config.js",
-    "test:coverage": "turbo run compile && vitest run --coverage",
+    "test:coverage": "turbo run compile && vitest run --coverage --exclude '**/test/integration/**' --project '!@exemplarjs/xslt (*sync*)'",
     "test:integration": "turbo run compile && vitest run --config vitest.integration.config.js --coverage test/integration",
     "lint": "turbo run lint lint:root",
     "lint:ci": "turbo run lint lint:root --continue",

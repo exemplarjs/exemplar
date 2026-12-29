@@ -495,6 +495,15 @@ describe('DocumentBuilder.parse: text', () => {
     expect(children(trimmed.documentElement as Element)).toEqual(['1:c:', '3:#text:t']);
   });
 
+  it.each([
+    ['keeps whitespace marked when more of it joins it', ' <!--c-->\n', ' \n', true],
+    ['does not keep whitespace marked when other text joins it', ' <!--c-->x', ' x', false],
+  ])('%s, once a comment between them is left out', (_what, content, data, isMarked) => {
+    const document = build(`<!DOCTYPE r [<!ELEMENT r (c)*>]><r>${content}</r>`, {}, { ignoringComments: true });
+    const text = document.documentElement?.firstChild as Text;
+    expect([text.data, text.isElementContentWhitespace]).toEqual([data, isMarked]);
+  });
+
   it('marks nothing without element declarations', () => {
     const document = build('<!DOCTYPE r [<!ATTLIST r a CDATA #IMPLIED>]><r> <c/> </r>');
     const space = document.documentElement?.firstChild as Text;
