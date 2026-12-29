@@ -4,9 +4,11 @@ import {
   lineOf,
   rootTemplate,
   MORE_THAN_TICKS_PER_CLOCK_READ,
+  PAUSE_DECLARATIONS,
   transform,
   transformAsync,
   transformWithPromises,
+  WITHOUT_PROMISES,
 } from '../../helpers/transform.ts';
 
 /** A template `t` that writes its parameter `p`, its tunnel parameter `q` and the name of the context item. */
@@ -18,6 +20,7 @@ describe('xsl:call-template (XSLT §10.1)', () => {
     ['no parameters', '', '- - doc'],
     ['a parameter', '<xsl:with-param name="p" select="\'P\'"/>', 'P - doc'],
     ['a tunnel parameter', '<xsl:with-param name="q" select="\'Q\'" tunnel="yes"/>', '- Q doc'],
+    ['a parameter, awaited', '<xsl:with-param name="p" select="w:wait(\'P\')"/>', 'P - doc'],
     [
       'both, awaited',
       '<xsl:with-param name="p" select="w:wait(\'P\')"/><xsl:with-param name="q" select="w:wait(\'Q\')" tunnel="yes"/>',
@@ -26,6 +29,8 @@ describe('xsl:call-template (XSLT §10.1)', () => {
   ])('runs the template with the focus of the caller and %s', async (_label, parameters, expected) => {
     const declarations = `${TEMPLATE}<xsl:template match="doc"><xsl:call-template name="t">${parameters}</xsl:call-template></xsl:template>`;
     expect(await transformWithPromises(declarations)).toBe(expected);
+    expect(await transformWithPromises(declarations, '<doc/>', WITHOUT_PROMISES)).toBe(expected);
+    expect(transform(PAUSE_DECLARATIONS + declarations, '<doc/>', WITHOUT_PROMISES)).toBe(expected);
   });
 
   it('passes on the tunnel parameters it was given when it passes none', () => {

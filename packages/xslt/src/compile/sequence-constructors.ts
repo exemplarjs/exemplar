@@ -211,7 +211,7 @@ export function compileConstructor(
 
 /**
  * The expression that gives what an instruction makes, where it only selects a value: `xsl:sequence` alone, after
- * variables, or in each branch of a choice; undefined for any other, and for variables or a choice that may wait.
+ * variables, or in each branch of a choice; undefined for any other.
  */
 function toExpression(instruction: Instruction): Expression | undefined {
   if (instruction === NO_OP) return EMPTY_SEQUENCE_EXPRESSION;
@@ -221,16 +221,16 @@ function toExpression(instruction: Instruction): Expression | undefined {
     return toIfExpression(instruction.tests, instruction.bodies, instruction.otherwise);
   if (!(instruction instanceof SequenceConstructorInstruction)) return undefined;
   const value = toExpression(instruction.instructions.at(-1) as Instruction);
-  if (value === undefined || value.isAsync) return undefined;
+  if (value === undefined) return undefined;
   const bindings: Binding[] = [];
   for (const variable of instruction.instructions.slice(0, -1)) {
-    if (!(variable instanceof VariableInstruction) || variable.select.isAsync) return undefined;
+    if (!(variable instanceof VariableInstruction)) return undefined;
     bindings.push({ expression: variable.select, slot: variable.slot });
   }
   return new LetExpression(bindings, value);
 }
 
-/** The expression that gives what a choice makes, where every branch only selects a value and nothing may wait. */
+/** The expression that gives what a choice makes, where every branch only selects a value. */
 function toIfExpression(
   tests: readonly Expression[],
   bodies: readonly Instruction[],
@@ -238,9 +238,8 @@ function toIfExpression(
 ): Expression | undefined {
   const branches = bodies.map((body) => toExpression(body));
   const otherwiseBranch = toExpression(otherwise);
-  if ([...tests, ...branches, otherwiseBranch].some((expression) => expression === undefined || expression.isAsync))
-    return undefined;
-  return new IfExpression(tests, branches as Expression[], otherwiseBranch as Expression);
+  if (otherwiseBranch === undefined || branches.includes(undefined)) return undefined;
+  return new IfExpression(tests, branches as Expression[], otherwiseBranch);
 }
 
 /**

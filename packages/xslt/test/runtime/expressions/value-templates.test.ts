@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { XdmAtomicValue, type XdmValue } from '@exemplarjs/xdm';
 import { SingletonSequence } from '@exemplarjs/xdm/internal';
 import { ASYNC, SYNCHRONOUS } from '@exemplarjs/xpath/internal';
+import { ConstantValue } from '@/runtime/expressions/expressions';
 import {
   ConstantTemplate,
   CompositeTemplate,
@@ -36,6 +37,14 @@ describe('a value template (XSLT §5.6)', () => {
     expect(single.isAsync && composite.isAsync).toBe(true);
     expect(await single.evaluateAsStringAsync(context)).toBe('b');
     expect(await composite.evaluateAsStringAsync(context)).toBe('ab');
+    expect(await new CompositeTemplate([single, single]).evaluateAsStringAsync(context)).toBe('bb');
+  });
+
+  it('gives its text synchronously when none of its async expressions is pending', () => {
+    const asyncConstant = new ConstantValue(new SingletonSequence(XdmAtomicValue.string('b')));
+    asyncConstant.isAsync = true;
+    const composite = new CompositeTemplate([new ConstantTemplate('a'), new SingleExpressionTemplate(asyncConstant)]);
+    expect(composite.evaluateAsStringAsync(context)).toBe('ab');
   });
 });
 

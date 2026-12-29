@@ -15,7 +15,7 @@ import { booleanResult, integerResult, onlyItem } from '@/functions/core/values'
 import type { FunctionDefinition } from '@/functions/function-library';
 import { choiceOption, optionsArgument } from '@/functions/options';
 import { defineFunction } from '@/functions/signatures';
-import { flatMapIndexes } from '@/runtime/awaitable';
+import { after, mapIndexes } from '@/runtime/awaitable';
 import { callFunction } from '@/runtime/function-items';
 
 /** Keeps the entry a map has already. */
@@ -93,10 +93,11 @@ export const MAP_FUNCTIONS: readonly FunctionDefinition[] = [
     ([map, action]) => {
       const entries = [...onlyItem<XdmMap>(map).entries()];
       const each = onlyItem<XdmFunction>(action);
-      return flatMapIndexes(entries.length, (index) => {
+      const results = mapIndexes(entries.length, (index) => {
         const [key, value] = entries[index] as [XdmAtomicValue, XdmValue];
         return callFunction(each, [new SingletonSequence(key), value]);
       });
+      return after(results, concatenated);
     }
   ),
 ];

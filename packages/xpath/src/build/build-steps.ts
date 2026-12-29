@@ -9,8 +9,8 @@ import { PathExpression } from '@/expressions/navigation/path-expression';
 import {
   ConditionPredicate,
   LastPredicate,
+  LiteralPositionPredicate,
   PositionalPredicate,
-  PositionPredicate,
   type Predicate,
 } from '@/expressions/navigation/predicate';
 import { READS_POSITION_OR_SIZE } from '@/runtime/dynamic-context';
@@ -42,7 +42,7 @@ export function literalPosition(syntax: ExpressionSyntax): number | undefined {
 /** Builds a predicate over items of a type: a literal position, `last()`, a condition, or any other. */
 function buildPredicate(syntax: ExpressionSyntax, context: BuildContext, itemType: StaticType): Predicate {
   const position = literalPosition(syntax);
-  if (position !== undefined) return new PositionPredicate(position);
+  if (position !== undefined) return new LiteralPositionPredicate(position);
   if (isLastCall(syntax, context.staticContext)) return new LastPredicate();
   const { built: expression, slots } = context.buildRepeated(context.depth, () =>
     context.withFocusType(withCardinality(itemType, 'one'), () => build(syntax, context))
@@ -71,7 +71,7 @@ export function buildAxisStep(syntax: AxisStepSyntax, context: BuildContext): Ax
   }
   const conditionSlots = cached.length === 0 ? undefined : cached;
   const positioned = predicates[index];
-  const position = positioned instanceof PositionPredicate ? positioned.position : undefined;
+  const position = positioned instanceof LiteralPositionPredicate ? positioned.position : undefined;
   // A position before the first keeps nothing, so its predicate is all that is left, and no condition is tested.
   if (positioned !== undefined && position !== undefined && position < 1)
     return new AxisStep({

@@ -308,12 +308,12 @@ that compares true.
 **Predicates.** A predicate that is a number picks a position; anything else is a condition. The builder tells them
 apart from the static type and the focus bits:
 
-| Predicate                  | Class                 | Meaning                                          |
-| -------------------------- | --------------------- | ------------------------------------------------ |
-| `[1]`, a literal integer   | `PositionPredicate`   | The item at that position                        |
-| `[last()]`                 | `LastPredicate`       | The last item                                    |
-| `[@id]`, `[@type = 'a']`   | `ConditionPredicate`  | Reads no position and cannot be a number: a test |
-| `[position() < 3]`, `[$n]` | `PositionalPredicate` | Anything else, decided item by item              |
+| Predicate                  | Class                      | Meaning                                          |
+| -------------------------- | -------------------------- | ------------------------------------------------ |
+| `[1]`, a literal integer   | `LiteralPositionPredicate` | The item at that position                        |
+| `[last()]`                 | `LastPredicate`            | The last item                                    |
+| `[@id]`, `[@type = 'a']`   | `ConditionPredicate`       | Reads no position and cannot be a number: a test |
+| `[position() < 3]`, `[$n]` | `PositionalPredicate`      | Anything else, decided item by item              |
 
 **Other choices.**
 
@@ -371,7 +371,7 @@ itself is made only when an expression asks for it.
 item it filters, and the right side of `!` of every item of its left. Making a context for each would cost more than
 many tests. So the loop takes one context of its own, a **frame**, and moves it from item to item:
 `moveToNode(tree, index)` for a node by index, `moveToAttribute(tree, index)` for an attribute by index,
-`moveToItem(item)` for any item, and `moveToItemAt(item, position, size)` where the expression may read its place.
+`moveToItem(item)` for any item, and `moveToItemIn(items, index, size)` where the expression may read its place.
 
 ```
  //item[@type = 'a']
@@ -552,7 +552,13 @@ quantifiers, `if`, `and`, `or`, paths, steps, filters, `!` and inline functions.
 
 **Where a promise can come from.** Only a call of a function that may wait (`AsyncFunctionCall`) and a dynamic call
 (`DynamicCall`) can be given a promise. Their plain forms raise an error if that happens, which catches any mistake in
-the rules above.
+the rules above. A call of a function whose body is an expression (`BodyCall`) asks the body itself, so what waits there
+is a call inside it.
+
+**Waiting takes little recursion depth.** A function that may wait can call itself, and most of its calls find nothing
+pending, so `evaluateAsync` leaves at most one frame more of the call stack open while it asks another part than the
+plain forms do. It works in a loop, without a callback for each value. Once a value is a promise, an `async` method of
+its own goes on from it, since a closure made in the loop would enlarge its frame on every level.
 
 **A part that may wait is never cached**, since its value may not be there yet.
 

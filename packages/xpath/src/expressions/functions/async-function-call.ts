@@ -19,6 +19,12 @@ export class AsyncFunctionCall extends FunctionCall {
   }
 
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
-    return locateRejection(this.call(context), errorAt, this.start);
+    const value = this.call(context);
+    return value instanceof Promise ? this.locateRejection(value) : value;
+  }
+
+  /** A pending value, its rejection located at the call; apart, as the longer call would enlarge its caller's frame. */
+  protected locateRejection(value: Promise<XdmValue>): Awaitable<XdmValue> {
+    return locateRejection(value, errorAt, this.start);
   }
 }

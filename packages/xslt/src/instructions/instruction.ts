@@ -2,7 +2,7 @@ import type { XdmValue } from '@exemplarjs/xdm';
 import type { Location } from '@exemplarjs/xml';
 import { type Awaitable, type DynamicContext, type Expression, locateRejection } from '@exemplarjs/xpath/internal';
 import { errorAtLocation } from '@/errors';
-import { evaluateAll, evaluateIn } from '@/runtime/core';
+import { awaitValues, isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
 
 /**
@@ -43,7 +43,8 @@ export abstract class SelectInstruction extends Instruction {
 
   /** Evaluates `select`, waiting for it where it may wait, then uses its value. */
   run(context: DynamicContext, out: Output): Awaitable<void> {
-    const value = this.select.isAsync ? evaluateIn(this.select, context) : this.select.evaluate(context);
+    const { select } = this;
+    const value = select.isAsync && isAsyncRun(context) ? select.evaluateAsync(context) : select.evaluate(context);
     if (value instanceof Promise) return value.then((items) => this.consume(items, context, out));
     return this.consume(value, context, out);
   }
@@ -65,14 +66,24 @@ export abstract class ValuesInstruction extends Instruction {
 
   /** Evaluates every expression, each waited for where it may wait, then uses their values. */
   run(context: DynamicContext, out: Output): Awaitable<void> {
-    const { values } = this;
-    if (this.hasAsyncValues && context.environment.resources.isAsync)
-      return evaluateAll(values, context, (evaluated) => this.consumeAll(evaluated, context, out));
+    const evaluatesAsync = this.hasAsyncValues && isAsyncRun(context);
     // A copy has just the room the values take, and each value replaces its expression.
-    const evaluated: (Expression | XdmValue)[] = values.slice();
-    for (let index = 0; index < values.length; index++)
-      evaluated[index] = (values[index] as Expression).evaluate(context);
-    return this.consumeAll(evaluated as XdmValue[], context, out);
+    const operands: (Expression | Awaitable<XdmValue>)[] = this.values.slice();
+    for (let index = 0; index < operands.length; index++) {
+      const expression = operands[index] as Expression;
+      operands[index] = evaluatesAsync ? expression.evaluateAsync(context) : expression.evaluate(context);
+      if (operands[index] instanceof Promise) return this.consumeAfter(operands, context, out);
+    }
+    return this.consumeAll(operands as XdmValue[], context, out);
+  }
+
+  /** Uses the values once the pending one arrives and those left are evaluated. */
+  protected async consumeAfter(
+    operands: readonly (Expression | Awaitable<XdmValue>)[],
+    context: DynamicContext,
+    out: Output
+  ): Promise<void> {
+    return this.consumeAll(await awaitValues(operands, context), context, out);
   }
 
   /** Uses the values, in the order of their expressions. */

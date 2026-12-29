@@ -15,30 +15,34 @@ export class LetExpression extends DelegatingExpression {
     super(body.type, readsOfBindings(bindings, body));
     this.#bindings = bindings;
     this.#body = body;
+    this.isAsync = body.isAsync || bindings.some(({ expression }) => expression.isAsync);
   }
 
   /** Evaluates each binding's value into its slot, in order, each in scope for those after it; gives the body, to ask next. */
   protected delegateFor(context: DynamicContext): Expression {
-    for (const binding of this.#bindings) context.variables[binding.slot] = binding.expression.evaluate(context);
+    // An index, as an iterator's state costs recursion depth while a value is evaluated.
+    for (let index = 0; index < this.#bindings.length; index++) {
+      const binding = this.#bindings[index] as Binding;
+      context.variables[binding.slot] = binding.expression.evaluate(context);
+    }
     return this.#body;
   }
 
-  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
-    return this.isAsync ? this.#bindFrom(context, 0) : this.evaluate(context);
+  protected override delegateForAsync(context: DynamicContext): Awaitable<Expression> {
+    for (let index = 0; index < this.#bindings.length; index++) {
+      const { expression, slot } = this.#bindings[index] as Binding;
+      const value = expression.evaluateAsync(context);
+      if (value instanceof Promise) return this.bodyAfter(value, index, context);
+      context.variables[slot] = value;
+    }
+    return this.#body;
   }
 
-  /** Binds the values from the binding at `index` on, waiting for one that is pending, then gives the body's value. */
-  #bindFrom(context: DynamicContext, index: number): Awaitable<XdmValue> {
-    for (let next = index; next < this.#bindings.length; next++) {
-      const { expression, slot } = this.#bindings[next] as Binding;
-      const bound = expression.evaluateAsync(context);
-      if (bound instanceof Promise)
-        return bound.then((resolved) => {
-          context.variables[slot] = resolved;
-          return this.#bindFrom(context, next + 1);
-        });
-      context.variables[slot] = bound;
-    }
-    return this.#body.evaluateAsync(context);
+  /** The body once the pending value of the binding at an index arrives, and those after it are bound. */
+  protected async bodyAfter(value: Promise<XdmValue>, index: number, context: DynamicContext): Promise<Expression> {
+    context.variables[(this.#bindings[index] as Binding).slot] = await value;
+    for (const { expression, slot } of this.#bindings.slice(index + 1))
+      context.variables[slot] = await expression.evaluateAsync(context);
+    return this.#body;
   }
 }

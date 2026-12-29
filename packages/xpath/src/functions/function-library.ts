@@ -82,7 +82,8 @@ export interface NodeToString {
 /**
  * The body of a function that is an expression run in a context made from the arguments, as a
  * stylesheet function's is. A call asks the body for the form the call is asked for, so that a
- * test of `f:is-empty(.)` asks the body for its truth, with no value made between.
+ * test of `f:is-empty(.)` asks the body for its truth, with no value made between. The body locates
+ * its own errors, and waits where the function may.
  */
 export interface CallBody {
   /** The body, asked for at each call, as it may be compiled after the calls of it are. */
@@ -116,7 +117,7 @@ interface FunctionDescriptor {
   readonly argumentTruth?: 'same' | 'negated';
   /** How it is called on plain values, when its parameters or its result have plain kinds. */
   readonly plain?: PlainForm;
-  /** Its body, when it is an expression that gives its value at once. */
+  /** Its body, when it is an expression that a call may ask directly. */
   readonly body?: CallBody;
   /** What it gives of the context node as a string, for a function of the context node such as `name()`. */
   readonly nodeToString?: NodeToString;
@@ -160,7 +161,7 @@ function acceptsArity(definition: FunctionDefinition, arity: number): boolean {
  */
 export class FunctionLibrary {
   /** The functions by namespace, then by local name, the last added first. */
-  readonly #names = new Map<string, Map<string, FunctionDefinition[]>>();
+  readonly #definitions = new Map<string, Map<string, FunctionDefinition[]>>();
   /** Says where to find a function the library lacks, for the error that names it. */
   readonly missingFunctionHint: (namespaceURI: string, localName: string) => string | undefined;
 
@@ -179,7 +180,7 @@ export class FunctionLibrary {
   add(...definitions: readonly FunctionDefinition[]): this {
     for (const definition of definitions) {
       const { namespaceURI, localName } = definition;
-      const inNamespace = computeIfAbsent(this.#names, namespaceURI, () => new Map());
+      const inNamespace = computeIfAbsent(this.#definitions, namespaceURI, () => new Map());
       computeIfAbsent(inNamespace, localName, () => []).unshift(definition);
     }
     return this;
@@ -188,13 +189,14 @@ export class FunctionLibrary {
   /** Whether the library has a function of a name, of any number of arguments. */
   hasName(namespaceURI: string, localName: string): boolean {
     return (
-      this.#names.get(namespaceURI)?.has(localName) === true || this.#base?.hasName(namespaceURI, localName) === true
+      this.#definitions.get(namespaceURI)?.has(localName) === true ||
+      this.#base?.hasName(namespaceURI, localName) === true
     );
   }
 
   /** The function with a name and number of arguments, or undefined. */
   find(namespaceURI: string, localName: string, arity: number): FunctionDefinition | undefined {
-    const named = this.#names.get(namespaceURI)?.get(localName);
+    const named = this.#definitions.get(namespaceURI)?.get(localName);
     const found = named?.find((definition) => acceptsArity(definition, arity));
     return found ?? this.#base?.find(namespaceURI, localName, arity);
   }

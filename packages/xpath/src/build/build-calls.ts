@@ -94,7 +94,7 @@ function compatiblePlainArgument(
  * A call on plain values, for a function that has a plain form: each argument asked directly where
  * its static type is sure to give its parameter's kind, and converted first where it is not.
  * Undefined for a function without one, or whose form does not hold for these arguments.
- * `parts` are those of the call as it is compiled in general.
+ * `cfg` is that of the call as it is compiled in general.
  */
 function buildPlainCall(
   definition: FunctionDefinition,
@@ -166,11 +166,11 @@ function buildLibraryCall(
     type: typeOfSequenceType(definition.returnType),
     reads: definition.reads ?? READS_NOTHING,
   };
+  // A function's body is called in general as an item, and in compatibility mode.
+  if (definition.body !== undefined && forItem === undefined && !compatible) return new BodyCall(cfg, definition.body);
   if (isAsyncCall) return new AsyncFunctionCall(cfg);
   // An item's form has no other.
   if (forItem !== undefined) return new FunctionCall(cfg);
-  // A stylesheet function's body in compatibility mode is called in general.
-  if (definition.body !== undefined) return compatible ? new FunctionCall(cfg) : new BodyCall(cfg, definition.body);
   return buildPlainCall(definition, cfg, types, context) ?? new FunctionCall(cfg);
 }
 

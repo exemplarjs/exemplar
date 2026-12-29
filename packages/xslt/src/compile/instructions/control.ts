@@ -73,13 +73,11 @@ export function compileVariable(compiler: ElementCompiler): Instruction {
   return new VariableInstruction(compiler.location, value, slot);
 }
 
-/** `xsl:if`; one whose test can wait is a choice of one test. */
+/** `xsl:if`: its body, run when its test holds. */
 export function compileIf(compiler: ElementCompiler): Instruction {
   const test = compiler.compileRequiredExpression('test');
   const body = compileConstructor(compiler);
-  const { location } = compiler;
-  if (test.isAsync) return new ChooseInstruction(location, [test], [body], NO_OP);
-  return new IfInstruction(location, test, body);
+  return new IfInstruction(compiler.location, test, body);
 }
 
 /** `xsl:choose`: the first `xsl:when` whose test holds, or `xsl:otherwise`. */

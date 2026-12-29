@@ -1,7 +1,7 @@
 import type { NamespaceBinding } from '@exemplarjs/xdm';
 import type { Location } from '@exemplarjs/xml';
-import { after, type Awaitable, type DynamicContext } from '@exemplarjs/xpath/internal';
-import { FINISHED, forEachIndex } from '@/runtime/core';
+import type { Awaitable, DynamicContext } from '@exemplarjs/xpath/internal';
+import { FINISHED, isAsyncRun } from '@/runtime/core';
 import type { ValueTemplate } from '@/runtime/expressions/value-templates';
 import type { Output } from '@/runtime/output/output';
 import { Instruction } from '../instruction.ts';
@@ -57,16 +57,25 @@ export class LiteralAttributesInstruction extends Instruction {
 
   run(context: DynamicContext, out: Output): Awaitable<void> {
     const { attributes } = this;
-    if (!this.isAsync || !context.environment.resources.isAsync) {
-      for (let index = 0; index < attributes.length; index++) {
-        const attribute = attributes[index] as LiteralAttribute;
-        out.attribute(attribute.name, attribute.uri, attribute.template.evaluateAsString(context));
-      }
-      return FINISHED;
-    }
-    return forEachIndex(attributes.length, (index) => {
+    const evaluatesAsync = this.isAsync && isAsyncRun(context);
+    for (let index = 0; index < attributes.length; index++) {
       const { name, uri, template } = attributes[index] as LiteralAttribute;
-      return after(template.evaluateAsStringAsync(context), (text) => out.attribute(name, uri, text));
-    });
+      const text = evaluatesAsync ? template.evaluateAsStringAsync(context) : template.evaluateAsString(context);
+      if (typeof text !== 'string') return this.writeAfter(text, index, context, out);
+      out.attribute(name, uri, text);
+    }
+    return FINISHED;
+  }
+
+  /** Writes the attribute at an index once its text arrives, then those after it. */
+  protected async writeAfter(
+    pending: Promise<string>,
+    index: number,
+    context: DynamicContext,
+    out: Output
+  ): Promise<void> {
+    const { name, uri } = this.attributes[index] as LiteralAttribute;
+    out.attribute(name, uri, await pending);
+    return new LiteralAttributesInstruction(this.attributes.slice(index + 1)).run(context, out);
   }
 }

@@ -1,19 +1,11 @@
+import type { XdmValue } from '@exemplarjs/xdm';
 import type { Location } from '@exemplarjs/xml';
-import {
-  type Awaitable,
-  type DynamicContext,
-  effectiveBooleanValue,
-  type Expression,
-  locateRejection,
-} from '@exemplarjs/xpath/internal';
-import { evaluateIn } from '@/runtime/core';
+import { type Awaitable, type DynamicContext, type Expression, locateRejection } from '@exemplarjs/xpath/internal';
+import { isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
 import { errorAtInstruction, Instruction, runInstruction } from '../instruction.ts';
 
-/**
- * `xsl:choose`: the body of the first test that holds, or `otherwise`; also `xsl:if` with a test that can wait. Tests
- * that can wait are each waited for in turn.
- */
+/** `xsl:choose`: the body of the first test that holds, or `otherwise`; tests that can wait are each waited for in turn. */
 export class ChooseInstruction extends Instruction {
   readonly tests: readonly Expression[];
   readonly bodies: readonly Instruction[];
@@ -34,15 +26,18 @@ export class ChooseInstruction extends Instruction {
   }
 
   run(context: DynamicContext, out: Output): Awaitable<void> {
-    if (this.isAsync && context.environment.resources.isAsync) return this.chooseFrom(0, context, out);
     const { tests } = this;
-    let body = this.otherwise;
-    for (let index = 0; index < tests.length; index++) {
-      if ((tests[index] as Expression).effectiveBooleanValue(context)) {
-        body = this.bodies[index] as Instruction;
-        break;
+    let body: Awaitable<Instruction> = this.otherwise;
+    if (this.isAsync && isAsyncRun(context)) {
+      body = this.#chooseBody(context);
+      if (body instanceof Promise) return this.runAfter(body, context, out);
+    } else
+      for (let index = 0; index < tests.length; index++) {
+        if ((tests[index] as Expression).effectiveBooleanValue(context)) {
+          body = this.bodies[index] as Instruction;
+          break;
+        }
       }
-    }
     try {
       return locateRejection(body.run(context, out), errorAtInstruction, body);
     } catch (error) {
@@ -50,21 +45,26 @@ export class ChooseInstruction extends Instruction {
     }
   }
 
-  /** Runs the body of the first test from `from` on that holds, each test waited for in turn. */
-  chooseFrom(from: number, context: DynamicContext, out: Output): Awaitable<void> {
-    const { tests, bodies } = this;
-    for (let index = from; index < tests.length; index++) {
-      const test = tests[index] as Expression;
-      const value = evaluateIn(test, context);
-      const body = bodies[index] as Instruction;
-      if (value instanceof Promise)
-        return value.then((resolved) =>
-          effectiveBooleanValue(resolved)
-            ? runInstruction(body, context, out)
-            : this.chooseFrom(index + 1, context, out)
-        );
-      if (effectiveBooleanValue(value)) return runInstruction(body, context, out);
+  /** The body the tests choose in a run that waits, given back as a frame left open while it runs costs recursion depth. */
+  #chooseBody(context: DynamicContext): Awaitable<Instruction> {
+    for (let index = 0; index < this.tests.length; index++) {
+      const value = (this.tests[index] as Expression).evaluateAsync(context);
+      if (value instanceof Promise) return this.bodyAfter(value, index);
+      if ((this.tests[index] as Expression).effectiveBooleanValueOf(value)) return this.bodies[index] as Instruction;
     }
-    return runInstruction(this.otherwise, context, out);
+    return this.otherwise;
+  }
+
+  /** The body once the pending test at an index arrives: its own, or the choice that is left. */
+  protected async bodyAfter(value: Promise<XdmValue>, index: number): Promise<Instruction> {
+    if ((this.tests[index] as Expression).effectiveBooleanValueOf(await value))
+      return this.bodies[index] as Instruction;
+    const next = index + 1;
+    return new ChooseInstruction(undefined, this.tests.slice(next), this.bodies.slice(next), this.otherwise);
+  }
+
+  /** Runs the body once it is known. */
+  protected async runAfter(body: Promise<Instruction>, context: DynamicContext, out: Output): Promise<void> {
+    return runInstruction(await body, context, out);
   }
 }

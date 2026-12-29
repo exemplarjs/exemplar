@@ -58,7 +58,6 @@ export function declareFunction({ element, original }: Declaration, compiler: St
     isAsync || runsDeclaredBody ? declaredImplementation : synchronousImplementation(declaredImplementation);
   // An external function may have side effects, and one with `new-each-time="yes"` gives new nodes at each call.
   const preventsCaching = isExternal || parseNewEachTime(element) === true;
-  const callBody = declaredImplementation === body.run && !isAsync ? body : undefined;
   const definition: FunctionDefinition = {
     namespaceURI: name.namespaceURI,
     localName: name.localName,
@@ -68,7 +67,7 @@ export function declareFunction({ element, original }: Declaration, compiler: St
     preventsCaching,
     implementationForCall: () => implementation,
     // A call asks the body itself for the form it needs, where the call does nothing but run it.
-    ...(callBody !== undefined && { body: callBody }),
+    ...(declaredImplementation === body.run && { body }),
   };
   // An abstract function is only a placeholder for a call to bind to, so `function-lookup` does not find it.
   const library = isAbstract(element) ? compiler.boundFunctions : compiler.packageFunctions;

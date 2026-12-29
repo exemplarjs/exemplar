@@ -40,6 +40,8 @@ export interface DeclaredPackage {
   /** Finishes its compiler and theirs once every body is compiled. */
   readonly finish: () => void;
   readonly components: readonly Component[];
+  /** The call graph keys of what may wait in it, as `analyzeAsync` gives them. */
+  readonly asyncKeys: ReadonlySet<string>;
 }
 
 /** What using packages needs: the packages to choose from, how to make a compiler for a stylesheet or a use and declare it, and those being used. */

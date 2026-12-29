@@ -22,7 +22,7 @@ import {
 } from '@exemplarjs/xpath/internal';
 import { type AttributeExpression, convertToType, dynamicError, errorAtLocation, errorInExpression } from '@/errors';
 import { errorAtInstruction, type Instruction } from '@/instructions/instruction';
-import { requireSynchronous } from '@/runtime/core';
+import { isAsyncRun, requireSynchronous } from '@/runtime/core';
 import { CheckedOutput, type ResultCheck, resultCheckOf } from '@/runtime/output/checked-output';
 import { type Output, OutputRole } from '@/runtime/output/output';
 import { SequenceOutput } from '@/runtime/output/sequence-output';
@@ -53,13 +53,14 @@ export class CurrentItemExpression extends DelegatingExpression {
     return this.#inner;
   }
 
-  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
-    return this.delegateFor(context).evaluateAsync(context);
-  }
-
   override get pushesItems(): boolean {
     return this.#inner.pushesItems;
   }
+}
+
+/** A value, its rejection located in its expression's attribute; apart, as the longer call would enlarge its caller's frame. */
+function locateRejectionIn(value: Awaitable<XdmValue>, expression: LocatedExpression): Awaitable<XdmValue> {
+  return locateRejection(value, errorInExpression, expression);
 }
 
 /**
@@ -103,6 +104,14 @@ export class LocatedExpression extends SingleOperandExpression implements Attrib
     }
   }
 
+  override effectiveBooleanValueOf(value: XdmValue): boolean {
+    try {
+      return this.operand.effectiveBooleanValueOf(value);
+    } catch (error) {
+      throw errorInExpression(error, this);
+    }
+  }
+
   override evaluateAsString(context: DynamicContext): string | undefined {
     try {
       return this.operand.evaluateAsString(context);
@@ -113,7 +122,7 @@ export class LocatedExpression extends SingleOperandExpression implements Attrib
 
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
     try {
-      return locateRejection(this.operand.evaluateAsync(context), errorInExpression, this);
+      return locateRejectionIn(this.operand.evaluateAsync(context), this);
     } catch (error) {
       throw errorInExpression(error, this);
     }
@@ -214,9 +223,7 @@ class SynchronousExpression extends SingleOperandExpression {
 
   evaluate(context: DynamicContext): XdmValue {
     const { operand } = this;
-    return requireSynchronous(
-      context.environment.resources.isAsync ? operand.evaluateAsync(context) : operand.evaluate(context)
-    );
+    return requireSynchronous(isAsyncRun(context) ? operand.evaluateAsync(context) : operand.evaluate(context));
   }
 }
 
@@ -332,11 +339,17 @@ export abstract class BodyValue extends Expression {
     // The catch is inline, as a helper call costs recursion depth.
     let pending: Awaitable<void>;
     try {
-      pending = locateRejection(body.run(bodyContext, out), errorAtInstruction, body);
+      pending = body.run(bodyContext, out);
     } catch (error) {
       throw errorAtInstruction(error, body);
     }
-    return pending === undefined ? out.finishValue() : pending.then(() => out.finishValue());
+    return pending === undefined ? out.finishValue() : this.valueAfter(pending, out);
+  }
+
+  /** The value once the instructions, still pending, are done; apart, as the longer calls would enlarge its caller's frame. */
+  protected async valueAfter(pending: Promise<void>, out: SequenceOutput | TreeOutput): Promise<XdmValue> {
+    await locateRejection(pending, errorAtInstruction, this.body);
+    return out.finishValue();
   }
 
   /** The output its instructions write to in their context, which then gives the value. */

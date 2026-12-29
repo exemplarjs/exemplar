@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { XdmAtomicValue, type XdmNode, XdmValue } from '@exemplarjs/xdm';
-import { Expression } from '@/expressions/expression';
+import { DelegatingExpression, Expression } from '@/expressions/expression';
 import { DynamicContext, type Environment, READS_ITEM } from '@/runtime/dynamic-context';
 import { allItems } from '@/runtime/item-streams';
 import { StaticTypes } from '@/types/static-type';
@@ -70,5 +70,26 @@ describe('the forms an expression has by default', () => {
     frame.moveToItem(EMPTY);
     expect(expression.evaluateAsString(frame)).toBeUndefined();
     expect(expression.effectiveBooleanValue(frame)).toBe(false);
+  });
+});
+
+describe('an expression that delegates to another', () => {
+  /** An expression that gives what another gives. */
+  class Delegating extends DelegatingExpression {
+    readonly #delegate = new ChildStrings();
+
+    constructor() {
+      super(StaticTypes.ANY_ITEMS, READS_ITEM);
+      this.isAsync = true;
+    }
+
+    protected delegateFor(): Expression {
+      return this.#delegate;
+    }
+  }
+
+  it('evaluates the expression it picks in an async evaluation', () => {
+    const context = focusOn(ROOT);
+    expect(new Delegating().evaluateAsync(context)).toEqual(new ChildStrings().evaluate(context));
   });
 });

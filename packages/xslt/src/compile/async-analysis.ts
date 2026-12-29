@@ -1,7 +1,7 @@
 import { Axis, NodeKind, type XdmNode } from '@exemplarjs/xdm';
 import { expandedKey, type FunctionLibrary, isAsync, typeOfSequenceType } from '@exemplarjs/xpath/internal';
 import { computeIfAbsent } from '@/runtime/core';
-import { EXEMPLAR_NAMESPACE, isXslt, parseValueTemplate, XSLT_NAMESPACE } from '@/stylesheet/syntax';
+import { EXEMPLAR_NAMESPACE, isXslt, ORIGINAL_KEY, parseValueTemplate, XSLT_NAMESPACE } from '@/stylesheet/syntax';
 import { TEMPLATE_CALLS } from '@/stylesheet/vocabulary';
 import type { Declaration } from './declarations.ts';
 import { ExpressionAnalysis } from './expressions.ts';
@@ -46,9 +46,14 @@ interface ScanContext {
   readonly mapOrArrayVariables: ReadonlySet<string>;
 }
 
-/** The variables and parameters of the stylesheet, by expanded key, every declaration of which says it holds a map or an array. */
+/**
+ * The variables and parameters of the stylesheet, by expanded key, every declaration of which says it holds a map or an
+ * array, those accepted from the packages it uses among them.
+ */
 function findMapOrArrayVariables(declarations: readonly Declaration[], compiler: StylesheetCompiler): Set<string> {
-  const isMapOrArrayByKey = new Map<string, boolean>();
+  const isMapOrArrayByKey = new Map(
+    [...compiler.globalsByKey].map(([key, { type }]) => [key, typeOfSequenceType(type).isMapOrArray === true])
+  );
   for (const { element: top } of declarations) {
     const elements = ['variable', 'param'].flatMap((localName) => [
       ...top.axis(Axis.DESCENDANT_OR_SELF, { namespaceURI: XSLT_NAMESPACE, localName }),
@@ -145,6 +150,7 @@ function nodeKeyOf(element: XdmNode, compiler: StylesheetCompiler): string | und
 function callGraphOf(
   declarations: readonly Declaration[],
   overrideElements: readonly XdmNode[],
+  usedAsyncKeys: readonly string[],
   stylesheetScan: ScanContext
 ): Map<string, Dependencies> {
   const { compiler } = stylesheetScan;
@@ -162,6 +168,10 @@ function callGraphOf(
     scanDeclaration(element, dependencies, { ...stylesheetScan, functions });
   }
   for (const element of overrideElements) dependenciesOf(element)?.add(ASYNC_NODE_KEY);
+  // A used package's templates and accepted variables wait here too, as does an override that reads `$xsl:original`.
+  for (const key of usedAsyncKeys)
+    if (key === TEMPLATES_NODE_KEY || (graph.get(key)?.has(ORIGINAL_KEY) ?? compiler.globalsByKey.has(key)))
+      computeIfAbsent(graph, key, () => new Set()).add(ASYNC_NODE_KEY);
   return graph;
 }
 
@@ -182,13 +192,15 @@ function findAsyncKeys(graph: ReadonlyMap<string, Dependencies>): Set<string> {
  * Finds what of a stylesheet may wait, from what each function, global variable and the templates call and read; in a
  * package compiled for a use, what that use overrides may wait too. Gives the call graph keys of what may: functions
  * as `Q{uri}local#arity`, global variables and parameters by name, and `TEMPLATES_NODE_KEY` for the templates.
+ * `usedAsyncKeys` are those of the packages it uses.
  */
 export function analyzeAsync(
   declarations: readonly Declaration[],
   compiler: StylesheetCompiler,
-  overrideElements: readonly XdmNode[] = []
+  overrideElements: readonly XdmNode[] = [],
+  usedAsyncKeys: readonly string[] = []
 ): ReadonlySet<string> {
   const mapOrArrayVariables = findMapOrArrayVariables(declarations, compiler);
   const scan = { compiler, functions: compiler.boundFunctions, mapOrArrayVariables };
-  return findAsyncKeys(callGraphOf(declarations, overrideElements, scan));
+  return findAsyncKeys(callGraphOf(declarations, overrideElements, usedAsyncKeys, scan));
 }

@@ -1,6 +1,3 @@
-import type { XdmValue } from '@exemplarjs/xdm';
-import { concatenated, itemsOf, sequenceOf } from '@exemplarjs/xdm/internal';
-
 /** A value, or a promise of it while a resource it needs has yet to arrive. */
 export type Awaitable<Value> = Value | Promise<Value>;
 
@@ -52,33 +49,4 @@ export function mapIndexes<Result>(
     results.push(result);
   }
   return results;
-}
-
-/** Whether a test holds for an index below `count`: each is tried from `from`, one at a time and waited for, until one holds. */
-export function anyIndexMatches(
-  count: number,
-  test: (index: number) => Awaitable<boolean>,
-  from = 0
-): Awaitable<boolean> {
-  for (let index = from; index < count; index++) {
-    const holds = test(index);
-    if (holds instanceof Promise) {
-      const next = index + 1;
-      return holds.then((found) => found || anyIndexMatches(count, test, next));
-    }
-    if (holds) return true;
-  }
-  return false;
-}
-
-/** The values of a step for each index below `count`, joined into one, as `flatMap` gives them; the steps run as `mapIndexes` runs them. */
-export function flatMapIndexes(count: number, step: (index: number) => Awaitable<XdmValue>): Awaitable<XdmValue> {
-  return after(mapIndexes(count, step), concatenated);
-}
-
-/** The items whose index a test holds for, as `filter` keeps them; the tests run as `mapIndexes` runs them. */
-export function filterItems(items: XdmValue, test: (index: number) => Awaitable<boolean>): Awaitable<XdmValue> {
-  return after(mapIndexes(items.length, test), (holds) =>
-    sequenceOf(itemsOf(items).filter((_, index) => holds[index]))
-  );
 }

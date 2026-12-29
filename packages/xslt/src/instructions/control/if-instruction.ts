@@ -1,10 +1,11 @@
+import type { XdmValue } from '@exemplarjs/xdm';
 import type { Location } from '@exemplarjs/xml';
 import { type Awaitable, type DynamicContext, type Expression, locateRejection } from '@exemplarjs/xpath/internal';
-import { FINISHED } from '@/runtime/core';
+import { FINISHED, isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
-import { BodyInstruction, errorAtInstruction, type Instruction } from '../instruction.ts';
+import { BodyInstruction, errorAtInstruction, type Instruction, runInstruction } from '../instruction.ts';
 
-/** `xsl:if` whose test never waits: its body runs when the test holds. */
+/** `xsl:if`: its body runs when the test holds, once the test has arrived where it can wait. */
 export class IfInstruction extends BodyInstruction {
   readonly test: Expression;
 
@@ -14,12 +15,20 @@ export class IfInstruction extends BodyInstruction {
   }
 
   run(context: DynamicContext, out: Output): Awaitable<void> {
-    if (!this.test.effectiveBooleanValue(context)) return FINISHED;
-    const { body } = this;
+    if (this.test.isAsync && isAsyncRun(context)) {
+      const value = this.test.evaluateAsync(context);
+      if (value instanceof Promise) return this.runAfter(value, context, out);
+      if (!this.test.effectiveBooleanValueOf(value)) return FINISHED;
+    } else if (!this.test.effectiveBooleanValue(context)) return FINISHED;
     try {
-      return locateRejection(body.run(context, out), errorAtInstruction, body);
+      return locateRejection(this.body.run(context, out), errorAtInstruction, this.body);
     } catch (error) {
-      throw errorAtInstruction(error, body);
+      throw errorAtInstruction(error, this.body);
     }
+  }
+
+  /** Runs the body where the test holds, once its pending value arrives. */
+  protected async runAfter(value: Promise<XdmValue>, context: DynamicContext, out: Output): Promise<void> {
+    if (this.test.effectiveBooleanValueOf(await value)) await runInstruction(this.body, context, out);
   }
 }

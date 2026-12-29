@@ -1,8 +1,8 @@
 import { EMPTY_SEQUENCE, type XdmItem, type XdmValue } from '@exemplarjs/xdm';
 import { NodeSequence, nodeSequenceOf, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { clearSlots } from '@/expressions/control/cached-expression';
-import type { Expression } from '@/expressions/expression';
-import { after, type Awaitable, filterItems } from '@/runtime/awaitable';
+import { evaluateForEachAsync, type Expression } from '@/expressions/expression';
+import { after, type Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { predicateMatches } from '@/runtime/predicate-values';
 
@@ -17,14 +17,14 @@ export abstract class Predicate {
   /** The items it keeps; with a limit, it may stop once that many are kept. */
   abstract apply(items: XdmValue, context: DynamicContext, limit?: number): XdmValue;
 
-  /** `apply`, waiting for a predicate that may wait for a resource; one item is asked after another. */
-  applyAsync(items: XdmValue, context: DynamicContext): Awaitable<XdmValue> {
-    return this.apply(items, context);
+  /** `apply`, waiting for the items, and for a predicate that may wait for a resource; one item is asked after another. */
+  applyAsync(items: Awaitable<XdmValue>, context: DynamicContext): Awaitable<XdmValue> {
+    return after(items, (resolved) => this.apply(resolved, context));
   }
 }
 
 /** `[3]`: the item at a position, from 1. */
-export class PositionPredicate extends Predicate {
+export class LiteralPositionPredicate extends Predicate {
   readonly position: number;
 
   constructor(position: number) {
@@ -86,13 +86,13 @@ abstract class ExpressionPredicate extends Predicate {
     return itemsAt(items, matched);
   }
 
-  override applyAsync(items: XdmValue, context: DynamicContext): Awaitable<XdmValue> {
-    const expression = this.expression;
-    if (!expression.isAsync) return this.apply(items, context);
+  override applyAsync(items: Awaitable<XdmValue>, context: DynamicContext): Awaitable<XdmValue> {
+    if (!this.isAsync) return super.applyAsync(items, context);
     clearSlots(this.slots, context);
-    return filterItems(items, (index) =>
-      after(expression.evaluateAsync(context.focusOn(items, index)), (value) => predicateMatches(value, index + 1))
-    );
+    return after(evaluateForEachAsync(this.expression, items, context), (values) => {
+      const matched = [...values.keys()].filter((index) => predicateMatches(values[index] as XdmValue, index + 1));
+      return after(items, (resolved) => itemsAt(resolved, matched));
+    });
   }
 }
 

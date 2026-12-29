@@ -1,6 +1,6 @@
 import type { Location } from '@exemplarjs/xml';
 import { type Awaitable, type DynamicContext, type Expression, locateRejection } from '@exemplarjs/xpath/internal';
-import { createFrame } from '@/runtime/core';
+import { createFrame, isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
 import type { Arguments, Template } from '@/runtime/templates/rules';
 import type { CallerResolver, TemplateCall } from '@/runtime/templates/template-call';
@@ -39,21 +39,20 @@ export class CallTemplateInstruction extends TemplateCallInstruction {
 
   /**
    * Runs the template from this one frame, as each frame left open while a template runs costs recursion depth: the
-   * values passed and the call are made by methods that return first. Values that may wait take `call`.
+   * values passed and the call are made by methods that return first. A value that is pending takes `call`.
    */
   override run(context: DynamicContext, out: Output): Awaitable<void> {
     // A tick for each call, so that an async run lets the event loop run in recursion too.
     const pendingYield = transformOf(context).tick(out);
     if (pendingYield !== undefined) return pendingYield.then(() => this.run(context, out));
     const caller = this.callerResolver.resolve(context);
-    if (this.hasAsyncValues && context.environment.resources.isAsync) return this.callAfterValues(context, caller, out);
+    // Tunnel parameters, and values that may wait, are passed in the call, where the template's parameters find them.
+    const writesToSlots = this.tunnelParameterIds.length === 0 && !(this.hasAsyncValues && isAsyncRun(context));
+    const args = writesToSlots ? undefined : this.evaluateArguments(context, caller);
+    if (args instanceof Promise) return args.then((resolved) => this.call(context, caller, out, resolved));
     const { template } = this;
     const body = template.content;
-    // Tunnel parameters are passed with the others in the call, where the template's parameters find them.
-    const focus =
-      this.tunnelParameterIds.length > 0
-        ? this.#contextIn(caller, context, this.evaluateArguments(context, caller))
-        : this.#enter(caller, context);
+    const focus = args === undefined ? this.#enter(caller, context) : this.#contextIn(caller, context, args);
     if (template.parameters.length > 0) {
       const bound = bindParameters(template.parameters, 0, focus);
       if (bound !== undefined) return bound.then(() => runInstruction(body, focus, out));

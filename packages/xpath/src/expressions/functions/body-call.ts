@@ -1,13 +1,15 @@
+import type { XdmValue } from '@exemplarjs/xdm';
 import { errorAt } from '@/api/xpath-exception';
 import type { ItemSink } from '@/expressions/expression';
 import type { CallBody } from '@/functions/function-library';
+import type { Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { FunctionCall, type FunctionCallConfig } from './function-call.ts';
 
 /**
  * A call of a function whose body is an expression, as a stylesheet function's is. Asked for its
- * truth, its string or a number, it asks the body for that in the context the arguments make, so
- * that no value is made between; `evaluate` is the call's own.
+ * value, its truth, its string or a number, it asks the body for that in the context the arguments
+ * make, so that no value is made between and no other frame stays open while the body runs.
  */
 export class BodyCall extends FunctionCall {
   readonly #body: CallBody;
@@ -26,6 +28,16 @@ export class BodyCall extends FunctionCall {
     } catch (error) {
       throw errorAt(error, this.start);
     }
+  }
+
+  override evaluate(context: DynamicContext): XdmValue {
+    const bodyContext = this.#enter(context);
+    return this.#body.expression().evaluate(bodyContext);
+  }
+
+  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
+    const bodyContext = this.#enter(context);
+    return this.#body.expression().evaluateAsync(bodyContext);
   }
 
   override effectiveBooleanValue(context: DynamicContext): boolean {

@@ -5,7 +5,7 @@ import { dynamicError, spanOf, type XPathException } from '@/api/xpath-exception
 import { Expression, type ItemSink } from '@/expressions/expression';
 import { BodyCall } from '@/expressions/functions/body-call';
 import { Literal } from '@/expressions/values/literal';
-import type { FunctionDefinition } from '@/functions/function-library';
+import { asynchronous, type FunctionDefinition } from '@/functions/function-library';
 import { defineFunction } from '@/functions/signatures';
 import { DynamicContext, type Environment, READS_NOTHING } from '@/runtime/dynamic-context';
 import { StaticTypes } from '@/types/static-type';
@@ -13,7 +13,7 @@ import { built } from '../../helpers/build.ts';
 import { parse } from '../../helpers/evaluate.ts';
 
 /** How often each form of the body was asked. */
-const asked = { value: 0, truth: 0, string: 0, integer: 0, number: 0, written: 0 };
+const callCounts = { value: 0, truth: 0, string: 0, integer: 0, number: 0, written: 0 };
 
 /** A body that gives its function's first argument, and counts the forms it is asked for. */
 class FirstArgument extends Expression {
@@ -22,32 +22,32 @@ class FirstArgument extends Expression {
   }
 
   evaluate(context: DynamicContext): XdmValue {
-    asked.value++;
+    callCounts.value++;
     return context.variables[0] as XdmValue;
   }
 
   override effectiveBooleanValue(context: DynamicContext): boolean {
-    asked.truth++;
+    callCounts.truth++;
     return (context.variables[0] as XdmValue).length > 0;
   }
 
   override evaluateAsString(context: DynamicContext): string | undefined {
-    asked.string++;
+    callCounts.string++;
     return super.evaluateAsString(context);
   }
 
   override evaluateAsInteger(context: DynamicContext): number | undefined {
-    asked.integer++;
+    callCounts.integer++;
     return super.evaluateAsInteger(context);
   }
 
   override evaluateAsNumber(context: DynamicContext): number | undefined {
-    asked.number++;
+    callCounts.number++;
     return super.evaluateAsNumber(context);
   }
 
   override writeTo(context: DynamicContext, sink: ItemSink): void {
-    asked.written++;
+    callCounts.written++;
     if ((context.variables[0] as XdmValue).length === 0) dynamicError('FOER0000', 'nothing to write');
     super.writeTo(context, sink);
   }
@@ -80,13 +80,13 @@ const TREE = parse('<r><x>a</x><x>bc</x></r>');
 describe('a call of a function whose body is an expression', () => {
   it('asks the body for the form the call is asked for, in the context its arguments make', () => {
     expect(compiler.compile('//x[boolean(identity(@none))]').evaluate(TREE).toArray()).toEqual([]);
-    expect(asked).toMatchObject({ value: 0, truth: 2 });
+    expect(callCounts).toMatchObject({ value: 0, truth: 2 });
     expect(compiler.compile('identity-one(//x[2])').evaluateString(TREE)).toBe('bc');
-    expect(asked).toMatchObject({ value: 1, string: 1 });
+    expect(callCounts).toMatchObject({ value: 1, string: 1 });
     expect(compiler.compile('sum(//x/identity-integer(string-length()))').evaluateNumber(TREE)).toBe(3);
-    expect(asked.integer).toBe(2);
+    expect(callCounts.integer).toBe(2);
     expect(compiler.compile('substring("abc", identity-integer(2))').evaluateString(TREE)).toBe('bc');
-    expect(asked.number).toBe(1);
+    expect(callCounts.number).toBe(1);
   });
 
   it('locates an error converting its arguments at the call', () => {
@@ -103,6 +103,17 @@ describe('a call of a function whose body is an expression', () => {
   it('in XPath 1.0 compatibility mode is a general call, converting its arguments as that mode does', () => {
     const compatible = new XPathCompiler({ functions: [{ name: 'test', functions }], xpath10Compatible: true });
     expect(compatible.compile('identity-one(//x)').evaluateString(TREE)).toBe('a');
+  });
+
+  it('evaluates the body of an async function, asynchronously and synchronously', async () => {
+    const failing = {
+      ...identityFunction('identity-async', 'item()*'),
+      implementationForCall: () => () => dynamicError('FOER0000', ''),
+    };
+    const group = { name: 'test', functions: [asynchronous(failing)] };
+    const executable = new XPathCompiler({ functions: [group] }).compile('identity-async(//x)');
+    expect(await executable.evaluateAsync(TREE)).toHaveLength(2);
+    expect(executable.evaluate(TREE)).toHaveLength(2);
   });
 
   it('gives its value as any call does', () => {
@@ -140,7 +151,7 @@ describe('a call of a function whose body is an expression, written to a sink', 
     const written: XdmValue[] = [];
     const call = createBodyCall(new Literal(XdmAtomicValue.string('a')));
     call.writeTo(context, { append: (value) => written.push(value) });
-    expect(asked.written).toBe(1);
+    expect(callCounts.written).toBe(1);
     expect(written.map((value) => (value.at(0) as XdmAtomicValue).value)).toEqual(['a']);
   });
 
