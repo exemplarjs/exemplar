@@ -100,6 +100,18 @@ describe('string functions', () => {
     expect(strings('string-length(codepoints-to-string((9, 10, 13, 57344)))')).toEqual(['4']);
   });
 
+  it.each([0, 127, 128, 129, 256, 257])('make a text of %i characters, and give its code points back', (length) => {
+    const codePoints = Array.from({ length }, (_, index) => (index % 2 === 0 ? 0x1_f6_00 + index : 0x41 + index));
+    const text = `codepoints-to-string((${codePoints.join(', ')}))`;
+    expect(strings(text)).toEqual([String.fromCodePoint(...codePoints)]);
+    expect(strings(`string-to-codepoints(${text})`)).toEqual(codePoints.map(String));
+  });
+
+  it('reject a code point that is not an XML character wherever it is in a long list', () => {
+    for (const before of [127, 128, 300])
+      expect(errorCode(`codepoints-to-string(((1 to ${before}) ! 65, 65534, 65))`)).toBe('FOCH0001');
+  });
+
   it('compare strings by code point', () => {
     expect(strings(`compare("a", "b"), compare("b", "a"), compare("a", "a", ${COLLATION})`)).toEqual(['-1', '1', '0']);
     expect(evaluate('compare((), "a"), codepoint-equal("a", ())')).toEqual([]);
