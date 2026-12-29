@@ -80,6 +80,8 @@ describe('a filter', () => {
       ['(1, 2)[exists(doc("u:" || . || ".xml"))]', '1, 2', '1, 2'],
       ['(1, 2)[count(doc("u:" || . || ".xml")/x)]', '1', '1'],
       ['(doc("u:" || "a.xml")/a/n)[last()]/string()', '2', '2'],
+      // A dynamic call may wait, but gives its value at once here.
+      ['for $f in abs#1 return (1, 3, 5)[$f(-.) = 3]', '3', '3'],
     ]);
   });
 

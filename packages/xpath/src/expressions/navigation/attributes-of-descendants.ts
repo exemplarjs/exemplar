@@ -6,7 +6,7 @@ import type { DynamicContext } from '@/runtime/dynamic-context';
 import { allItems, ArrayStream, type ItemStream } from '@/runtime/item-streams';
 import { StaticTypes } from '@/types/static-type';
 import type { AxisStep } from './axis-step.ts';
-import { stepNode } from './path-expression.ts';
+import { requireNode } from './path-expression.ts';
 
 /**
  * `X//@a`: `//` and the attribute step after it as one, which reads the attributes in the subtrees
@@ -48,7 +48,7 @@ export class AttributesOfDescendants extends StreamedExpression {
     // Attributes and namespace nodes have no subtree; any other node is taken by itself, and what they all give is ordered.
     const found: XdmNode[] = [];
     for (let position = 0; position < nodes.length; position++) {
-      const node = stepNode(nodes.at(position) as XdmItem);
+      const node = requireNode(nodes.at(position) as XdmItem);
       if (!hasNodeIndex(node)) continue;
       const attributes = allItems(this.#step.attributesWithin(node.tree, [node.index], context));
       appendItems(found, attributes as XdmValue<XdmNode>);

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { IfExpression } from '@/expressions/control/if-expression';
 import type { Expression } from '@/expressions/expression';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
@@ -72,7 +72,32 @@ describe('an if expression', () => {
       ['if (doc("u:" || "a.xml")//n = 2) then "y" else "n"', 'y', 'y'],
       ['if (1) then doc("u:" || "b.xml")/b/string() else ()', '3', '3'],
       ['if (()) then 1 else doc("u:" || "b.xml")/b/string()', '3', '3'],
+      // A dynamic call may wait, but gives its value at once here.
+      ['for $f in abs#1 return if ($f(-3) = 3) then "y" else "n"', 'y', 'y'],
+      ['for $f in abs#1 return if ($f(-3) = 9) then "y" else "n"', 'n', 'n'],
       ['if (doc("u:" || "a.xml")//n = 9) then error() else doc("u:" || "b.xml")/b/string()', '3', '3'],
+      [
+        'if (0) then 1 else if (doc("u:" || "b.xml")/b = 9) then 2 else if (doc("u:" || "b.xml")/b = 3) then 3 else 4',
+        '3',
+        '3',
+      ],
     ]);
+  });
+
+  it.each([
+    ['nothing', false],
+    ['the branch', true],
+  ])('reads only the effective boolean value of a synchronous test, where %s is async', async (_, isBranchAsync) => {
+    const [test, branch, otherwise] = ['1 = 1', '2', '3'].map((text) => built(text)) as [
+      Expression,
+      Expression,
+      Expression,
+    ];
+    branch.isAsync = isBranchAsync;
+    const evaluate = vi.spyOn(test, 'evaluate');
+    const context = new DynamicContext(undefined, 0, 0, [], {} as Environment);
+    const value = await new IfExpression([test], [branch], otherwise).evaluateAsync(context);
+    expect(value.at(0)).toMatchObject({ value: 2n });
+    expect(evaluate).not.toHaveBeenCalled();
   });
 });

@@ -5,11 +5,10 @@ import {
   type Awaitable,
   type DynamicContext,
   type Expression,
-  mapIndexes,
   stringValueOf,
   SYNCHRONOUS,
 } from '@exemplarjs/xpath/internal';
-import { evaluateIn, requireSynchronous } from '@/runtime/core';
+import { evaluateIn, isAsyncRun, requireSynchronous } from '@/runtime/core';
 
 // A module constant, as an imported enum member is read again on every use.
 const { TEXT } = NodeKind;
@@ -108,7 +107,7 @@ export class SingleExpressionTemplate extends ValueTemplate {
   }
 
   override evaluateAsStringAsync(context: DynamicContext): Awaitable<string> {
-    if (!this.isAsync || !context.environment.resources.isAsync) return this.evaluateAsString(context);
+    if (!this.isAsync || !isAsyncRun(context)) return this.evaluateAsString(context);
     return after(this.expression.evaluateAsync(context), (items) => this.join(items, context));
   }
 
@@ -137,11 +136,24 @@ export class CompositeTemplate extends ValueTemplate {
   }
 
   override evaluateAsStringAsync(context: DynamicContext): Awaitable<string> {
-    if (!this.isAsync || !context.environment.resources.isAsync) return this.evaluateAsString(context);
-    const { segments } = this;
-    const texts = mapIndexes(segments.length, (index) =>
-      (segments[index] as ValueTemplate).evaluateAsStringAsync(context)
-    );
-    return after(texts, (each) => each.join(''));
+    if (!this.isAsync || !isAsyncRun(context)) return this.evaluateAsString(context);
+    let joined = '';
+    for (let index = 0; index < this.segments.length; index++) {
+      const text = (this.segments[index] as ValueTemplate).evaluateAsStringAsync(context);
+      if (typeof text !== 'string') return this.joinAfter(text, joined, index, context);
+      joined += text;
+    }
+    return joined;
+  }
+
+  /** The text so far, the pending text of the segment at an index, then those after it, each waited for in turn. */
+  protected async joinAfter(
+    text: Promise<string>,
+    joined: string,
+    index: number,
+    context: DynamicContext
+  ): Promise<string> {
+    const rest = new CompositeTemplate(this.segments.slice(index + 1));
+    return joined + (await text) + (await rest.evaluateAsStringAsync(context));
   }
 }

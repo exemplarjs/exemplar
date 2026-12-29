@@ -1,47 +1,23 @@
 import { isMap, type MapEntry, XdmMap, type XdmValue } from '@exemplarjs/xdm';
 import { itemsOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import type { Location } from '@exemplarjs/xml';
-import {
-  atomize,
-  type Awaitable,
-  type DynamicContext,
-  type Expression,
-  stringValueOf,
-} from '@exemplarjs/xpath/internal';
+import { atomize, type DynamicContext, type Expression, stringValueOf } from '@exemplarjs/xpath/internal';
 import { dynamicError } from '@/errors';
-import { evaluateAll, FINISHED } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
-import { Instruction, SelectInstruction } from '../instruction.ts';
+import { SelectInstruction, ValuesInstruction } from '../instruction.ts';
 
 /** `xsl:map-entry`: a map of one entry, its key one value. */
-export class MapEntryInstruction extends Instruction {
-  readonly key: Expression;
-  readonly value: Expression;
-  readonly isAsync: boolean;
-
+export class MapEntryInstruction extends ValuesInstruction {
   constructor(location: Location | undefined, key: Expression, value: Expression) {
-    super(location);
-    this.key = key;
-    this.value = value;
-    this.isAsync = key.isAsync || value.isAsync;
-  }
-
-  run(context: DynamicContext, out: Output): Awaitable<void> {
-    if (this.isAsync && context.environment.resources.isAsync)
-      return evaluateAll([this.key, this.value], context, ([key, value]) =>
-        this.append(key as XdmValue, value as XdmValue, out)
-      );
-    const key = this.key.evaluate(context);
-    return this.append(key, this.value.evaluate(context), out);
+    super(location, [key, value]);
   }
 
   /** Adds the map of the entry. */
-  append(keyValue: XdmValue, value: XdmValue, out: Output): Awaitable<void> {
-    const keys = atomize(keyValue);
+  consumeAll([keyValue, value]: readonly XdmValue[], _context: DynamicContext, out: Output): void {
+    const keys = atomize(keyValue as XdmValue);
     const [only] = keys;
     if (only === undefined || keys.length > 1) return dynamicError('XPTY0004', "A map entry's key must be one value");
-    out.append(new SingletonSequence(XdmMap.of([[only, value]])));
-    return FINISHED;
+    out.append(new SingletonSequence(XdmMap.of([[only, value as XdmValue]])));
   }
 }
 

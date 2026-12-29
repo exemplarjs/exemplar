@@ -85,7 +85,7 @@ function declareGlobalVariable({ element, original }: Declaration, compiler: Sty
   compiler.globals.push(global);
   setGlobal(compiler.globalsByKey, key, global);
   return () => {
-    const frame = new Frame(compiler.isGlobalAsync(key), { globalKey: key, original });
+    const frame = new Frame(compiler.asyncKeys.has(key), { globalKey: key, original });
     const typeErrorCode = isParameter ? 'XTTE0590' : 'XTTE0570';
     global.select = isAbstract(element)
       ? new RaisingExpression('XTDE3052', abstractMessage(componentId('variable', key)))

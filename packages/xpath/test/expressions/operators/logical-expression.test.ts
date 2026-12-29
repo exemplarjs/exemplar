@@ -1,4 +1,7 @@
-import { describe, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { LogicalExpression } from '@/expressions/operators/logical-expression';
+import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
+import { built } from '../../helpers/build.ts';
 import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
 
 const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
@@ -63,5 +66,16 @@ describe('a or b', () => {
       ['doc("u:" || "a.xml")//n = 9 or doc("u:" || "b.xml")/b = 9', 'false', 'false'],
       ['1 or doc("u:" || "a.xml")//n = 1', 'true', 'true'],
     ]);
+  });
+});
+
+describe('a logical expression with no async operand, in an async evaluation', () => {
+  it('asks its operands only for their effective boolean values', async () => {
+    const operands = [built('1 = 1'), built('2 = 2')] as const;
+    const spies = operands.map((operand) => vi.spyOn(operand, 'evaluate'));
+    const context = new DynamicContext(undefined, 0, 0, [], {} as Environment);
+    const value = await new LogicalExpression('and', ...operands).evaluateAsync(context);
+    expect(value.at(0)).toMatchObject({ value: true });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
   });
 });

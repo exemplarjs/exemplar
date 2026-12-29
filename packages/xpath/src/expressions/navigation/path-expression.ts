@@ -7,10 +7,18 @@ import {
   type XdmNode,
   type XdmValue,
 } from '@exemplarjs/xdm';
-import { nodeSequenceOf, onlyNodeIndex, orderedIndexesOf, sequenceOf, sharedTree } from '@exemplarjs/xdm/internal';
+import {
+  concatenated,
+  NodeSequence,
+  nodeSequenceOf,
+  onlyNodeIndex,
+  orderedIndexesOf,
+  sequenceOf,
+  sharedTree,
+} from '@exemplarjs/xdm/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
-import { type Expression, StreamedExpression } from '@/expressions/expression';
-import { after, type Awaitable, flatMapIndexes } from '@/runtime/awaitable';
+import { evaluateForEachAsync, type Expression, StreamedExpression } from '@/expressions/expression';
+import { after, type Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { allItems, type ItemStream } from '@/runtime/item-streams';
 import { nodesInDocumentOrder } from '@/runtime/node-sets';
@@ -18,8 +26,16 @@ import { type AttributeStream, AxisStream, nextStringValueOf, indexListStream, s
 import { nodesOfKind } from '@/types/static-type';
 import { AxisStep } from './axis-step.ts';
 
+/** The nodes a step is applied to; XPTY0019 when an item is no node. */
+export function requireNodes(value: XdmValue): XdmValue {
+  // A node sequence holds only nodes.
+  if (value instanceof NodeSequence) return value;
+  for (let index = 0; index < value.length; index++) requireNode(value.at(index) as XdmItem);
+  return value;
+}
+
 /** A node a step is applied to; XPTY0019 for an item that is no node. */
-export function stepNode(item: XdmItem): XdmNode {
+export function requireNode(item: XdmItem): XdmNode {
   if (!isNode(item))
     return dynamicError(
       XPathErrorCode.STEP_NOT_NODES,
@@ -90,7 +106,7 @@ export class PathExpression extends StreamedExpression {
   evaluate(context: DynamicContext): XdmValue {
     const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
     const tree = this.#treeOf(value, context);
-    if (tree === undefined) return this.#nodeByNode(value as XdmValue, context);
+    if (tree === undefined) return this.#applySteps(value as XdmValue, context);
     const start = this.#startOfLastStep(tree, value, context);
     if (typeof start === 'number') return this.#last.selectAt(tree, start, context);
     if (isChain(start)) return allItems(start);
@@ -102,7 +118,7 @@ export class PathExpression extends StreamedExpression {
   override iterate(context: DynamicContext): ItemStream {
     const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
     const tree = this.#treeOf(value, context);
-    if (tree === undefined) return streamOf(this.#nodeByNode(value as XdmValue, context));
+    if (tree === undefined) return streamOf(this.#applySteps(value as XdmValue, context));
     const start = this.#startOfLastStep(tree, value, context);
     if (typeof start === 'number') return this.#last.streamAt(tree, start, context);
     return isChain(start) ? start : this.#lastStepStream(tree, start, context);
@@ -113,7 +129,7 @@ export class PathExpression extends StreamedExpression {
     const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
     const tree = this.#treeOf(value, context);
     if (tree === undefined)
-      return (this.#nodeByNode(value as XdmValue, context).at(0) as XdmNode | undefined)?.stringValue;
+      return (this.#applySteps(value as XdmValue, context).at(0) as XdmNode | undefined)?.stringValue;
     const start = this.#startOfLastStep(tree, value, context);
     if (typeof start === 'number') return this.#last.stringAt(tree, start, context);
     return isChain(start) ? start.nextStringValue() : nextStringValueOf(this.#lastStepStream(tree, start, context));
@@ -123,7 +139,7 @@ export class PathExpression extends StreamedExpression {
   override effectiveBooleanValue(context: DynamicContext): boolean {
     const value = this.#startsFromFocus(context) ? undefined : this.#first.evaluate(context);
     const tree = this.#treeOf(value, context);
-    if (tree === undefined) return this.#nodeByNode(value as XdmValue, context).length > 0;
+    if (tree === undefined) return this.#applySteps(value as XdmValue, context).length > 0;
     const start = this.#startOfLastStep(tree, value, context);
     if (typeof start === 'number') return this.#last.matchesAt(tree, start, context);
     if (isChain(start)) return start.skip();
@@ -179,13 +195,13 @@ export class PathExpression extends StreamedExpression {
   }
 
   /** Each step applied to every node of the value before it, the nodes of each step in document order without duplicates. */
-  #nodeByNode(value: XdmValue, context: DynamicContext): XdmValue {
+  #applySteps(value: XdmValue, context: DynamicContext): XdmValue {
     let nodes = value;
     for (const step of this.#steps) {
       if (nodes.length === 0) return nodes;
       const found: XdmNode[] = [];
       for (let position = 0; position < nodes.length; position++) {
-        const selected = step.selectFrom(stepNode(nodes.at(position) as XdmItem), context);
+        const selected = step.selectFrom(requireNode(nodes.at(position) as XdmItem), context);
         for (let index = 0; index < selected.length; index++) found.push(selected.at(index) as XdmNode);
       }
       nodes = sequenceOf(nodes.length === 1 ? found : inDocumentOrder(found));
@@ -196,16 +212,11 @@ export class PathExpression extends StreamedExpression {
   /** Each step applied to every node of the value before it, node by node, each value waited for. */
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
     if (!this.isAsync) return this.evaluate(context);
-    let nodes = this.#first.evaluateAsync(context);
-    for (const step of this.#steps)
-      nodes = after(nodes, (before) =>
-        after(
-          flatMapIndexes(before.length, (index) =>
-            step.selectFromAsync(stepNode(before.at(index) as XdmItem), context)
-          ),
-          nodesInDocumentOrder
-        )
-      );
+    let nodes = after(this.#first.evaluateAsync(context), requireNodes);
+    for (let index = 0; index < this.#steps.length; index++) {
+      const results = evaluateForEachAsync(this.#steps[index] as AxisStep, nodes, context);
+      nodes = after(results, (values) => nodesInDocumentOrder(concatenated(values)));
+    }
     return nodes;
   }
 }

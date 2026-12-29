@@ -1,6 +1,6 @@
 import type { Location } from '@exemplarjs/xml';
 import { after, type Awaitable, type DynamicContext } from '@exemplarjs/xpath/internal';
-import { FINISHED } from '@/runtime/core';
+import { FINISHED, isAsyncRun } from '@/runtime/core';
 import type { AttributeValue } from '@/runtime/expressions/attribute-values';
 import type { ValueTemplate } from '@/runtime/expressions/value-templates';
 import type { Output } from '@/runtime/output/output';
@@ -25,7 +25,7 @@ export abstract class SimpleContentInstruction extends Instruction {
   run(context: DynamicContext, out: Output): Awaitable<void> {
     const { content } = this;
     if (typeof content === 'string') this.write(out, content, context);
-    else if (content.isAsync && context.environment.resources.isAsync)
+    else if (content.isAsync && isAsyncRun(context))
       return after(content.evaluateAsStringAsync(context), (text) => this.write(out, text, context));
     else this.write(out, content.evaluateAsString(context), context);
     return FINISHED;

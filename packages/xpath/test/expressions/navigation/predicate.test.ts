@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { XdmValue } from '@exemplarjs/xdm';
-import { PositionPredicate } from '@/expressions/navigation/predicate';
+import { LiteralPositionPredicate } from '@/expressions/navigation/predicate';
 import { parse } from '../../helpers/evaluate.ts';
 import { doubles, expectOutcomes } from '../../helpers/outcomes.ts';
 
@@ -11,9 +11,9 @@ const SETTING = {
 
 describe('a predicate', () => {
   it('keeps nothing at a position before the first or after the last', () => {
-    expect(new PositionPredicate(0).apply(XdmValue.of(1 as never)).toArray()).toEqual([]);
-    expect(new PositionPredicate(2).apply(XdmValue.of(1 as never)).toArray()).toEqual([]);
-    expect(new PositionPredicate(1).apply(XdmValue.of(1 as never)).toArray()).toEqual([1]);
+    expect(new LiteralPositionPredicate(0).apply(XdmValue.of(1 as never)).toArray()).toEqual([]);
+    expect(new LiteralPositionPredicate(2).apply(XdmValue.of(1 as never)).toArray()).toEqual([]);
+    expect(new LiteralPositionPredicate(1).apply(XdmValue.of(1 as never)).toArray()).toEqual([1]);
   });
 
   it('keeps by the effective boolean value of a value that is not one number', () => {

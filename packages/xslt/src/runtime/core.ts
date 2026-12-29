@@ -1,14 +1,7 @@
 import { isAtomicValue, isNode, type XdmItem, type XdmValue, XS } from '@exemplarjs/xdm';
 import { canonicalKeyOf } from '@exemplarjs/xdm/internal';
 import { ignoreRejection } from '@exemplarjs/xml/internal';
-import {
-  after,
-  type Awaitable,
-  type DynamicContext,
-  type Expression,
-  mapIndexes,
-  stringValueOf,
-} from '@exemplarjs/xpath/internal';
+import { type Awaitable, type DynamicContext, Expression, stringValueOf } from '@exemplarjs/xpath/internal';
 import { dynamicError, ExemplarErrorCode } from '@/errors';
 
 export { computeIfAbsent } from '@exemplarjs/xml/internal';
@@ -35,21 +28,24 @@ export function requireSynchronous<Value>(value: Awaitable<Value>): Value {
   );
 }
 
-/** An expression's value, or a promise of it in a run that waits when the expression may wait. */
-export function evaluateIn(expression: Expression, context: DynamicContext): Awaitable<XdmValue> {
-  return expression.isAsync && context.environment.resources.isAsync
-    ? expression.evaluateAsync(context)
-    : expression.evaluate(context);
+/** Whether a context is of a run that waits, where a promise is awaited. */
+export function isAsyncRun(context: DynamicContext): boolean {
+  return context.environment.resources.isAsync;
 }
 
-/** The values of expressions evaluated in turn, each waited for before the next, then used; at once when none waits. */
-export function evaluateAll(
-  expressions: readonly Expression[],
-  context: DynamicContext,
-  consume: (values: XdmValue[]) => Awaitable<void>
-): Awaitable<void> {
-  const values = mapIndexes(expressions.length, (index) => evaluateIn(expressions[index] as Expression, context));
-  return after(values, consume);
+/** An expression's value, or a promise of it in a run that waits when the expression may wait. */
+export function evaluateIn(expression: Expression, context: DynamicContext): Awaitable<XdmValue> {
+  return expression.isAsync && isAsyncRun(context) ? expression.evaluateAsync(context) : expression.evaluate(context);
+}
+
+/** The values of expressions, the first of them evaluated already and the last of those pending, each waited for in turn. */
+export async function awaitValues(
+  operands: readonly (Expression | Awaitable<XdmValue>)[],
+  context: DynamicContext
+): Promise<XdmValue[]> {
+  const values: XdmValue[] = [];
+  for (const each of operands) values.push(await (each instanceof Expression ? each.evaluateAsync(context) : each));
+  return values;
 }
 
 /** The variables of a context that has none. */

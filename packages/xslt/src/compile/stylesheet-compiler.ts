@@ -119,8 +119,6 @@ export class StylesheetCompiler {
   readonly staticValues = new Map<string, XdmValue>();
   /** The call graph keys of the functions, global variables and templates that may wait for a promise, as `analyzeAsync` gives them. */
   asyncKeys: ReadonlySet<string> = new Set();
-  /** Whether a global variable or template may wait whatever `asyncKeys` says, as until it is known and where packages are used. */
-  areGlobalsAndTemplatesAsync = true;
   /** The external functions the stylesheet declares, by expanded key: whether each has a body to fall back on. */
   readonly externals = new Map<string, { readonly hasBody: boolean }>();
   /** What the stylesheet's code, with that of the packages it uses, requires of a run; code adds to it through `requirementsOf`. */
@@ -475,7 +473,7 @@ export class StylesheetCompiler {
     const isSynchronous = region?.isSynchronous === true;
     if (isSynchronous) this.requirementsOf(region).globalIndexesReadSynchronously.add(index);
     // Code that never waits reads a global fetched before the run starts.
-    const isAsync = !isSynchronous && this.isGlobalAsync(key);
+    const isAsync = !isSynchronous && this.asyncKeys.has(global.name);
     return new GlobalVariableReference(index, isAsync, typeOfSequenceType(global.type));
   }
 
@@ -577,14 +575,9 @@ export class StylesheetCompiler {
     for (const { reader } of this.#modules.values()) reader?.release();
   }
 
-  /** Whether a global's value may be async, as what it reads may be. */
-  isGlobalAsync(key: string): boolean {
-    return this.areGlobalsAndTemplatesAsync || this.asyncKeys.has(key);
-  }
-
   /** Whether a template rule, named template or attribute set may be async. */
   get areTemplatesAsync(): boolean {
-    return this.areGlobalsAndTemplatesAsync || this.asyncKeys.has(TEMPLATES_NODE_KEY);
+    return this.asyncKeys.has(TEMPLATES_NODE_KEY);
   }
 
   /** The `xsl:fallback` elements of each stylesheet tree yet to be checked for static errors, by index. */

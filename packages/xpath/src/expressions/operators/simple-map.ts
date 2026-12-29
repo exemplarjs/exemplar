@@ -1,8 +1,8 @@
 import type { XdmItem, XdmValue } from '@exemplarjs/xdm';
-import { sequenceOf } from '@exemplarjs/xdm/internal';
+import { concatenated, sequenceOf } from '@exemplarjs/xdm/internal';
 import { clearSlots } from '@/expressions/control/cached-expression';
-import { BinaryExpression, type Expression } from '@/expressions/expression';
-import { after, type Awaitable, flatMapIndexes } from '@/runtime/awaitable';
+import { BinaryExpression, evaluateForEachAsync, type Expression } from '@/expressions/expression';
+import { after, type Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { typeOfLoop } from '@/types/static-type';
 
@@ -38,8 +38,6 @@ export class SimpleMap extends BinaryExpression {
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
     if (!this.isAsync) return this.evaluate(context);
     clearSlots(this.#slots, context);
-    return after(this.left.evaluateAsync(context), (items) =>
-      flatMapIndexes(items.length, (index) => this.right.evaluateAsync(context.focusOn(items, index)))
-    );
+    return after(evaluateForEachAsync(this.right, this.left.evaluateAsync(context), context), concatenated);
   }
 }

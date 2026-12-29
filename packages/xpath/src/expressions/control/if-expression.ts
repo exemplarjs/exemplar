@@ -1,7 +1,7 @@
 import type { XdmValue } from '@exemplarjs/xdm';
 import { DelegatingExpression, type Expression, readsOfAll } from '@/expressions/expression';
-import { after, type Awaitable } from '@/runtime/awaitable';
-import { effectiveBooleanValue } from '@/runtime/boolean-value';
+import type { Awaitable } from '@/runtime/awaitable';
+import { booleanResult } from '@/runtime/boolean-value';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { unionOfTypes } from '@/types/static-type';
 
@@ -18,10 +18,12 @@ export class IfExpression extends DelegatingExpression {
   constructor(tests: readonly Expression[], branches: readonly Expression[], otherwise: Expression) {
     let { type } = otherwise;
     for (const branch of branches) type = unionOfTypes(type, branch.type);
-    super(type, readsOfAll([...tests, ...branches, otherwise]));
+    const expressions = [...tests, ...branches, otherwise];
+    super(type, readsOfAll(expressions));
     this.#tests = tests;
     this.#branches = branches;
     this.#otherwise = otherwise;
+    this.isAsync = expressions.some((expression) => expression.isAsync);
   }
 
   /** The branch the tests choose. */
@@ -32,18 +34,21 @@ export class IfExpression extends DelegatingExpression {
     return this.#otherwise;
   }
 
-  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
-    return this.isAsync ? this.#chooseFrom(context, 0) : this.evaluate(context);
+  protected override delegateForAsync(context: DynamicContext): Awaitable<Expression> {
+    for (let index = 0; index < this.#tests.length; index++) {
+      const test = this.#tests[index] as Expression;
+      // A test that cannot wait is asked for its truth alone, which may take less than its value.
+      const value = test.isAsync ? test.evaluateAsync(context) : booleanResult(test.effectiveBooleanValue(context));
+      if (value instanceof Promise) return this.branchAfter(value, index);
+      if (test.effectiveBooleanValueOf(value)) return this.#branches[index] as Expression;
+    }
+    return this.#otherwise;
   }
 
-  /** Asks the tests from the one at `index` on, waiting for one that is pending, then gives the chosen branch's value. */
-  #chooseFrom(context: DynamicContext, index: number): Awaitable<XdmValue> {
-    const test = this.#tests[index];
-    if (test === undefined) return this.#otherwise.evaluateAsync(context);
-    return after(test.evaluateAsync(context), (value) =>
-      effectiveBooleanValue(value)
-        ? (this.#branches[index] as Expression).evaluateAsync(context)
-        : this.#chooseFrom(context, index + 1)
-    );
+  /** The branch once the pending test at an index arrives: its own, or the choice that is left. */
+  protected async branchAfter(value: Promise<XdmValue>, index: number): Promise<Expression> {
+    if ((this.#tests[index] as Expression).effectiveBooleanValueOf(await value))
+      return this.#branches[index] as Expression;
+    return new IfExpression(this.#tests.slice(index + 1), this.#branches.slice(index + 1), this.#otherwise);
   }
 }

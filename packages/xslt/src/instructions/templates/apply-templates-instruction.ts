@@ -3,7 +3,7 @@ import { nodeListOnAxis, sequenceOf } from '@exemplarjs/xdm/internal';
 import type { Location } from '@exemplarjs/xml';
 import { type Awaitable, type DynamicContext, Expression, READS_ITEM, StaticTypes } from '@exemplarjs/xpath/internal';
 import { dynamicError } from '@/errors';
-import { evaluateIn } from '@/runtime/core';
+import { isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
 import { type SortKey, sortItems } from '@/runtime/sorting/sorting';
 import type { Mode } from '@/runtime/templates/modes';
@@ -35,14 +35,14 @@ export class ApplyTemplatesInstruction extends TemplateCallInstruction {
 
   override run(context: DynamicContext, out: Output): Awaitable<void> {
     const { select } = this;
-    const value = select.isAsync ? evaluateIn(select, context) : select.evaluate(context);
+    const value = select.isAsync && isAsyncRun(context) ? select.evaluateAsync(context) : select.evaluate(context);
     if (value instanceof Promise) return value.then((items) => this.applySorted(items, context, out));
     if (this.keys.length > 0) return this.applySorted(value, context, out);
-    if (this.hasAsyncValues && context.environment.resources.isAsync)
-      return this.callAfterValues(context, this.callerResolver.resolve(context), out, value);
     // The parameters are evaluated by a method that returns first, so that only this frame stays open while rules run.
     const caller = this.callerResolver.resolve(context);
-    return applyTemplates(value, this.mode ?? caller.mode, caller, out, this.evaluateArguments(context, caller));
+    const args = this.evaluateArguments(context, caller);
+    if (args instanceof Promise) return args.then((resolved) => this.call(context, caller, out, resolved, value));
+    return applyTemplates(value, this.mode ?? caller.mode, caller, out, args);
   }
 
   /** Sorts the selected items when it has keys, then evaluates the parameters and applies templates to the items. */

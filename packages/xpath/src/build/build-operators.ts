@@ -8,7 +8,7 @@ import { isTextType } from '@exemplarjs/xdm/internal';
 import type { Expression } from '@/expressions/expression';
 import { CountCall } from '@/expressions/functions/count-call';
 import { FilterExpression } from '@/expressions/navigation/filter-expression';
-import { PositionPredicate } from '@/expressions/navigation/predicate';
+import { LiteralPositionPredicate } from '@/expressions/navigation/predicate';
 import { ArithmeticExpression } from '@/expressions/operators/arithmetic-expression';
 import { CompatibleArithmetic } from '@/expressions/operators/compatible-arithmetic';
 import { CompatibleUnary } from '@/expressions/operators/compatible-unary';
@@ -195,7 +195,7 @@ export function buildUnary(syntax: UnarySyntax, context: BuildContext): Expressi
 
 /** An expression's first item alone, as XPath 1.0 compatibility mode reads an operand. */
 export function firstItemOf(expression: Expression): Expression {
-  return new FilterExpression(expression, new PositionPredicate(1));
+  return new FilterExpression(expression, new LiteralPositionPredicate(1));
 }
 
 /** Builds `a to b`; in XPath 1.0 compatibility mode each end is its first item. */

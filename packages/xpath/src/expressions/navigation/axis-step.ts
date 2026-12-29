@@ -44,7 +44,7 @@ import { stepNodeKind, type StepTest, unionOfTests } from '@/runtime/node-tests'
 import type { AxisName } from '@/syntax/syntax-tree';
 import { nodesOfKind } from '@/types/static-type';
 import { contextNode } from './context-node.ts';
-import { ConditionPredicate, PositionPredicate, type Predicate } from './predicate.ts';
+import { ConditionPredicate, LiteralPositionPredicate, type Predicate } from './predicate.ts';
 
 const { ATTRIBUTE, ELEMENT } = NodeKind;
 
@@ -134,7 +134,7 @@ export class AxisStep extends StreamedExpression {
     this.canChainChildren = axis === 'child' && this.hasOnlyConditions;
     this.canChainAttributes = this.#readsAttributes && !this.#hasChecks;
     this.#findsAttributeByName = this.canChainAttributes && test.kind === ATTRIBUTE;
-    this.isAsync = conditions.some((part) => part.isAsync) || predicates.some((part) => part.isAsync);
+    this.isAsync = conditions.some(({ isAsync }) => isAsync) || predicates.some(({ isAsync }) => isAsync);
   }
 
   /** The same step along another axis, as `//para` is `descendant::para`, or with another test. */
@@ -215,8 +215,8 @@ export class AxisStep extends StreamedExpression {
       clearSlots(this.#conditionSlots, context);
       return this.#attributesAt(tree, index, context);
     }
-    const lazily = this.hasOnlyConditions && !this.#isReverse && this.#isIndexedAxis;
-    if (!lazily) return streamOf(this.selectAt(tree, index, context));
+    const canStream = this.hasOnlyConditions && !this.#isReverse && this.#isIndexedAxis;
+    if (!canStream) return streamOf(this.selectAt(tree, index, context));
     return new AxisStream(tree, this.indexIteratorAt(tree, index, context));
   }
 
@@ -241,7 +241,7 @@ export class AxisStep extends StreamedExpression {
   #filterIndexes(tree: Tree, nodes: NodeIterator, context: DynamicContext): NodeIterator {
     if (!this.#hasChecks) return nodes;
     const frame = this.#conditionFrame(context);
-    return new FilteredNodeIterator(nodes, (node) => this.#matchesIndex(tree, node, frame));
+    return new FilteredNodeIterator(nodes, (node) => this.#passesAt(tree, node, frame));
   }
 
   /** Whether the step selects any node from a node by index: the walk stops at the first. */
@@ -327,8 +327,8 @@ export class AxisStep extends StreamedExpression {
   #attributeRunStream(tree: Tree, runs: readonly number[], context: DynamicContext): ItemStream {
     const test = this.#test.forTree(tree);
     if (!this.#hasChecks) return new AttributeStream(tree, runs, test);
-    const byName = anyAttributeInRunsMatches(tree, runs, test) ? this.#nameTestOf(context) : undefined;
-    if (byName !== undefined) return new NamedAttributeStream(tree, runs, test, byName);
+    const nameTest = anyAttributeInRunsMatches(tree, runs, test) ? this.#nameTestOf(context) : undefined;
+    if (nameTest !== undefined) return new NamedAttributeStream(tree, runs, test, nameTest);
     const frame = this.#conditionFrame(context);
     return new FilteredStream(new AttributeStream(tree, runs, test), (item) => this.#passes(item as XdmNode, frame));
   }
@@ -377,7 +377,7 @@ export class AxisStep extends StreamedExpression {
     for (const group of groups.values()) {
       let nodes = this.#passing(group, frame);
       for (const predicate of this.#predicates) nodes = predicate.apply(nodes, context);
-      for (let position = 0; position < nodes.length; position++) selected.push(nodes.at(position) as XdmNode);
+      for (let index = 0; index < nodes.length; index++) selected.push(nodes.at(index) as XdmNode);
     }
     return sequenceOf(inDocumentOrder(selected));
   }
@@ -388,7 +388,7 @@ export class AxisStep extends StreamedExpression {
     const found: number[] = [];
     const frame = this.#conditionFrame(context);
     for (let next = nodes.next(); next !== NO_NODE; next = nodes.next()) {
-      if (this.#matchesIndex(tree, next, frame) && counts.countChild(tree, next) === position) found.push(next);
+      if (this.#passesAt(tree, next, frame) && counts.countChild(tree, next) === position) found.push(next);
     }
     return nodeSequenceOf(tree, found);
   }
@@ -438,7 +438,7 @@ export class AxisStep extends StreamedExpression {
     // Made with the first node found, as most steps find one or none, and `push` makes room for many.
     let found: number[] | undefined;
     for (let next = nodes.next(); next !== NO_NODE; next = nodes.next()) {
-      if (!this.#matchesIndex(tree, next, frame)) continue;
+      if (!this.#passesAt(tree, next, frame)) continue;
       if (found === undefined) found = [next];
       else found.push(next);
     }
@@ -465,7 +465,7 @@ export class AxisStep extends StreamedExpression {
   }
 
   /** Whether a node index passes, tested by index, with the frame moved to it for the conditions. */
-  #matchesIndex(tree: Tree, node: number, frame: DynamicContext): boolean {
+  #passesAt(tree: Tree, node: number, frame: DynamicContext): boolean {
     if (!this.#hasChecks) return true;
     // A refinement asks of a node, which is made once, for the conditions too.
     if (this.#test.refine !== undefined) return this.#passes(XdmNode.of(tree, node), frame);
@@ -477,7 +477,7 @@ export class AxisStep extends StreamedExpression {
   /** The indexes an axis iterator gives that pass, added to `found`. */
   #addPassing(nodes: NodeIterator, tree: Tree, frame: DynamicContext, found: number[]): void {
     for (let next = nodes.next(); next !== NO_NODE; next = nodes.next()) {
-      if (this.#matchesIndex(tree, next, frame)) found.push(next);
+      if (this.#passesAt(tree, next, frame)) found.push(next);
     }
   }
 
@@ -485,29 +485,26 @@ export class AxisStep extends StreamedExpression {
   #nthPassing(nodes: NodeIterator, position: number, tree: Tree, frame: DynamicContext): number {
     let count = 0;
     for (let next = nodes.next(); next !== NO_NODE; next = nodes.next()) {
-      if (!this.#matchesIndex(tree, next, frame)) continue;
+      if (!this.#passesAt(tree, next, frame)) continue;
       count++;
       if (count === position) return next;
     }
     return NO_NODE;
   }
 
-  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
-    return this.selectFromAsync(contextNode(context), context);
-  }
-
   /**
-   * `selectFrom`, waiting for a condition or a predicate that may wait for a resource: the nodes
-   * the axis reaches are listed, then each condition and predicate is asked of them in turn.
+   * What the step selects, waiting for a condition or a predicate that may wait for a resource: the nodes the axis
+   * reaches are listed, then each condition and predicate is asked of them in turn.
    */
-  selectFromAsync(node: XdmNode, context: DynamicContext): Awaitable<XdmValue> {
-    if (!this.isAsync) return this.selectFrom(node, context);
+  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
+    if (!this.isAsync) return this.evaluate(context);
     clearSlots(this.#conditionSlots, context);
     const predicates: Predicate[] = this.#conditions.map((condition) => new ConditionPredicate(condition));
-    if (this.position !== undefined) predicates.push(new PositionPredicate(this.position));
+    if (this.position !== undefined) predicates.push(new LiteralPositionPredicate(this.position));
     predicates.push(...this.#predicates);
-    let nodes: Awaitable<XdmValue> = this.#testedInAxisOrder(node);
-    for (const predicate of predicates) nodes = after(nodes, (reached) => predicate.applyAsync(reached, context));
+    let nodes: Awaitable<XdmValue> = this.#testedInAxisOrder(contextNode(context));
+    for (let index = 0; index < predicates.length; index++)
+      nodes = (predicates[index] as Predicate).applyAsync(nodes, context);
     // A reverse axis's predicates see its nodes nearest first.
     return this.#isReverse ? after(nodes, reversed) : nodes;
   }

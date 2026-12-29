@@ -12,8 +12,8 @@ import {
   type FunctionImplementation,
   type SequenceTypeMatcher,
 } from '@exemplarjs/xpath/internal';
-import { createFrame, evaluateIn, requireSynchronous, valuesKeyOf } from '@/runtime/core';
-import { EMPTY_SEQUENCE_EXPRESSION, synchronousExpression } from '@/runtime/expressions/expressions';
+import { createFrame, isAsyncRun, requireSynchronous, valuesKeyOf } from '@/runtime/core';
+import { EMPTY_SEQUENCE_EXPRESSION } from '@/runtime/expressions/expressions';
 import { transformOf } from '@/runtime/transform/transform';
 
 /** A function's results by the key of its arguments. */
@@ -109,10 +109,6 @@ export function createExternalCall(
 export class FunctionBody implements CallBody {
   value: Expression = EMPTY_SEQUENCE_EXPRESSION;
   frameSize = 0;
-  /** Whether the value may wait in a function that waits, which only then is evaluated through `evaluateIn`. */
-  isValueAsync = false;
-  /** The value run where the function does not wait: PROMISE_NOT_AWAITED for a promise. */
-  synchronousValue: Expression = EMPTY_SEQUENCE_EXPRESSION;
   readonly arity: number;
   /** Whether it may meet a promise, and so is evaluated as one that waits. */
   readonly isAsync: boolean;
@@ -131,16 +127,15 @@ export class FunctionBody implements CallBody {
 
   /** Runs the body; only one that may meet a promise waits, any other gives its value at once. */
   readonly run: FunctionImplementation = (args, context) => {
-    const entered = this.enter(args, context);
-    return this.isValueAsync ? evaluateIn(this.value, entered) : this.synchronousValue.evaluate(entered);
+    const bodyContext = this.enter(args, context);
+    const evaluatesAsync = this.isAsync && this.value.isAsync && isAsyncRun(bodyContext);
+    return evaluatesAsync ? this.value.evaluateAsync(bodyContext) : this.value.evaluate(bodyContext);
   };
 
   /** Gives it its compiled value and the frame size the value needs. */
   finish(value: Expression, frameSize: number): void {
     this.value = value;
     this.frameSize = frameSize;
-    this.isValueAsync = this.isAsync && value.isAsync;
-    this.synchronousValue = synchronousExpression(value);
   }
 
   /** The body's value, which a call asks for the form it needs. */

@@ -1,30 +1,47 @@
 import type { XdmItem, XdmValue } from '@exemplarjs/xdm';
-import { sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
+import { appendItems, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import { clearSlots } from '@/expressions/control/cached-expression';
 import { type Binding, Expression, readsOfBindings } from '@/expressions/expression';
-import { after, anyIndexMatches, type Awaitable } from '@/runtime/awaitable';
+import { after, type Awaitable } from '@/runtime/awaitable';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { typeOfLoop } from '@/types/static-type';
 
+/** A loop over the combinations of the items of bindings, in an evaluation that waits. */
+interface AsyncLoop {
+  readonly bindings: readonly Binding[];
+  readonly body: Expression;
+  readonly context: DynamicContext;
+  /** Given the body's value for each combination, says whether the loop ends there. */
+  readonly visit: (value: XdmValue) => boolean;
+}
+
 /**
- * Whether a test holds for any combination of the items of bindings, in the asynchronous form: each
- * binding's value waited for, then its items bound in turn until the test holds for the variables
- * as they then stand.
+ * Runs a loop over the bindings from the one at `index` on, each value waited for, and gives whether it was ended. A
+ * binding whose value is `resolved` goes on from its item at `from`.
  */
-export function anyCombinationMatches(
-  bindings: readonly Binding[],
-  context: DynamicContext,
-  matches: (context: DynamicContext) => Awaitable<boolean>,
-  index = 0
-): Awaitable<boolean> {
-  const binding = bindings[index];
-  if (binding === undefined) return matches(context);
-  return after(binding.expression.evaluateAsync(context), (value) =>
-    anyIndexMatches(value.length, (position) => {
-      context.variables[binding.slot] = new SingletonSequence(value.at(position) as XdmItem);
-      return anyCombinationMatches(bindings, context, matches, index + 1);
-    })
-  );
+export function runLoopAsync(loop: AsyncLoop, index: number, resolved?: XdmValue, from?: number): Awaitable<boolean> {
+  const binding = loop.bindings[index];
+  const value = resolved ?? (binding?.expression ?? loop.body).evaluateAsync(loop.context);
+  if (value instanceof Promise) return resumeLoopAsync(loop, index, value);
+  if (binding === undefined) return loop.visit(value);
+  for (let position = from ?? 0; position < value.length; position++) {
+    loop.context.variables[binding.slot] = new SingletonSequence(value.at(position) as XdmItem);
+    const hasEnded = runLoopAsync(loop, index + 1);
+    if (hasEnded instanceof Promise) return resumeLoopAsync(loop, index, value, position + 1, hasEnded);
+    if (hasEnded) return true;
+  }
+  return false;
+}
+
+/** `runLoopAsync` once a binding's value, or the combination before the item at `from`, is no longer pending. */
+async function resumeLoopAsync(
+  loop: AsyncLoop,
+  index: number,
+  value: Awaitable<XdmValue>,
+  from = 0,
+  hasEnded: Awaitable<boolean> = false
+): Promise<boolean> {
+  return (await hasEnded) || runLoopAsync(loop, index, await value, from);
 }
 
 /** `for $a in A, $b in B return body`: the body's values for each combination of the bindings' items, one after another. */
@@ -68,11 +85,11 @@ export class ForExpression extends Expression {
     if (!this.isAsync) return this.evaluate(context);
     clearSlots(this.#slots, context);
     const results: XdmItem[] = [];
-    const collect = (inner: DynamicContext): Awaitable<boolean> =>
-      after(this.#body.evaluateAsync(inner), (items) => {
-        for (let position = 0; position < items.length; position++) results.push(items.at(position) as XdmItem);
-        return false;
-      });
-    return after(anyCombinationMatches(this.#bindings, context, collect), () => sequenceOf(results));
+    const visit = (value: XdmValue): boolean => {
+      appendItems(results, value);
+      return false;
+    };
+    const loop = { bindings: this.#bindings, body: this.#body, context, visit };
+    return after(runLoopAsync(loop, 0), () => sequenceOf(results));
   }
 }

@@ -95,6 +95,11 @@ export abstract class Expression {
     return effectiveBooleanValue(this.evaluate(context));
   }
 
+  /** The effective boolean value of a value it gave, an error located as one raised in it is. */
+  effectiveBooleanValueOf(value: XdmValue): boolean {
+    return effectiveBooleanValue(value);
+  }
+
   /** How many items the value has. */
   count(context: DynamicContext): number {
     return this.evaluate(context).length;
@@ -200,13 +205,63 @@ export abstract class StreamedExpression extends Expression {
   }
 }
 
+/**
+ * The values an expression gives with each item of a sequence as its focus, in an evaluation that waits: for the
+ * sequence, and for each value before the next.
+ */
+export function evaluateForEachAsync(
+  expression: Expression,
+  items: Awaitable<XdmValue>,
+  context: DynamicContext
+): Awaitable<XdmValue[]> {
+  const values: Awaitable<XdmValue>[] = [];
+  if (items instanceof Promise) return evaluateRest(expression, items, context, values);
+  for (let index = 0; index < items.length; index++) {
+    const value = expression.evaluateAsync(context.focusOn(items, index));
+    values.push(value);
+    if (value instanceof Promise) return evaluateRest(expression, items, context, values);
+  }
+  return values as XdmValue[];
+}
+
+/** The values of `evaluateForEachAsync` once something is pending: those `evaluated`, then those of the items that are left. */
+async function evaluateRest(
+  expression: Expression,
+  items: Awaitable<XdmValue>,
+  context: DynamicContext,
+  evaluated: readonly Awaitable<XdmValue>[]
+): Promise<XdmValue[]> {
+  const resolved = await items;
+  const values: XdmValue[] = [];
+  for (let index = 0; index < resolved.length; index++)
+    values.push(await (evaluated[index] ?? expression.evaluateAsync(context.focusOn(resolved, index))));
+  return values;
+}
+
+/** The value of an expression that is still pending. */
+async function evaluateAfter(expression: Promise<Expression>, context: DynamicContext): Promise<XdmValue> {
+  const resolved = await expression;
+  return resolved.evaluateAsync(context);
+}
+
 /** An expression whose every form is that of another expression it picks as it runs, as `if` picks a branch. */
 export abstract class DelegatingExpression extends Expression {
   /** The expression to ask in a context, once whatever it needs first is done. */
   protected abstract delegateFor(context: DynamicContext): Expression;
 
+  /** `delegateFor` in an evaluation that waits: a promise of the expression while something needed first is pending. */
+  protected delegateForAsync(context: DynamicContext): Awaitable<Expression> {
+    return this.delegateFor(context);
+  }
+
   evaluate(context: DynamicContext): XdmValue {
     return this.delegateFor(context).evaluate(context);
+  }
+
+  override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
+    if (!this.isAsync) return this.evaluate(context);
+    const delegate = this.delegateForAsync(context);
+    return delegate instanceof Promise ? evaluateAfter(delegate, context) : delegate.evaluateAsync(context);
   }
 
   override iterate(context: DynamicContext): ItemStream {

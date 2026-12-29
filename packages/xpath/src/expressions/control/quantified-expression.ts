@@ -6,7 +6,7 @@ import { type Binding, type Expression, readsOfBindings } from '@/expressions/ex
 import { after, type Awaitable } from '@/runtime/awaitable';
 import { booleanResult, effectiveBooleanValue } from '@/runtime/boolean-value';
 import type { DynamicContext } from '@/runtime/dynamic-context';
-import { anyCombinationMatches } from './for-expression.ts';
+import { runLoopAsync } from './for-expression.ts';
 
 /**
  * `some $a in A satisfies C` and `every $a in A satisfies C`: whether the condition holds for some,
@@ -54,8 +54,8 @@ export class QuantifiedExpression extends BooleanExpression {
     if (!this.isAsync) return this.evaluate(context);
     clearSlots(this.#slots, context);
     const isEvery = this.#isEvery;
-    const test = (inner: DynamicContext): Awaitable<boolean> =>
-      after(this.#condition.evaluateAsync(inner), (value) => effectiveBooleanValue(value) !== isEvery);
-    return after(anyCombinationMatches(this.#bindings, context, test), (decided) => booleanResult(decided !== isEvery));
+    const visit = (value: XdmValue): boolean => effectiveBooleanValue(value) !== isEvery;
+    const loop = { bindings: this.#bindings, body: this.#condition, context, visit };
+    return after(runLoopAsync(loop, 0), (isDecided) => booleanResult(isDecided !== isEvery));
   }
 }

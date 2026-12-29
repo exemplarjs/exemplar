@@ -24,17 +24,15 @@ const EXECUTABLE = new XsltCompiler({ packages: [LIBRARY] }).compile(
 
 describe('a function a used package declares, overridden by an async one', () => {
   it('is awaited where the stylesheet calls it and where the package does', async () => {
-    const functions = { 'Q{urn:f}g': (x: string) => Promise.resolve(`ext ${x}`) };
-    expect(await EXECUTABLE.transformAsync(parse('<a/>'), { externalFunctions: functions })).toBe(
+    const externalFunctions = { 'Q{urn:f}g': (x: string) => Promise.resolve(`ext ${x}`) };
+    expect(await EXECUTABLE.transformAsync(parse('<a/>'), { externalFunctions })).toBe(
       '<r a="ext a" b="ext b+ext b"/>'
     );
   });
 
   it('still runs synchronously when its implementation is synchronous', () => {
-    const functions = { 'Q{urn:f}g': (x: string) => `ext ${x}` };
-    expect(EXECUTABLE.transform(parse('<a/>'), { externalFunctions: functions })).toBe(
-      '<r a="ext a" b="ext b+ext b"/>'
-    );
+    const externalFunctions = { 'Q{urn:f}g': (x: string) => `ext ${x}` };
+    expect(EXECUTABLE.transform(parse('<a/>'), { externalFunctions })).toBe('<r a="ext a" b="ext b+ext b"/>');
   });
 
   it('is awaited where the package calls a template the stylesheet overrides with an async one', async () => {
@@ -51,8 +49,8 @@ describe('a function a used package declares, overridden by an async one', () =>
       </xsl:override></xsl:use-package>
       <xsl:template match="/"><xsl:call-template name="f:entry"/></xsl:template>`)
     );
-    const functions = { 'Q{urn:f}ext': () => Promise.resolve('waited') };
-    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions: functions })).toBe('<r t="waited"/>');
+    const externalFunctions = { 'Q{urn:f}ext': () => Promise.resolve('waited') };
+    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions })).toBe('<r t="waited"/>');
   });
 
   it('is awaited where a package used through another package calls a function the stylesheet overrides', async () => {
@@ -67,10 +65,76 @@ describe('a function a used package declares, overridden by an async one', () =>
       </xsl:override></xsl:use-package>
       <xsl:template match="/"><r b="{f:twice('b')}"/></xsl:template>`)
     );
-    const functions = { 'Q{urn:f}g': (x: string) => Promise.resolve(`ext ${x}`) };
-    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions: functions })).toBe(
-      '<r b="ext b+ext b"/>'
+    const externalFunctions = { 'Q{urn:f}g': (x: string) => Promise.resolve(`ext ${x}`) };
+    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions })).toBe('<r b="ext b+ext b"/>');
+  });
+});
+
+describe('a function that depends on async code in a used package', () => {
+  /** A package whose rules, template, attribute set and variable give what its external function `f:ext` does. */
+  const library = new XsltCompiler().compilePackage(
+    xslPackage(
+      `<xsl:function name="f:ext" as="xs:string" exemplar:external="yes" visibility="private"/>
+    <xsl:mode name="f:m" visibility="public"/>
+    <xsl:template match="." mode="f:m"><xsl:value-of select="f:ext()"/></xsl:template>
+    <xsl:template name="f:t" visibility="public"><xsl:value-of select="f:ext()"/></xsl:template>
+    <xsl:attribute-set name="f:s" visibility="public"><xsl:attribute name="a" select="f:ext()"/></xsl:attribute-set>
+    <xsl:variable name="f:v" as="xs:string" visibility="public" select="f:ext()"/>
+    <xsl:variable name="f:call" as="function(*)" visibility="public" select="f:ext#0"/>`,
+      'name="urn:t" package-version="1"'
+    )
+  );
+  const externalFunctions = { 'Q{urn:f}ext': () => Promise.resolve('waited') };
+
+  it.each([
+    ['the rules of a mode', '<xsl:apply-templates select="1" mode="f:m"/>'],
+    ['a template', '<xsl:call-template name="f:t"/>'],
+    ['an attribute set', '<xsl:variable name="e"><e xsl:use-attribute-sets="f:s"/></xsl:variable>{$e/e/@a}'],
+    ['a global variable', '{$f:v}'],
+  ])('is awaited where it reaches %s', async (_, body) => {
+    const executable = new XsltCompiler({ packages: [library] }).compile(
+      stylesheet(`<xsl:use-package name="urn:t"/>
+      <xsl:function name="f:reaches" expand-text="yes">${body}</xsl:function>
+      <xsl:template match="/"><r t="{f:reaches()}"/></xsl:template>`)
     );
+    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions })).toBe('<r t="waited"/>');
+  });
+
+  it('is awaited where it reads an overriding variable that reads $xsl:original', async () => {
+    const executable = new XsltCompiler({ packages: [library] }).compile(
+      stylesheet(`<xsl:use-package name="urn:t"><xsl:override>
+        <xsl:variable name="f:v" as="xs:string" select="'still ' || $xsl:original"/>
+      </xsl:override></xsl:use-package>
+      <xsl:function name="f:reaches"><xsl:sequence select="$f:v"/></xsl:function>
+      <xsl:template match="/"><r t="{f:reaches()}"/></xsl:template>`)
+    );
+    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions })).toBe('<r t="still waited"/>');
+  });
+
+  it('is awaited where it calls a function in a global variable, whatever a local one of the name holds', async () => {
+    const executable = new XsltCompiler({ packages: [library] }).compile(
+      stylesheet(`<xsl:use-package name="urn:t"/>
+      <xsl:function name="f:reaches"><xsl:sequence select="$f:call()"/></xsl:function>
+      <xsl:template match="/">
+        <xsl:variable name="f:call" as="map(*)" select="map { 1: 'local' }"/>
+        <r t="{f:reaches(), $f:call(1)}"/>
+      </xsl:template>`)
+    );
+    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions })).toBe('<r t="waited local"/>');
+  });
+
+  it('is awaited where it is itself declared in a used package', async () => {
+    const middle = new XsltCompiler({ packages: [library] }).compilePackage(
+      xslPackage(
+        `<xsl:use-package name="urn:t"/>
+      <xsl:function name="f:reaches" visibility="public"><xsl:call-template name="f:t"/></xsl:function>`,
+        'name="urn:m" package-version="1"'
+      )
+    );
+    const executable = new XsltCompiler({ packages: [library, middle] }).compile(
+      stylesheet('<xsl:use-package name="urn:m"/><xsl:template match="/"><r t="{f:reaches()}"/></xsl:template>')
+    );
+    expect(await executable.transformAsync(parse('<a/>'), { externalFunctions })).toBe('<r t="waited"/>');
   });
 });
 

@@ -208,7 +208,7 @@ under `src/instructions/`:
   rules. A template's body is its sequence constructor, wrapped where the template needs it: in a `SequenceInstruction`
   of a `ConvertedValue` for its `as` type and a `ContextItemInstruction` for `xsl:context-item`, then in a
   `TemplateBodyInstruction` that binds its parameters (`runtime/templates/template-parameters.ts`). `xsl:call-template`
-  binds them itself and runs the content without that wrapper, unless its parameters' values wait, so that recursion
+  binds them itself and runs the content without that wrapper, unless a parameter's value is pending, so that recursion
   through it leaves one frame fewer open.
 - **Grouping and merging:** `ForEachGroupInstruction` with a `KeyGrouper` (`group-by`, `group-adjacent`) or a
   `PatternGrouper` (`group-starting-with`, `group-ending-with`); `MergeInstruction` with its merge sources.
@@ -400,13 +400,17 @@ cannot wait:
 
 - **What may wait is found when compiling.** `analyzeAsync` finds the functions, global variables and templates that
   call or read something that may wait, resolving an overriding function's calls as its body is compiled, with
-  `xsl:original` the function it replaces. Only their expressions are marked `isAsync`, and only those are asked by
-  `evaluateAsync`, in a run that waits (`evaluateIn` in `runtime/core.ts`). The resources and globals that code which
-  cannot wait reads are fetched before such a run; the compiler adds them to its `StylesheetRequirements`
-  (`compile/stylesheet-requirements.ts`), to which unreachable code adds nothing.
+  `xsl:original` the function it replaces. A used package is analyzed first, and gives what may wait in it to the
+  analysis of what uses it. Only the expressions of what may wait are marked `isAsync`, and only those are asked by
+  `evaluateAsync`, in a run that waits. The resources and globals that code which cannot wait reads are fetched before
+  such a run; the compiler adds them to its `StylesheetRequirements` (`compile/stylesheet-requirements.ts`), to which
+  unreachable code adds nothing.
 - **One path for both kinds of run.** `run` gives `Awaitable<void>`: nothing, or a promise while something is pending. A
   run that waits and one that does not run the same code. Where a value is needed at once, as in a pattern or a key, a
   promise raises `PROMISE_NOT_AWAITED`.
+- **Waiting takes little recursion depth.** A template or function that may wait leaves at most one frame more open than
+  one that cannot, as long as nothing is pending. An instruction asks for a value and waits for it in the one method, as
+  each frame left open on every level counts.
 - **A long run yields.** The asynchronous methods count down **ticks** at each item of a loop and each
   `xsl:call-template`. When they run out, the run reads the clock, and once its **yield interval** has passed it lets
   the event loop run. Output that a value is waiting for, such as a variable's content, never yields. The synchronous

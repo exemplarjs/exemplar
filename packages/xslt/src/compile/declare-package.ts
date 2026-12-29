@@ -49,10 +49,8 @@ export function declarePackage(
   // An override is one of the stylesheet's own components: it may wait where the one it replaces did not.
   const overrideDeclarations = uses.flatMap((use) => use.overrideDeclarations);
   const allDeclarations = [...sortedDeclarations, ...overrideDeclarations];
-  compiler.asyncKeys = analyzeAsync(allDeclarations, compiler, context.overrideElements);
-  // A package's variable may be overridden by one that waits, which only the package that uses it knows.
-  const involvesPackages = uses.length > 0 || context.declaringPackageNames.length > 0;
-  compiler.areGlobalsAndTemplatesAsync = involvesPackages || isXslt(top, 'package');
+  const usedAsyncKeys = uses.flatMap(({ declared }) => [...declared.asyncKeys]);
+  compiler.asyncKeys = analyzeAsync(allDeclarations, compiler, context.overrideElements, usedAsyncKeys);
   const allModeRules: TemplateRule[] = [];
   // Every declaration is declared before any body compiles, patterns included, so each can refer to any other.
   const deferred = allDeclarations.map((declaration, order) =>
@@ -75,6 +73,7 @@ export function declarePackage(
     bodies: [...uses.flatMap(({ declared }) => declared.bodies), ...deferred],
     finish,
     components: [...declaredComponents, ...components],
+    asyncKeys: compiler.asyncKeys,
   };
 }
 

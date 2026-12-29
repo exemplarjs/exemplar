@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { errorOf, lineOf, rootTemplate, transform, transformWithPromises } from '../../helpers/transform.ts';
+import {
+  errorOf,
+  lineOf,
+  PAUSE_DECLARATIONS,
+  rootTemplate,
+  transform,
+  transformWithPromises,
+  WITHOUT_PROMISES,
+} from '../../helpers/transform.ts';
 
 describe('xsl:if (XSLT §8.1)', () => {
   it('runs its body only when the effective boolean value of its test is true', () => {
@@ -8,9 +16,17 @@ describe('xsl:if (XSLT §8.1)', () => {
     expect(transform(declarations)).toBe('nynyy');
   });
 
-  it('awaits an async test', async () => {
+  it('awaits an async test, whether or not its value is pending', async () => {
     const declarations = rootTemplate('<xsl:if test="w:wait(true())">y</xsl:if><xsl:if test="w:wait(())">n</xsl:if>');
     expect(await transformWithPromises(declarations)).toBe('y');
+    expect(await transformWithPromises(declarations, '<doc/>', WITHOUT_PROMISES)).toBe('y');
+  });
+
+  it('locates an error of its body once a pending test has resolved', async () => {
+    const declarations = rootTemplate(`<xsl:if test="w:wait(true())">
+<xsl:element name="{'1bad'}"/></xsl:if>`);
+    const line = lineOf(PAUSE_DECLARATIONS + declarations, '1bad');
+    await expect(transformWithPromises(declarations)).rejects.toMatchObject({ code: 'XTDE0820', location: { line } });
   });
 
   it('locates an error of its body at the instruction that raised it', () => {

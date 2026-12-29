@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { NodeKind, type XdmNode } from '@exemplarjs/xdm';
+import { sequenceTypeOf } from '@exemplarjs/xpath/internal';
 import { analyzeAsync, TEMPLATES_NODE_KEY } from '@/compile/async-analysis';
 import type { Declaration } from '@/compile/declarations';
 import { StylesheetCompiler } from '@/compile/stylesheet-compiler';
+import type { GlobalVariable } from '@/runtime/transform/global-variables';
 import { documentElement, stylesheet } from '../helpers/transform.ts';
 
 /** The top-level elements of a stylesheet of `declarations`, but its `xsl:output`. */
@@ -12,15 +14,26 @@ function topLevelElements(declarations: string): XdmNode[] {
     .filter((child) => child.kind === NodeKind.ELEMENT && child.localName !== 'output');
 }
 
-/** The keys of what may be async in `declarations`, by a compiler with XPath's own functions, given what a use overrides. */
-function asyncKeysOf(declarations: string, overrides = ''): string[] {
+/**
+ * The keys of what may be async in `declarations`, given what a use overrides, what may be async in the packages used
+ * and the types of the variables accepted from them.
+ */
+function asyncKeysOf(
+  declarations: string,
+  overrides = '',
+  usedAsyncKeys: string[] = [],
+  acceptedVariables: Record<string, string> = {}
+): string[] {
   const elements = topLevelElements(declarations);
   const topLevelDeclarations = elements.map((element): Declaration => ({
     element,
     precedence: 0,
     lowestImportedPrecedence: 0,
   }));
-  return [...analyzeAsync(topLevelDeclarations, new StylesheetCompiler(), topLevelElements(overrides))];
+  const compiler = new StylesheetCompiler();
+  for (const [key, type] of Object.entries(acceptedVariables))
+    compiler.globalsByKey.set(key, { type: sequenceTypeOf(type) } as GlobalVariable);
+  return [...analyzeAsync(topLevelDeclarations, compiler, topLevelElements(overrides), usedAsyncKeys)];
 }
 
 describe('what may be async in a stylesheet', () => {
@@ -33,7 +46,7 @@ describe('what may be async in a stylesheet', () => {
     expect(asyncKeys).toEqual(['Q{urn:f}any#1', TEMPLATES_NODE_KEY]);
   });
 
-  it('says whether the templates may be async: when one calls what may be, with functions or without', () => {
+  it('says the templates may be async only when one of them calls something async, with functions or without', () => {
     const FUNCTION = '<xsl:function name="f:one"><xsl:sequence select="1"/></xsl:function>';
     const areTemplatesAsync = (template: string): boolean => asyncKeysOf(template).includes(TEMPLATES_NODE_KEY);
     expect(areTemplatesAsync('<xsl:template match="/"><r/></xsl:template>')).toBe(false);
@@ -86,5 +99,26 @@ describe('what may be async in a stylesheet, by its declarations', () => {
       '<xsl:function name="f:g"/><xsl:function name="f:h"><xsl:sequence select="f:g()"/></xsl:function>';
     const overrides = '<xsl:function name="f:g"/><xsl:function name="1g"/>';
     expect(asyncKeysOf(declarations, overrides)).toEqual(['Q{urn:f}g#0', 'Q{urn:f}h#0']);
+  });
+
+  it('takes a call of an accepted variable as async, unless every variable of the name holds a map or an array', () => {
+    const calls = `<xsl:function name="f:calls"><xsl:sequence select="$m('a')"/></xsl:function>`;
+    const local = '<xsl:template name="t"><xsl:variable name="m" as="map(*)" select="map {}"/></xsl:template>';
+    expect(asyncKeysOf(calls + local, '', [], { 'Q{}m': 'function(*)' })).toEqual(['Q{urn:f}calls#0']);
+    expect(asyncKeysOf(calls, '', [], { 'Q{}m': 'map(*)' })).toEqual([]);
+  });
+
+  it('takes what is async in a used package as async, but for a variable declared here or not accepted', () => {
+    const functionOf = (name: string, body: string): string => `<xsl:function name="f:${name}">${body}</xsl:function>`;
+    const reads = functionOf('reads', '<xsl:sequence select="$v"/>');
+    const calls = functionOf('calls', '<xsl:call-template name="t"/>');
+    const variable = '<xsl:variable name="v" select="1"/>';
+    const template = '<xsl:template name="t"/>';
+    const accepted = { 'Q{}v': 'xs:string' };
+    expect(asyncKeysOf(reads, '', ['Q{}v'], accepted)).toContain('Q{urn:f}reads#0');
+    expect(asyncKeysOf(variable + reads, '', ['Q{}v'], accepted)).toEqual([]);
+    // One the package keeps to itself is not what the name means here.
+    expect(asyncKeysOf(reads, '', ['Q{}v'])).toEqual([]);
+    expect(asyncKeysOf(template + calls, '', [TEMPLATES_NODE_KEY])).toContain('Q{urn:f}calls#0');
   });
 });

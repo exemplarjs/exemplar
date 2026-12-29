@@ -1,7 +1,7 @@
 import type { XdmValue } from '@exemplarjs/xdm';
 import type { Location } from '@exemplarjs/xml';
-import { type Awaitable, type DynamicContext, type Expression } from '@exemplarjs/xpath/internal';
-import { evaluateAll } from '@/runtime/core';
+import type { Awaitable, DynamicContext, Expression } from '@exemplarjs/xpath/internal';
+import { awaitValues, isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
 import { Arguments, NO_ARGUMENTS } from '@/runtime/templates/rules';
 import type { CallerResolver, TemplateCall } from '@/runtime/templates/template-call';
@@ -61,27 +61,23 @@ export abstract class TemplateCallInstruction extends Instruction {
   /** Evaluates the parameters, each waited for before the next, then makes the call with the items `selected`. */
   run(context: DynamicContext, out: Output, selected?: XdmValue): Awaitable<void> {
     const caller = this.callerResolver.resolve(context);
-    if (this.hasAsyncValues && context.environment.resources.isAsync)
-      return this.callAfterValues(context, caller, out, selected);
-    return this.call(context, caller, out, this.evaluateArguments(context, caller), selected);
+    const args = this.evaluateArguments(context, caller);
+    if (args instanceof Promise) return args.then((resolved) => this.call(context, caller, out, resolved, selected));
+    return this.call(context, caller, out, args, selected);
   }
 
-  /** The parameters passed, where the value of none of them waits: the parameters are evaluated, then the tunnel parameters. */
-  evaluateArguments(context: DynamicContext, caller: TemplateCall): Arguments {
-    const { values } = this;
-    if (values.length === 0) return caller.args.withoutParameters();
+  /** The parameters passed: the parameters are evaluated, then the tunnel parameters, each waited for where it may wait. */
+  evaluateArguments(context: DynamicContext, caller: TemplateCall): Awaitable<Arguments> {
+    if (this.values.length === 0) return caller.args.withoutParameters();
+    const evaluatesAsync = this.hasAsyncValues && isAsyncRun(context);
     // A copy has just the room the values take, and each value replaces its expression.
-    const evaluated: (Expression | XdmValue)[] = values.slice();
-    for (let index = 0; index < values.length; index++)
-      evaluated[index] = (values[index] as Expression).evaluate(context);
-    return this.argumentsOf(evaluated as XdmValue[], caller);
-  }
-
-  /** Makes the call once the parameters' values, which may wait, are made. */
-  callAfterValues(context: DynamicContext, caller: TemplateCall, out: Output, selected?: XdmValue): Awaitable<void> {
-    return evaluateAll(this.values, context, (evaluated) =>
-      this.call(context, caller, out, this.argumentsOf(evaluated, caller), selected)
-    );
+    const operands: (Expression | Awaitable<XdmValue>)[] = this.values.slice();
+    for (let index = 0; index < operands.length; index++) {
+      const expression = operands[index] as Expression;
+      operands[index] = evaluatesAsync ? expression.evaluateAsync(context) : expression.evaluate(context);
+      if (operands[index] instanceof Promise) return this.argumentsAfter(operands, context, caller);
+    }
+    return this.argumentsOf(operands as XdmValue[], caller);
   }
 
   /** The parameters passed, from the values made, which the tunnel parameters' follow; those are added to the caller's. */
@@ -91,6 +87,15 @@ export abstract class TemplateCallInstruction extends Instruction {
     if (tunnelParameterIds.length === 0) return new Arguments(parameterIds, values, outer);
     const added = new Arguments(tunnelParameterIds, values.slice(parameterIds.length));
     return new Arguments(parameterIds, values, withTunnel(outer, added));
+  }
+
+  /** The parameters passed once the pending value arrives and those left are evaluated. */
+  protected async argumentsAfter(
+    operands: readonly (Expression | Awaitable<XdmValue>)[],
+    context: DynamicContext,
+    caller: TemplateCall
+  ): Promise<Arguments> {
+    return this.argumentsOf(await awaitValues(operands, context), caller);
   }
 
   /** Makes the call from the caller's context, with where its output goes and the parameters passed. */
