@@ -1,5 +1,5 @@
 import { describe, it } from 'vitest';
-import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes, TRUE_BY_FIRST_NODE } from '../../helpers/outcomes.ts';
 
 const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
@@ -49,6 +49,13 @@ describe('a quantified expression', () => {
         'true',
         'true',
       ],
+    ]);
+  });
+
+  it('asks a condition that cannot wait for its truth alone, where a binding is async', async () => {
+    await expectResourceOutcomes([
+      [`some $n in doc("u:" || "a.xml")//n satisfies ${TRUE_BY_FIRST_NODE}`, 'true', 'true'],
+      [`every $n in doc("u:" || "a.xml")//n satisfies ${TRUE_BY_FIRST_NODE}`, 'true', 'true'],
     ]);
   });
 });

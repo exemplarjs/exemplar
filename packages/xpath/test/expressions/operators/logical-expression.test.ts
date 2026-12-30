@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LogicalExpression } from '@/expressions/operators/logical-expression';
 import { DynamicContext, type Environment } from '@/runtime/dynamic-context';
 import { built } from '../../helpers/build.ts';
-import { doubles, expectOutcomes, expectResourceOutcomes } from '../../helpers/outcomes.ts';
+import { doubles, expectOutcomes, expectResourceOutcomes, TRUE_BY_FIRST_NODE } from '../../helpers/outcomes.ts';
 
 const SETTING = { variables: { numbers: doubles(5, 6), text: 'b', nothing: [] } };
 
@@ -65,6 +65,17 @@ describe('a or b', () => {
       ['0 or doc("u:" || "a.xml")//n = 1', 'true', 'true'],
       ['doc("u:" || "a.xml")//n = 9 or doc("u:" || "b.xml")/b = 9', 'false', 'false'],
       ['1 or doc("u:" || "a.xml")//n = 1', 'true', 'true'],
+    ]);
+  });
+});
+
+describe('a logical expression with one async operand', () => {
+  it('asks the other for its truth alone, whichever comes first', async () => {
+    await expectResourceOutcomes([
+      [`${TRUE_BY_FIRST_NODE} and doc("u:" || "a.xml")`, 'true', 'true'],
+      [`doc("u:" || "a.xml") and ${TRUE_BY_FIRST_NODE}`, 'true', 'true'],
+      [`(if (0) then doc("u:" || "a.xml") else 1) and ${TRUE_BY_FIRST_NODE}`, 'true', 'true'],
+      [`empty(doc("u:" || "a.xml")) or ${TRUE_BY_FIRST_NODE}`, 'true', 'true'],
     ]);
   });
 });

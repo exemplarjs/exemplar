@@ -34,6 +34,12 @@ describe('xsl:choose (XSLT §8.2)', () => {
     expect(await transformWithPromises(chooseTemplate('w:wait(true())', 'error()'))).toBe('aaa');
   });
 
+  it('asks a test that cannot wait for its truth alone, beside one that is async', async () => {
+    const trueByFirstNode = "json-to-xml('[1, 2]')//*:number[. = 1 or error()]";
+    expect(await transformWithPromises(chooseTemplate(trueByFirstNode, 'w:wait(true())'))).toBe('aaa');
+    expect(await transformWithPromises(chooseTemplate('w:wait(false())', trueByFirstNode))).toBe('bbb');
+  });
+
   it('evaluates async tests in turn when none is pending', async () => {
     const declarations = chooseTemplate('w:wait(. = 1)', 'w:wait(. = 2)');
     expect(await transformWithPromises(declarations, '<doc/>', WITHOUT_PROMISES)).toBe('abc');

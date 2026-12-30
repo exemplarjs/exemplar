@@ -29,15 +29,20 @@ export class LogicalExpression extends BooleanExpression {
 
   override evaluateAsync(context: DynamicContext): Awaitable<XdmValue> {
     if (!this.isAsync) return this.evaluate(context);
-    const left = this.#left.evaluateAsync(context);
+    // An operand that cannot wait is asked for its truth alone, which may take less than its value.
+    const left = this.#left.isAsync
+      ? this.#left.evaluateAsync(context)
+      : booleanResult(this.#left.effectiveBooleanValue(context));
     if (left instanceof Promise) return this.evaluateAfter(left, context);
     if (effectiveBooleanValue(left) !== this.#isAnd) return booleanResult(!this.#isAnd);
+    if (!this.#right.isAsync) return booleanResult(this.#right.effectiveBooleanValue(context));
     return after(this.#right.evaluateAsync(context), booleanOf);
   }
 
   /** The answer once the left operand's value arrives. */
   protected async evaluateAfter(left: Promise<XdmValue>, context: DynamicContext): Promise<XdmValue> {
     if (effectiveBooleanValue(await left) !== this.#isAnd) return booleanResult(!this.#isAnd);
+    if (!this.#right.isAsync) return booleanResult(this.#right.effectiveBooleanValue(context));
     return after(this.#right.evaluateAsync(context), booleanOf);
   }
 }
