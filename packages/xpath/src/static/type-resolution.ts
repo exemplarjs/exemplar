@@ -242,12 +242,17 @@ function structureFits(item: XdmMap | XdmArray, signature: FunctionSignature): b
   return true;
 }
 
+/** The matchers of parameter types; made here, so that the matcher of their function type does not retain the context. */
+function compileSequenceTypes(types: readonly SequenceTypeSyntax[], context: NamespaceContext): SequenceTypeMatcher[] {
+  return types.map((type) => compileSequenceType(type, context));
+}
+
 /**
  * A matcher of `function(types) as type`: a function item of that arity whose signature is a subtype of it, or a map or
  * array that fits it. Its text is in parentheses, so that an occurrence indicator after them is its own.
  */
 function typedFunctionMatcher(syntax: TypedFunctionTestSyntax, context: NamespaceContext): ItemMatcher {
-  const parameterTypes = syntax.parameterTypes.map((type) => compileSequenceType(type, context));
+  const parameterTypes = compileSequenceTypes(syntax.parameterTypes, context);
   const returnType = compileSequenceType(syntax.returnType, context);
   const signature = { parameterTypes, returnType };
   const arity = parameterTypes.length;
