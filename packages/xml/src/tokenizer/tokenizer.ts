@@ -245,8 +245,9 @@ export class Tokenizer implements ScanState {
   /** Reads the XML declaration, if the document starts with one; returns false while input is pending. */
   readDeclaration(): boolean {
     if (this.#declarationRead) return true;
-    while (!this.final && this.declarationPending()) {
-      if (!this.#chunks.read(this)) return false;
+    // A fill under way goes on without a look at the buffer, which would flatten it for each chunk.
+    while (this.#needsInput || (!this.final && this.declarationPending())) {
+      if (!this.fill()) return false;
     }
     this.#declarationRead = true;
     const text = this.buffer;

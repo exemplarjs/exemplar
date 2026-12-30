@@ -1,5 +1,5 @@
 import { type Chunk, type ChunkSource, InvalidBytesError, PENDING } from '@/input/source';
-import { Char } from '@/util/chars';
+import { TokenEndDetector } from './token-end.ts';
 import type { Tokenizer } from './tokenizer.ts';
 
 /**
@@ -16,21 +16,17 @@ import type { Tokenizer } from './tokenizer.ts';
  * - Normally, at least as much as the token already has. Adding a little at a time would mean
  *   scanning a long token over and over; doubling it each time keeps the total work to about
  *   twice the token's length.
- * - Less, when a character that could end the token has arrived and the source has nothing
- *   more for now. Trying the scan is better than waiting.
+ * - Less, when the token may have ended in what has arrived and the source has nothing more for
+ *   now. A `TokenEndDetector` tells, so that text that can't end the token costs no scan.
  */
 export class ChunkReader {
   #source: ChunkSource;
   /** How many more characters the current fill adds before it stops; 0 when no fill is under way. */
   #charsToAppend = 0;
-  /** Whether the token being filled starts with `<`, so it is markup that only `>` ends. */
-  #sawMarkupStart = false;
-  /**
-   * Whether this fill has added a character that ends this kind of token: `>` for markup, and
-   * `<`, `&` or `;` for text. It isn't always the end, since a `>` can sit inside an attribute
-   * value, but only scanning again can tell.
-   */
-  #sawTokenEnd = false;
+  /** Whether the current fill has added text, which the tokenizer has yet to scan. */
+  #hasNewText = false;
+  /** Tells whether the token being filled may have ended; made when the source first has nothing more for now. */
+  #endDetector: TokenEndDetector | undefined;
 
   constructor(source: ChunkSource) {
     this.#source = source;
@@ -40,18 +36,7 @@ export class ChunkReader {
   reset(source: ChunkSource): void {
     this.#source = source;
     this.#charsToAppend = 0;
-  }
-
-  /**
-   * Adds one chunk to the tokenizer's buffer, or marks the buffer final when the source has ended.
-   * Returns false if the source has nothing yet.
-   */
-  read(tokenizer: Tokenizer): boolean {
-    const chunk = this.#source.read();
-    if (chunk === PENDING) return false;
-    if (chunk === undefined) tokenizer.final = true;
-    else tokenizer.append(chunk, this.#source.isLatin1);
-    return true;
+    this.#endDetector = undefined;
   }
 
   /**
@@ -61,17 +46,16 @@ export class ChunkReader {
   fill(tokenizer: Tokenizer): boolean {
     if (this.#charsToAppend === 0) {
       this.#charsToAppend = Math.max(1, tokenizer.buffer.length - tokenizer.tokenStart);
-      // eslint-disable-next-line prefer-code-point -- ASCII is never half a surrogate pair
-      this.#sawMarkupStart = tokenizer.buffer.charCodeAt(tokenizer.tokenStart) === Char.LESS_THAN;
-      this.#sawTokenEnd = false;
+      this.#hasNewText = false;
+      // Appending moves the token to the buffer's start, so one further on is new.
+      if (tokenizer.tokenStart > 0) this.#endDetector = undefined;
     }
-    let appended = false;
-    for (;;) {
-      const chunk = this.#readDeferringFailure(appended);
+    while (this.#charsToAppend > 0) {
+      const chunk = this.#readDeferringFailure();
       if (chunk === null) break;
       if (chunk === PENDING) {
-        // Scan what has arrived if it could end the token; otherwise wait for more.
-        if (!this.#sawTokenEnd) return false;
+        // Without new text, another scan would find what the last one did, and ask for more for ever.
+        if (!this.#hasNewText || !this.#tokenMayHaveEnded(tokenizer)) return false;
         break;
       }
       if (chunk === undefined) {
@@ -79,13 +63,20 @@ export class ChunkReader {
         break;
       }
       tokenizer.append(chunk, this.#source.isLatin1);
+      // Looking at the chunks rather than the buffer keeps V8 from flattening the buffer on every append.
+      this.#endDetector?.append(chunk);
       this.#charsToAppend -= chunk.length;
-      appended = true;
-      if (this.#charsToAppend <= 0) break;
-      // Looking at the chunk rather than the buffer keeps V8 from flattening the buffer on every append.
-      this.#sawTokenEnd ||= this.#sawMarkupStart ? chunk.includes('>') : /[<&;]/.test(chunk);
+      this.#hasNewText ||= chunk.length > 0;
     }
     this.#charsToAppend = 0;
+    return true;
+  }
+
+  /** Whether the token may have ended in the text that has arrived; if so, drops its detector, as a scan will tell. */
+  #tokenMayHaveEnded(tokenizer: Tokenizer): boolean {
+    this.#endDetector ??= new TokenEndDetector(tokenizer.buffer.slice(tokenizer.tokenStart));
+    if (!this.#endDetector.mayHaveEnded()) return false;
+    this.#endDetector = undefined;
     return true;
   }
 
@@ -94,11 +85,11 @@ export class ChunkReader {
    * added text, returns null instead of throwing, so that text is tokenized first; the source
    * throws the same error on the next read.
    */
-  #readDeferringFailure(appendedAlready: boolean): Chunk<string> | null {
+  #readDeferringFailure(): Chunk<string> | null {
     try {
       return this.#source.read();
     } catch (error) {
-      if (!(error instanceof InvalidBytesError) || !appendedAlready) throw error;
+      if (!(error instanceof InvalidBytesError) || !this.#hasNewText) throw error;
       return null;
     }
   }

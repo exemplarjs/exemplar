@@ -105,6 +105,29 @@ describe('the async cursor', () => {
     expect(drain(reader)).toEqual([EventType.END_ELEMENT]);
   });
 
+  it('gives an event with the last character of its token, whatever the token holds', () => {
+    const reader = new XMLInputFactory().createAsyncStreamReader();
+    reader.feed(encoder.encode('<?xml version="1.0"?>'));
+    expect(drain(reader)).toEqual([EventType.START_DOCUMENT]);
+    const tokens = [
+      '<!DOCTYPE r SYSTEM "a>b" [<!--]>--><?p ]>?><!ENTITY e "]>"> <!ENTITY f \'">\'>] >',
+      '<!-- > -> -->',
+      '<r a=">" b=\'">\' c="&amp;>">',
+      '<![CDATA[ > ]> ]]]>',
+      '<?p > ? >?>',
+      '</r >',
+    ];
+    for (const token of tokens) {
+      const bytes = encoder.encode(token);
+      for (let i = 0; i < bytes.length - 1; i++) {
+        reader.feed(bytes.subarray(i, i + 1));
+        expect(drain(reader)).toEqual([]);
+      }
+      reader.feed(bytes.subarray(-1));
+      expect(drain(reader)).toHaveLength(1);
+    }
+  });
+
   it('resolves fill() for a fed reader when the next chunk is fed', async () => {
     const reader = new XMLInputFactory().createAsyncStreamReader();
     const filled = reader.fill();
@@ -114,27 +137,50 @@ describe('the async cursor', () => {
     expect(drain(reader)).toEqual([EventType.START_DOCUMENT, EventType.START_ELEMENT, EventType.END_ELEMENT]);
   });
 
-  // Long enough that rescanning the token on every piece would run far past the test's timeout.
-  const long = 'x'.repeat(2_000_000);
+  // Long enough that rescanning or copying the token for every piece would run far past the test's timeout.
+  const long = (unit: string) => unit.repeat(2_000_000 / unit.length);
   it.each([
-    ['text', `<a>${long}</a>`],
-    ['attribute value', `<a v="${long}"/>`],
-    ['CDATA section', `<a><![CDATA[${long}]]></a>`],
-    ['comment', `<a><!--${long}--></a>`],
-  ])('reads a long %s fed in small pieces in linear time', (_kind, xml) => {
+    ['XML declaration', `<?xml version="1.0"${long(' ')}?><a/>`],
+    ['text', `<a>${long('x')}</a>`],
+    ['text with references', `<a>${long('&amp;&#65;')}</a>`],
+    ['text with semicolons', `<a>${long('x;')}</a>`],
+    ['attribute value', `<a v="${long('x')}"/>`],
+    ['attribute value with >', `<a v="${long('>')}"/>`],
+    ['CDATA section', `<a><![CDATA[${long('x')}]]></a>`],
+    ['CDATA section with >', `<a><![CDATA[${long('>')}]]></a>`],
+    ['comment', `<a><!--${long('x')}--></a>`],
+    ['comment with >', `<a><!--${long('>')}--></a>`],
+    ['PI with >', `<a><?p ${long('>')}?></a>`],
+    ['DOCTYPE with declarations', `<!DOCTYPE a [${long('<!ENTITY a "b">')}]><a/>`],
+    ['DOCTYPE with comments and PIs', `<!DOCTYPE a [${long('<!--c--><?p?>')}]><a/>`],
+    ['DOCTYPE with > in an entity value', `<!DOCTYPE a [<!ENTITY a "${long('>')}">]><a/>`],
+    ['DOCTYPE with > in its system identifier', `<!DOCTYPE a SYSTEM "${long('>')}"><a/>`],
+  ])('reads a long %s that arrives in small pieces in linear time', async (_kind, xml) => {
+    // With its encoding given, the declaration isn't kept back until it is complete.
+    const source = { encoding: 'UTF-8', stream: iterable(xml, 16) };
+    expect(await canonicalOfAsync(new XMLInputFactory().createAsyncStreamReader(source))).toBe(canonical(xml));
+  });
+
+  it('waits for text before it scans a token again, however many empty pieces come', () => {
     const reader = new XMLInputFactory().createAsyncStreamReader();
-    const bytes = encoder.encode(xml);
-    let length = 0;
-    for (let i = 0; i < bytes.length; i += 16) {
-      reader.feed(bytes.subarray(i, i + 16));
-      for (let e = reader.next(); e !== EventType.NEED_INPUT; e = reader.next()) {
-        if (e === EventType.START_ELEMENT && reader.attributeCount() > 0) length += reader.attributeValue(0).length;
-        else if (e === EventType.CHARACTERS || e === EventType.CDATA || e === EventType.COMMENT) {
-          length += reader.text().length;
-        }
-      }
+    reader.feed(encoder.encode(`<a><!--${long('x')}--`));
+    expect(drain(reader)).toEqual([EventType.START_DOCUMENT, EventType.START_ELEMENT]);
+    for (let i = 0; i < 20_000; i++) {
+      reader.feed(new Uint8Array(0));
+      expect(reader.next()).toBe(EventType.NEED_INPUT);
     }
-    expect(length).toBe(long.length);
+    reader.feed(encoder.encode('></a>'));
+    expect(drain(reader)).toEqual([EventType.COMMENT, EventType.END_ELEMENT]);
+  });
+
+  it('reports an error in the text before bytes it cannot decode, though they come in a later piece', () => {
+    const reader = new XMLInputFactory().createAsyncStreamReader();
+    reader.feed(encoder.encode('<a long="value" '));
+    expect(drain(reader)).toEqual([EventType.START_DOCUMENT]);
+    reader.feed(encoder.encode('b=1'));
+    expect(drain(reader)).toEqual([]);
+    reader.feed(new Uint8Array([0xff]));
+    expect(() => reader.next()).toThrow(expect.objectContaining({ code: 'WF_ATTRIBUTE', line: 1, column: 19 }));
   });
 
   it('refuses to be fed when it reads a stream', () => {
