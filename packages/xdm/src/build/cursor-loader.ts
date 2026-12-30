@@ -35,17 +35,17 @@ export class CursorLoader implements EntityListener {
   readonly reader: StreamReader;
   readonly #builder: TreeBuilder;
   /** Whether whitespace in element content makes text nodes. */
-  readonly #keepsSpace: boolean;
+  readonly #keepIgnorableWhitespace: boolean;
   /** The entities being expanded. */
   readonly #entities = new OpenEntities();
   /** The namespace URI last seen, as the reader gave it, and the name table's copy of it. */
   #lastURI = '';
   #lastCopy = '';
 
-  constructor(reader: StreamReader, builder: TreeBuilder, keepsSpace: boolean) {
+  constructor(reader: StreamReader, builder: TreeBuilder, keepIgnorableWhitespace: boolean) {
     this.reader = reader;
     this.#builder = builder;
-    this.#keepsSpace = keepsSpace;
+    this.#keepIgnorableWhitespace = keepIgnorableWhitespace;
     cursorOf(reader)[SET_ENTITY_LISTENER](this);
   }
 
@@ -66,7 +66,7 @@ export class CursorLoader implements EntityListener {
         break;
       }
       case SPACE: {
-        if (this.#keepsSpace) this.#builder.text(this.reader.text());
+        if (this.#keepIgnorableWhitespace) this.#builder.text(this.reader.text());
         break;
       }
       default: {

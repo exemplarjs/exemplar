@@ -1,5 +1,6 @@
 import { EventType, type Location } from '@exemplarjs/xml';
 import {
+  ELEMENT_SERIAL,
   EVENT_OFFSET,
   EVENT_POSITION,
   isAllWhitespace,
@@ -41,7 +42,7 @@ export class SplicingReader extends Cursor {
   }
 
   /** Makes accessors read another cursor's current event, or this one's own when undefined. */
-  protected readFrom(view: Cursor | undefined): void {
+  protected setView(view: Cursor | undefined): void {
     this[VIEW] = view;
   }
 
@@ -90,6 +91,11 @@ export class SplicingReader extends Cursor {
 
   override get [EVENT_OFFSET](): number {
     return this[VIEW] === undefined ? super[EVENT_OFFSET] : this[VIEW][EVENT_OFFSET];
+  }
+
+  /** None for an element another cursor read, whose number an element of this one may have too. */
+  override get [ELEMENT_SERIAL](): number | undefined {
+    return this[VIEW] === undefined ? super[ELEMENT_SERIAL] : undefined;
   }
 
   override name(): string {

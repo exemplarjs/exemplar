@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import type { StreamReader as Cursor } from '@/cursor/stream-reader';
-import { cursorOf, StreamReaderDelegate } from '@/filters/delegate';
+import { cursorOf, overridesNames, StreamReaderDelegate } from '@/filters/delegate';
 import { IllegalStateError } from '@/index';
 import type { AsyncStreamReader as StreamReader } from '@/index';
 import { EventType, XMLInputFactory } from '@/index';
@@ -132,6 +132,21 @@ describe('StreamReaderDelegate (StAX StreamReaderDelegate)', () => {
     const delegate = new StreamReaderDelegate(new StreamReaderDelegate(cursor));
     expect(cursorOf(delegate)).toBe(cursor);
     expect(cursorOf(cursor)).toBe(cursor);
+  });
+
+  it('tells consumers whether any delegate in a chain overrides an accessor that gives names', () => {
+    const cursor = new XMLInputFactory().createStreamReader('<a/>') as Cursor;
+    const upperCase = new UpperCaseText(cursor);
+    expect([cursor, new StreamReaderDelegate(cursor), upperCase].map((reader) => overridesNames(reader))).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    for (const accessor of ['name', 'namespaceURI', 'attributeLocalName'] as const) {
+      const renamedDelegate = Object.assign(new StreamReaderDelegate(upperCase), { [accessor]: () => 'b' });
+      expect(overridesNames(renamedDelegate)).toBe(true);
+      expect(overridesNames(new StreamReaderDelegate(renamedDelegate))).toBe(true);
+    }
   });
 
   it('refuses to read before it has a parent, and reads once it is given one', () => {

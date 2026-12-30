@@ -24,8 +24,10 @@ import {
   ADD_FILTER,
   ANCESTOR_XML_ATTRIBUTES,
   ATTRIBUTE_DEFAULT,
+  DOCUMENT_LENGTH,
   DTD_COMPLETE,
   DTD_ITEMS,
+  ELEMENT_SERIAL,
   type EntityListener,
   EVENT_OFFSET,
   EVENT_POSITION,
@@ -166,6 +168,20 @@ export class StreamReader extends NavigableReader {
   /** Tells a listener where expanded entities start and end; undefined stops telling the last one. @internal */
   [SET_ENTITY_LISTENER](listener: EntityListener | undefined): void {
     this.#processing.listener = listener;
+  }
+
+  /** The number of the element the current start or end tag is of. @internal */
+  get [ELEMENT_SERIAL](): number | undefined {
+    const elements = this.#elements;
+    return elements.serials[elements.depth - 1];
+  }
+
+  /** How long the document is, when it was given whole and the reader is no further than its root's start tag. @internal */
+  get [DOCUMENT_LENGTH](): number | undefined {
+    const { event, inputSource } = this.#core;
+    const { depth, inProlog } = this.#elements;
+    const isRootStartTag = event === EventCode.START_ELEMENT && depth === 1;
+    return inProlog || isRootStartTag ? inputSource.length : undefined;
   }
 
   /** The options the reader reads with. @internal */

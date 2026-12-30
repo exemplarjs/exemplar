@@ -1,12 +1,12 @@
 import type { ResolvedOptions } from '@/config/options';
 import type { Location } from '@/errors/xml-error';
-import { cursorOf, StreamReaderDelegate } from '@/filters/delegate';
+import { cursorOf, isUnfilteredCursor, overridesNames } from '@/filters/delegate';
 import { ErrorFactory, IllegalStateError, InvalidArgumentError } from '@/util/errors';
 import { NameCheck } from '@/util/names/name-check';
 import { StructureCheck } from '@/util/structure-check';
 import * as EventCode from './event-codes.ts';
 import { EventType, isCharacterData } from './event-type.ts';
-import { SET_ENTITY_LISTENER, NAMESPACES_IN_SCOPE, READER_OPTIONS } from './internal.ts';
+import { ELEMENT_SERIAL, SET_ENTITY_LISTENER, NAMESPACES_IN_SCOPE, READER_OPTIONS } from './internal.ts';
 import { NO_BINDINGS, type StreamReader } from './stream-reader.ts';
 
 /** What `#queued` holds when no event waits to be returned. */
@@ -48,14 +48,21 @@ export interface ReaderConsumer {
  *
  * Filters and delegates can change what a reader reports, so the events are checked: elements
  * balance, there is one root and no text outside it, and the names a delegate gives are well formed.
- * Whitespace outside the root and entity boundaries are passed over. Once read, the reader stops
- * telling the consumer where entities start and end.
+ * What a reader can change is settled once, when it is given: a delegate's overrides, and its parent,
+ * must stay as they are while it is read. Whitespace outside the root and entity boundaries are
+ * passed over. Once read, the reader stops telling the consumer where entities start and end.
  */
 export class ReaderInput {
   readonly reader: StreamReader;
+  /** The cursor the reader reads with, which is the reader itself unless that is a delegate. */
+  readonly #cursor: StreamReader;
   readonly #options: ReaderInputOptions;
-  /** Checks names, for a delegate: only it can change them. */
+  /** Whether the reader is the cursor itself, with no filters, so that it reports every tag. */
+  readonly #isUnfilteredCursor: boolean;
+  /** Checks a delegate's names; undefined for a cursor, whose names the parser has checked. */
   readonly #nameCheck: NameCheck | undefined;
+  /** Whether a delegate overrides an accessor that gives names, which may differ from those the cursor read. */
+  readonly #overridesNames: boolean;
   readonly #namespaceAware: boolean;
   readonly #structure: StructureCheck;
   /** An event to return before reading on, NO_EVENT, or PENDING_START. */
@@ -69,7 +76,9 @@ export class ReaderInput {
   constructor(reader: StreamReader, options: ReaderInputOptions) {
     this.reader = reader;
     this.#options = options;
-    const readerOptions = cursorOf(reader)[READER_OPTIONS];
+    const cursor = cursorOf(reader);
+    this.#cursor = cursor;
+    const readerOptions = cursor[READER_OPTIONS];
     for (const [option, value] of Object.entries(options.needs ?? {})) {
       if (readerOptions[option as keyof ResolvedOptions] !== value) {
         throw ErrorFactory.create(
@@ -80,7 +89,9 @@ export class ReaderInput {
     }
     this.#namespaceAware = readerOptions.namespaceAware;
     const locate = (): Location => reader.location();
-    this.#nameCheck = reader instanceof StreamReaderDelegate ? new NameCheck(locate) : undefined;
+    this.#isUnfilteredCursor = isUnfilteredCursor(reader, cursor);
+    this.#nameCheck = reader === cursor ? undefined : new NameCheck(locate);
+    this.#overridesNames = overridesNames(reader);
     this.#structure = new StructureCheck(locate);
   }
 
@@ -94,7 +105,7 @@ export class ReaderInput {
     try {
       for (let type = this.first(); !this.#emit(consumer, type); type = this.next());
     } finally {
-      cursorOf(this.reader)[SET_ENTITY_LISTENER](undefined);
+      this.#cursor[SET_ENTITY_LISTENER](undefined);
     }
   }
 
@@ -108,7 +119,7 @@ export class ReaderInput {
         } else if (this.#emit(consumer, type)) return;
       }
     } finally {
-      cursorOf(this.reader)[SET_ENTITY_LISTENER](undefined);
+      this.#cursor[SET_ENTITY_LISTENER](undefined);
     }
   }
 
@@ -176,7 +187,7 @@ export class ReaderInput {
     }
     this.isElement = true;
     this.#queued = EventCode.START_ELEMENT;
-    this.inheritedNamespaces = inheritedNamespaces(this.reader);
+    this.inheritedNamespaces = inheritedNamespaces(this.reader, this.#cursor);
     return EventCode.START_DOCUMENT;
   }
 
@@ -189,16 +200,23 @@ export class ReaderInput {
     );
   }
 
-  /** Opens an element, checking its names when a delegate may have changed them. */
+  /** Opens an element, checking its names unless they are those of a start tag the cursor read. */
   #startElement(): void {
-    const reader = this.reader;
-    this.#structure.startElement(reader.name());
-    if (this.#nameCheck !== undefined) this.#checkNames(this.#nameCheck);
+    this.#structure.startElement(this.#elementKey());
+    const nameCheck = this.#nameCheck;
+    if (nameCheck === undefined) return;
+    if (this.#overridesNames || this.#cursor.eventType() !== EventCode.START_ELEMENT) this.#checkNames(nameCheck);
+  }
+
+  /** What pairs an element's tags: its number, which shows a reader moved meanwhile, or its name when it has none or tags may be kept back. */
+  #elementKey(): string | number {
+    const serial = this.#isUnfilteredCursor ? this.#cursor[ELEMENT_SERIAL] : undefined;
+    return serial ?? this.reader.name();
   }
 
   /** Closes an element; at the end of an element read on its own, the document's end follows. */
   #endElement(): void {
-    this.#structure.endElement(this.reader.name());
+    this.#structure.endElement(this.#elementKey());
     if (this.#structure.depth === 0 && this.isElement) this.#queued = EventCode.END_DOCUMENT;
   }
 
@@ -223,9 +241,9 @@ export class ReaderInput {
   }
 }
 
-/** The bindings in scope at the reader's start tag that its ancestors made, leaving out `xml` and undeclarations. */
-function inheritedNamespaces(reader: StreamReader): ReadonlyMap<string, string> {
-  const inherited = new Map(cursorOf(reader)[NAMESPACES_IN_SCOPE]());
+/** The bindings in scope at the start tag of a reader over `cursor` that its ancestors made, leaving out `xml` and undeclarations. */
+function inheritedNamespaces(reader: StreamReader, cursor: StreamReader): ReadonlyMap<string, string> {
+  const inherited = new Map(cursor[NAMESPACES_IN_SCOPE]());
   for (let i = 0; i < reader.namespaceCount(); i++) inherited.delete(reader.namespacePrefix(i));
   inherited.delete('xml');
   for (const [prefix, uri] of inherited) if (uri === '') inherited.delete(prefix);

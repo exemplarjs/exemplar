@@ -47,6 +47,26 @@ describe('StructureCheck', () => {
   });
 });
 
+describe('StructureCheck: elements keyed by serial number', () => {
+  it('accepts matching serial numbers, consecutive or not', () => {
+    const check = new StructureCheck(() => HERE);
+    for (const key of [2, 5]) check.startElement(key);
+    for (const key of [5, 2]) check.endElement(key);
+    check.endDocument();
+    expect(check.depth).toBe(0);
+  });
+
+  it.each([
+    [[], 'An end tag with no start tag'],
+    [[1, 2], 'An end tag where another element is open'],
+    [[1, 'b'], 'An end tag where element b is open'],
+  ])('fails on the end tag of element 1 with %j open', (openKeys, message) => {
+    const check = new StructureCheck(() => HERE);
+    for (const key of openKeys) check.startElement(key);
+    expect(failure(() => check.endElement(1))).toMatchObject({ code: 'WF_END_TAG_MISMATCH', description: message });
+  });
+});
+
 describe('locationOf', () => {
   it('gives where a locator says, and nowhere in particular without one', () => {
     expect(locationOf(undefined)).toBe(NO_LOCATION);

@@ -596,16 +596,16 @@ describe('XIncludeReader', () => {
     );
   });
 
-  it('gives event objects the place of each event in the document it was read from', () => {
+  it('reports each event’s location in the document it was read from', () => {
     const text = `<r ${XI}>\n <xi:include href="part.xml"/>\n <b/></r>`;
     const files = { 'file:///doc/part.xml': '<!--c-->\n<p>\n<q/></p>' };
-    const places: string[] = [];
+    const locations: string[] = [];
     for (const { type, location } of factory(files).createEventReader({ text, systemId: MAIN })) {
       if (type !== EventType.START_ELEMENT) continue;
-      places.push(`${location.systemId}:${location.line}:${location.column}@${location.offset}`);
+      locations.push(`${location.systemId}:${location.line}:${location.column}@${location.offset}`);
     }
-    const partPlaces = ['file:///doc/part.xml:2:1@9', 'file:///doc/part.xml:3:1@13'];
-    expect(places).toEqual([`${MAIN}:1:1@0`, ...partPlaces, `${MAIN}:3:2@${text.indexOf('<b/>')}`]);
+    const partLocations = ['file:///doc/part.xml:2:1@9', 'file:///doc/part.xml:3:1@13'];
+    expect(locations).toEqual([`${MAIN}:1:1@0`, ...partLocations, `${MAIN}:3:2@${text.indexOf('<b/>')}`]);
   });
 
   it('gives only the events every filter accepts, each filter seeing what those before it accepted', () => {
@@ -621,9 +621,9 @@ describe('XIncludeReader', () => {
         return r.eventType() !== CHARACTERS;
       }
     );
-    const given: EventType[] = [];
-    while (reader.next() !== EventType.END_DOCUMENT) given.push(reader.eventType());
-    expect(given).toEqual([START_ELEMENT, START_ELEMENT, END_ELEMENT, END_ELEMENT]);
+    const accepted: EventType[] = [];
+    while (reader.next() !== EventType.END_DOCUMENT) accepted.push(reader.eventType());
+    expect(accepted).toEqual([START_ELEMENT, START_ELEMENT, END_ELEMENT, END_ELEMENT]);
     expect(seen).toEqual([START_ELEMENT, CHARACTERS, START_ELEMENT, CHARACTERS, END_ELEMENT, END_ELEMENT]);
   });
 
@@ -639,6 +639,51 @@ describe('XIncludeReader', () => {
     for (const event of new XMLInputFactory().createEventReader(filtered))
       if (event.type === EventType.END_ELEMENT) names.push(event.name.localName);
     expect(names).toEqual(['p', 'p', 'part', 'r']);
+  });
+
+  it('reports balanced tags to a consumer across inclusions and fallbacks', () => {
+    const main =
+      `<r ${XI}><xi:include href="sub/outer.xml"/>` +
+      '<xi:include href="missing.xml"><xi:fallback><f><xi:include href="part.xml"/></f></xi:fallback></xi:include></r>';
+    const names: string[] = [];
+    new SAXParser().parse(factory(FILES).createStreamReader({ text: main, systemId: MAIN }), {
+      startElement: (_uri, _localName, qName) => void names.push(qName),
+      endElement: (_uri, _localName, qName) => void names.push(`/${qName}`),
+    });
+    expect(names.join(' ')).toBe('r outer inner /inner /outer f part p /p p /p /part /f /r');
+  });
+
+  it.each([
+    ['the included element', '<r>x</r>', 2],
+    ['an element inside the included one', '<p><q>x</q>y</p>', 3],
+  ])('fails on a mismatched end tag when the reader is moved past the end of %s', (_case, part, startTag) => {
+    const text = `<r ${XI}><xi:include href="same.xml"/>y</r>`;
+    const reader = factory({ 'file:///doc/same.xml': part }).createStreamReader({ text, systemId: MAIN });
+    let startTagCount = 0;
+    const parse = (): void =>
+      new SAXParser().parse(reader, {
+        startElement: () => {
+          if (++startTagCount === startTag) reader.skipElement();
+        },
+      });
+    expect(errorOf(XMLError, parse).code).toBe('WF_END_TAG_MISMATCH');
+  });
+
+  it('fails on a mismatched end tag when the reader is moved into a sibling in an included document', () => {
+    const text = `<r ${XI}><xi:include href="part.xml"/></r>`;
+    const reader = factory({ 'file:///doc/part.xml': '<p><b/><c>x</c></p>' }).createStreamReader({
+      text,
+      systemId: MAIN,
+    });
+    const parse = (): void =>
+      new SAXParser().parse(reader, {
+        startElement: (_uri, _localName, qName) => {
+          if (qName !== 'b') return;
+          reader.nextTag();
+          reader.nextTag();
+        },
+      });
+    expect(errorOf(XMLError, parse).description).toBe('An end tag c where element b is open');
   });
 
   it('can be closed in the middle of an inclusion', () => {

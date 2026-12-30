@@ -301,6 +301,8 @@ export interface InputSource {
   readonly text: TextSource;
   readonly systemId: string | undefined;
   readonly baseURI: string | undefined;
+  /** How long the source is, in characters or bytes, when it is given whole; undefined for chunks or a stream. */
+  readonly length: number | undefined;
 }
 
 /** Opens a source for synchronous reading. */
@@ -314,14 +316,14 @@ export function openSource(source: Source, registry: DecoderRegistry): InputSour
     // A leading U+FEFF is skipped as a byte-order mark is.
     // eslint-disable-next-line prefer-code-point -- U+FEFF is one code unit
     const start = object.text.charCodeAt(0) === Char.BYTE_ORDER_MARK ? 1 : 0;
-    return { text: stringSource(object.text.slice(start)), systemId, baseURI };
+    return { text: stringSource(object.text.slice(start)), systemId, baseURI, length: object.text.length };
   }
   const chunks = object.bytes === undefined ? object.chunks : [object.bytes];
   if (chunks === undefined)
     throw ErrorFactory.create(InvalidArgumentError, 'A source object needs text, bytes, chunks or a stream');
   const iterator = chunks[Symbol.iterator]();
   const text = new ByteSource(() => chunkOf(iterator.next()), registry, externalEncoding(object));
-  return { text, systemId, baseURI };
+  return { text, systemId, baseURI, length: object.bytes?.length };
 }
 
 /** An asynchronous stream of bytes. */
@@ -390,7 +392,8 @@ export function openAsyncSource(source: Source | undefined, registry: DecoderReg
   const queue = new ChunkQueue();
   const text = new ByteSource(() => queue.next(), registry, externalEncoding(object));
   const pump = stream === undefined ? undefined : streamPump(stream, queue);
-  return { inputSource: { text, systemId: object.systemId, baseURI: object.baseURI }, queue, pump };
+  const inputSource = { text, systemId: object.systemId, baseURI: object.baseURI, length: undefined };
+  return { inputSource, queue, pump };
 }
 
 /** Any source as a source object, which says what kind of content it gives. */

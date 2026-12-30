@@ -62,8 +62,8 @@ function open(source: ResolvedSource, systemId?: string): InputSource {
 /** What an input source holds, with its identifiers. */
 function contentOf(inputSource: InputSource | undefined) {
   if (inputSource === undefined) return undefined;
-  const { text, ...identifiers } = inputSource;
-  return { ...identifiers, text: text.read() };
+  const { text, systemId, baseURI } = inputSource;
+  return { systemId, baseURI, text: text.read() };
 }
 
 /** Reads resolved text as an external subset or parameter entity is read. */
@@ -367,6 +367,7 @@ describe('ExternalEntityReader.open and readText', () => {
       text: { read: (): typeof PENDING => PENDING, detection: undefined, isLatin1: false },
       systemId: undefined,
       baseURI: undefined,
+      length: undefined,
     };
     expect(() => readerOf({}).readText(pending, false, fail)).toThrow(InvalidArgumentError);
   });

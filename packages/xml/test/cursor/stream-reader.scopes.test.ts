@@ -1,12 +1,43 @@
 import { cursor } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
+import { utf8 } from '@exemplarjs/test-support';
 import { EventType, XMLInputFactory } from '@/index';
-import { ANCESTOR_XML_ATTRIBUTES, NAMESPACES_IN_SCOPE, READER_OPTIONS } from '@/internal';
+import {
+  ANCESTOR_XML_ATTRIBUTES,
+  DOCUMENT_LENGTH,
+  ELEMENT_SERIAL,
+  NAMESPACES_IN_SCOPE,
+  READER_OPTIONS,
+} from '@/internal';
 
 describe('the internal hooks for consumers of a reader', () => {
   it('give the options the reader reads with', () => {
     const options = cursor('<a/>', { coalescing: true })[READER_OPTIONS];
     expect([options.coalescing, options.namespaceAware]).toEqual([true, true]);
+  });
+
+  it('give each element a number of its own, the same at its start and end tags', () => {
+    const reader = cursor('<a><b><c/></b><b/></a>');
+    const tags: string[] = [];
+    for (let type = reader.next(); type !== EventType.END_DOCUMENT; type = reader.next())
+      tags.push(`${type === EventType.END_ELEMENT ? '/' : ''}${reader.name()}${reader[ELEMENT_SERIAL]}`);
+    expect(tags).toEqual(['a1', 'b2', 'c3', '/c3', '/b2', 'b4', '/b4', '/a1']);
+  });
+
+  it('give the length of a document given whole, up to its root’s start tag', () => {
+    const lengths = (source: Parameters<typeof cursor>[0]): (number | undefined)[] => {
+      const reader = cursor(source);
+      const seen = [reader[DOCUMENT_LENGTH]];
+      while (reader.next() !== EventType.END_DOCUMENT) seen.push(reader[DOCUMENT_LENGTH]);
+      return [...seen, reader[DOCUMENT_LENGTH]];
+    };
+    const [document, comment, root, ...rest] = lengths('<!--c--><a><b/></a><!--d-->');
+    expect([document, comment, root]).toEqual([27, 27, 27]);
+    expect(new Set(rest)).toEqual(new Set([undefined]));
+    const chunks = [utf8('<a/>')];
+    expect(new Set(lengths(chunks))).toEqual(new Set([undefined]));
+    const asyncReader = new XMLInputFactory().createAsyncStreamReader('<a/>');
+    expect([asyncReader.eventType(), asyncReader[DOCUMENT_LENGTH]]).toEqual([EventType.NEED_INPUT, 4]);
   });
 
   it('give the namespace bindings in scope at the current element, the innermost of each prefix winning', () => {

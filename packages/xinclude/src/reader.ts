@@ -211,7 +211,7 @@ export class XIncludeReader extends SplicingReader {
     const inclusion = this.#inclusion;
     if (inclusion !== undefined && !inclusion.done) return this.#includedEvent(inclusion);
     if (inclusion !== undefined) this.#endInclusion(inclusion);
-    this.readFrom(undefined);
+    this.setView(undefined);
     if (this.#selectionEnded) return END_DOCUMENT;
     const event = super.next();
     // Accessors answer for the event read while it is looked at.
@@ -509,7 +509,7 @@ export class XIncludeReader extends SplicingReader {
   #includedEvent(inclusion: Inclusion): number {
     const reader = inclusion.reader;
     const event = reader.next();
-    this.readFrom(reader);
+    this.setView(reader);
     this.setEvent(event);
     switch (event) {
       case START_ELEMENT: {
