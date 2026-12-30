@@ -4,9 +4,9 @@ import {
   expandedKey,
   fitsDeclaredType,
   type FunctionDefinition,
+  type FunctionImplementation,
   typeOfSequenceType,
 } from '@exemplarjs/xpath/internal';
-import { dynamicError } from '@/errors';
 import { createExternalCall, FunctionBody, memoize, synchronousImplementation } from '@/functions/function-bodies';
 import { ConvertedValue, EMPTY_SEQUENCE_EXPRESSION } from '@/runtime/expressions/expressions';
 import { componentId } from '@/runtime/names';
@@ -16,7 +16,7 @@ import { ElementCompiler } from './element-compiler.ts';
 import { Frame } from './frame.ts';
 import { compileValue } from './sequence-constructors.ts';
 import type { StylesheetCompiler } from './stylesheet-compiler.ts';
-import { abstractMessage, isAbstract } from './visibility.ts';
+import { abstractImplementation, isAbstract } from './visibility.ts';
 
 /** The value of a function's `new-each-time`: whether each call must give new nodes; undefined for `maybe`, the default. */
 export function parseNewEachTime(element: XdmNode): boolean | undefined {
@@ -26,6 +26,11 @@ export function parseNewEachTime(element: XdmNode): boolean | undefined {
 /** Whether a function says that calls with the same arguments give the same result: `new-each-time="no"`, or `cache="yes"`. */
 function isDeterministic(element: XdmNode): boolean {
   return parseNewEachTime(element) === false || isYes(element.attribute('cache'));
+}
+
+/** What gives every call the same implementation; made here, so that it does not retain the compiler. */
+function constantImplementation(implementation: FunctionImplementation): () => FunctionImplementation {
+  return () => implementation;
 }
 
 /** `xsl:function`: a function expressions call by name, its parameters in the first slots of its frame; external when `exemplar:external` says so. */
@@ -48,9 +53,8 @@ export function declareFunction({ element, original }: Declaration, compiler: St
   const concreteImplementation = isExternal
     ? createExternalCall(key, name.localName, parameterTypes, returnType, body.run)
     : bodyImplementation;
-  const abstractId = componentId('function', key, arity);
   const declaredImplementation = isAbstract(element)
-    ? () => dynamicError('XTDE3052', abstractMessage(abstractId))
+    ? abstractImplementation(componentId('function', key, arity))
     : concreteImplementation;
   // An abstract function's body is another's, which may wait, so its value is checked here.
   const runsDeclaredBody = declaredImplementation === bodyImplementation;
@@ -65,7 +69,7 @@ export function declareFunction({ element, original }: Declaration, compiler: St
     returnType,
     variadic: false,
     preventsCaching,
-    implementationForCall: () => implementation,
+    implementationForCall: constantImplementation(implementation),
     // A call asks the body itself for the form it needs, where the call does nothing but run it.
     ...(declaredImplementation === body.run && { body }),
   };

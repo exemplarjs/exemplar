@@ -39,6 +39,11 @@ export function needsValue(element: XdmNode, type: SequenceTypeMatcher | undefin
   return !hasDefault && type?.matches(EMPTY_SEQUENCE) === false;
 }
 
+/** What names a parameter in a type error; made here, so that it does not retain the template's compile frame. */
+function parameterDescriber(name: string): () => string {
+  return () => parameterRole(name);
+}
+
 /** Compiles a template's parameters and sequence constructor into its body. */
 function compileTemplateBody(
   element: XdmNode,
@@ -69,7 +74,7 @@ function compileTemplateBody(
       isRequired: compiler.booleanAttribute(child, 'required') || needsValue(child, type),
       isTunnel: compiler.booleanAttribute(child, 'tunnel'),
       type,
-      describeRole: () => parameterRole(name),
+      describeRole: parameterDescriber(name),
       defaultValue: isFocusAbsent ? new AbsentFocusValue(defaultValue) : defaultValue,
     });
   }

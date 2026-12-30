@@ -1,6 +1,7 @@
 import type { ExpandedName, XdmNode } from '@exemplarjs/xdm';
 import { ErrorFactory, splitWhitespace } from '@exemplarjs/xml/internal';
-import { XsltException } from '@/errors';
+import type { FunctionImplementation } from '@exemplarjs/xpath/internal';
+import { dynamicError, XsltException } from '@/errors';
 import { FailingInstruction } from '@/instructions/failing-instruction';
 import type { Instruction } from '@/instructions/instruction';
 import { computeIfAbsent } from '@/runtime/core';
@@ -300,4 +301,9 @@ export function abstractMessage(id: string): string {
 /** The body of an abstract template or attribute set: XTDE3052 when it runs. */
 export function abstractInstruction(id: string): Instruction {
   return new FailingInstruction(undefined, 'XTDE3052', abstractMessage(id));
+}
+
+/** What calling an abstract function does: XTDE3052. */
+export function abstractImplementation(id: string): FunctionImplementation {
+  return () => dynamicError('XTDE3052', abstractMessage(id));
 }
