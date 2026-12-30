@@ -48,6 +48,11 @@ export class ChooseInstruction extends Instruction {
   /** The body the tests choose in a run that waits, given back as a frame left open while it runs costs recursion depth. */
   #chooseBody(context: DynamicContext): Awaitable<Instruction> {
     for (let index = 0; index < this.tests.length; index++) {
+      // A test that cannot wait is asked for its truth alone, which may take less than its value.
+      if (!(this.tests[index] as Expression).isAsync) {
+        if ((this.tests[index] as Expression).effectiveBooleanValue(context)) return this.bodies[index] as Instruction;
+        continue;
+      }
       const value = (this.tests[index] as Expression).evaluateAsync(context);
       if (value instanceof Promise) return this.bodyAfter(value, index);
       if ((this.tests[index] as Expression).effectiveBooleanValueOf(value)) return this.bodies[index] as Instruction;

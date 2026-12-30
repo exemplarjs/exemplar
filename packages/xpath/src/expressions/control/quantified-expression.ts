@@ -55,7 +55,7 @@ export class QuantifiedExpression extends BooleanExpression {
     clearSlots(this.#slots, context);
     const isEvery = this.#isEvery;
     const visit = (value: XdmValue): boolean => effectiveBooleanValue(value) !== isEvery;
-    const loop = { bindings: this.#bindings, body: this.#condition, context, visit };
+    const loop = { bindings: this.#bindings, body: this.#condition, context, visit, isCondition: true };
     return after(runLoopAsync(loop, 0), (isDecided) => booleanResult(isDecided !== isEvery));
   }
 }

@@ -3,6 +3,7 @@ import { appendItems, sequenceOf, SingletonSequence } from '@exemplarjs/xdm/inte
 import { clearSlots } from '@/expressions/control/cached-expression';
 import { type Binding, Expression, readsOfBindings } from '@/expressions/expression';
 import { after, type Awaitable } from '@/runtime/awaitable';
+import { booleanResult } from '@/runtime/boolean-value';
 import type { DynamicContext } from '@/runtime/dynamic-context';
 import { typeOfLoop } from '@/types/static-type';
 
@@ -13,6 +14,8 @@ interface AsyncLoop {
   readonly context: DynamicContext;
   /** Given the body's value for each combination, says whether the loop ends there. */
   readonly visit: (value: XdmValue) => boolean;
+  /** Whether the body is a condition, of which only the truth is needed. */
+  readonly isCondition: boolean;
 }
 
 /**
@@ -21,6 +24,9 @@ interface AsyncLoop {
  */
 export function runLoopAsync(loop: AsyncLoop, index: number, resolved?: XdmValue, from?: number): Awaitable<boolean> {
   const binding = loop.bindings[index];
+  // A condition that cannot wait is asked for its truth alone, which may take less than its value.
+  if (binding === undefined && loop.isCondition && !loop.body.isAsync)
+    return loop.visit(booleanResult(loop.body.effectiveBooleanValue(loop.context)));
   const value = resolved ?? (binding?.expression ?? loop.body).evaluateAsync(loop.context);
   if (value instanceof Promise) return resumeLoopAsync(loop, index, value);
   if (binding === undefined) return loop.visit(value);
@@ -89,7 +95,7 @@ export class ForExpression extends Expression {
       appendItems(results, value);
       return false;
     };
-    const loop = { bindings: this.#bindings, body: this.#body, context, visit };
+    const loop = { bindings: this.#bindings, body: this.#body, context, visit, isCondition: false };
     return after(runLoopAsync(loop, 0), () => sequenceOf(results));
   }
 }

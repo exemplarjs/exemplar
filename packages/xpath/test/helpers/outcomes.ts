@@ -31,6 +31,9 @@ function declarationsOf({ variables = {}, types }: Setting): readonly string[] |
   return { ...Object.fromEntries(names.map((name) => [name, 'item()*'])), ...types };
 }
 
+/** A path that never waits, whose truth its first node decides and whose value raises an error at the second. */
+export const TRUE_BY_FIRST_NODE = 'json-to-xml("[1, 2]")//*:number[. = 1 or error()]';
+
 /** What an expression gives: its items, or the code of the error it raises. */
 export function outcomeOf(expression: string, setting: Setting = {}): string {
   const { contextItem = LIBRARY, variables = {}, options = {} } = setting;
