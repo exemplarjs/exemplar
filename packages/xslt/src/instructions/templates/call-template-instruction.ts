@@ -46,15 +46,14 @@ export class CallTemplateInstruction extends TemplateCallInstruction {
     const pendingYield = transformOf(context).tick(out);
     if (pendingYield !== undefined) return pendingYield.then(() => this.run(context, out));
     const caller = this.callerResolver.resolve(context);
-    // Tunnel parameters, and values that may wait, are passed in the call, where the template's parameters find them.
-    const writesToSlots = this.tunnelParameterIds.length === 0 && !(this.hasAsyncValues && isAsyncRun(context));
-    const args = writesToSlots ? undefined : this.evaluateArguments(context, caller);
-    if (args instanceof Promise) return args.then((resolved) => this.call(context, caller, out, resolved));
-    const { template } = this;
-    const body = template.content;
-    const focus = args === undefined ? this.#enter(caller, context) : this.#contextIn(caller, context, args);
-    if (template.parameters.length > 0) {
-      const bound = bindParameters(template.parameters, 0, focus);
+    const focus = this.#writesToSlots(context)
+      ? this.#enter(caller, context)
+      : this.#contextOrPendingCall(this.evaluateArguments(context, caller), caller, context, out);
+    // While values are pending, this is the promise of the whole call.
+    if (focus instanceof Promise) return focus;
+    const body = this.template.content;
+    if (this.template.parameters.length > 0) {
+      const bound = bindParameters(this.template.parameters, 0, focus);
       if (bound !== undefined) return bound.then(() => runInstruction(body, focus, out));
     }
     try {
@@ -62,6 +61,23 @@ export class CallTemplateInstruction extends TemplateCallInstruction {
     } catch (error) {
       throw errorAtInstruction(error, body);
     }
+  }
+
+  /** Whether the values can go straight to their slots: no tunnel parameters, and none that may wait. */
+  #writesToSlots(context: DynamicContext): boolean {
+    const mayWait = this.hasAsyncValues && isAsyncRun(context);
+    return this.tunnelParameterIds.length === 0 && !mayWait;
+  }
+
+  /** The context the template runs in, or the promise of the whole call while the arguments are pending. */
+  #contextOrPendingCall(
+    args: Awaitable<Arguments>,
+    caller: TemplateCall,
+    context: DynamicContext,
+    out: Output
+  ): DynamicContext | Promise<void> {
+    if (args instanceof Promise) return args.then((resolved) => this.call(context, caller, out, resolved));
+    return this.#contextIn(caller, context, args);
   }
 
   /** The context the template runs in, with the values passed written to their parameters' slots. */
