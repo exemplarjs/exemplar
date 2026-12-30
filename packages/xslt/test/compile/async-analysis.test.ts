@@ -46,6 +46,13 @@ describe('what may be async in a stylesheet', () => {
     expect(asyncKeys).toEqual(['Q{urn:f}any#1', TEMPLATES_NODE_KEY]);
   });
 
+  it('takes neither what calls key() nor a template with a pattern as async, as a key and a pattern never wait', () => {
+    const key = `<xsl:key name="k" match="a" use="doc('a.xml')"/>`;
+    const caller = `<xsl:function name="f:f"><xsl:param name="x"/><xsl:sequence select="key('k', 1, $x)"/></xsl:function>`;
+    expect(asyncKeysOf(key + caller)).toEqual([]);
+    expect(asyncKeysOf(`<xsl:template match="a[doc('a.xml')]"/>`)).toEqual([]);
+  });
+
   it('says the templates may be async only when one of them calls something async, with functions or without', () => {
     const FUNCTION = '<xsl:function name="f:one"><xsl:sequence select="1"/></xsl:function>';
     const areTemplatesAsync = (template: string): boolean => asyncKeysOf(template).includes(TEMPLATES_NODE_KEY);

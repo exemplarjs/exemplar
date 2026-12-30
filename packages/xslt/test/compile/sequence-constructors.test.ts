@@ -3,6 +3,8 @@ import { XsltCompiler } from '@/index';
 import {
   BASE_URI,
   codeOf,
+  createAnyURIResolverOptions,
+  createCollectingListener,
   createResultCollector,
   compileCodeOf,
   createModuleResolver,
@@ -13,12 +15,15 @@ import {
   rootTemplate,
   stylesheet,
   transform,
+  transformAsync,
   transformWithPromises,
+  withAsyncResolver,
 } from '../helpers/transform.ts';
 
 /** A template rule for the document whose body is `body`, in a module that makes `e` an extension namespace. */
-const extensionTemplate = (body: string) =>
-  `<xsl:template match="/" extension-element-prefixes="e" xmlns:e="urn:e">${body}</xsl:template>`;
+const extensionTemplate = (body: string, namespaceURI = 'urn:e') =>
+  `<xsl:template match="/" extension-element-prefixes="e" xmlns:e="${namespaceURI}">${body}</xsl:template>`;
+const EXSLT_COMMON_NAMESPACE = 'http://exslt.org/common';
 
 describe('extension instructions (XSLT §24.2.1, §24.2.3)', () => {
   it('run the fallbacks of one this processor does not have', () => {
@@ -30,10 +35,9 @@ describe('extension instructions (XSLT §24.2.1, §24.2.3)', () => {
   });
 
   it('have exsl:document, which writes a secondary result', () => {
-    const body = `<x:document href="${BASE_URI}a.txt" method="text" xmlns:x="http://exslt.org/common">a</x:document>`;
-    const template = `<xsl:template match="/" extension-element-prefixes="x" xmlns:x="http://exslt.org/common">${body}</xsl:template>`;
+    const body = `<e:document href="${BASE_URI}a.txt" method="text">a</e:document>`;
     const { options, results } = createResultCollector();
-    transform(template, '<doc/>', options);
+    transform(extensionTemplate(body, EXSLT_COMMON_NAMESPACE), '<doc/>', options);
     expect(results).toEqual([`${BASE_URI}a.txt=a`]);
   });
 });
@@ -121,6 +125,135 @@ describe('sequence constructors (XSLT §5.7)', () => {
   it('write the content of a local variable to the variable, not to the result', () => {
     const body = '<xsl:variable name="v" as="element()"><e/></xsl:variable><r><xsl:copy-of select="$v, $v"/></r>';
     expect(transform(rootTemplate(body))).toBe('<r><e/><e/></r>');
+  });
+});
+
+describe('a local variable (XSLT §9.11)', () => {
+  const SOURCE = '<doc><x>1</x><x>2</x></doc>';
+  const MARK = '<xsl:message>-</xsl:message>';
+  /** A variable whose value writes its name as a message, and is its name after what `content` gives. */
+  const variable = (name: string, content = '') =>
+    `<xsl:variable name="${name}"><xsl:message>${name}</xsl:message>${content}<xsl:text>${name}</xsl:text></xsl:variable>`;
+  const read = (name: string) => `<xsl:value-of select="$${name}"/>`;
+  const when = (test: string, content: string) => `<xsl:if test="${test}">${content}</xsl:if>`;
+
+  /** What a rule for the document writes, then the messages it writes, in order. */
+  function outcomeOf(body: string, declarations = ''): string {
+    const { listener, messages } = createCollectingListener();
+    const result = transform(rootTemplate(body) + declarations, SOURCE, { listener });
+    return `${result} ${messages.map((message) => message.text).join('')}`;
+  }
+
+  it('keeps the values its own uses apart from the variables declared after it', () => {
+    const inner = [1, 2].map((n) => `<xsl:variable name="i${n}" select="string(/doc/x[${n}])"/>`).join('');
+    const value = variable('v', `${inner}<xsl:value-of select="$i1, $i2, $i1, $i2"/>`);
+    const body = `${value}<xsl:variable name="w" select="'w'"/>`;
+    expect(outcomeOf(body + read('w') + read('v') + read('w'))).toBe('w1 2 1 2vw v');
+  });
+
+  it.each(['<xsl:message select="$v"/>', '<xsl:assert test="$v"/>'])(
+    'has its errors raised where it is declared, not in %s, which recovers from them',
+    (reading) => {
+      const body = `<xsl:variable name="v" select="1 idiv 0"/>${reading}`;
+      const run = () => transform(rootTemplate(body), SOURCE, { listener: {} }, { enableAssertions: true });
+      expect(codeOf(run)).toBe('FOAR0001');
+    }
+  );
+
+  it('has the output URI of its declaration, and writes its documents when it is not read', () => {
+    const { options, results } = createResultCollector();
+    const document = (name: string, content: string) => `<${name} href="${name.at(0)}.xml">${content}</${name}>`;
+    const uri = (name: string) => `<xsl:variable name="${name}" select="current-output-uri()"/>`;
+    const body = `${uri('r')}${document('xsl:result-document', read('r'))}${uri('e')}${document('e:document', read('e'))}
+      <xsl:variable name="w">${document('e:document', 'w').replace('e.xml', 'w.xml')}</xsl:variable>${when('/none', read('w'))}`;
+    transform(extensionTemplate(body, EXSLT_COMMON_NAMESPACE), SOURCE, {
+      ...options,
+      baseOutputURI: `${BASE_URI}out.xml`,
+    });
+    const outputURI = `${BASE_URI}out.xml`;
+    expect(results).toEqual([`${BASE_URI}x.xml=${outputURI}`, `${BASE_URI}e.xml=${outputURI}`, `${BASE_URI}w.xml=w`]);
+  });
+
+  it('is evaluated where it is declared in a stylesheet with an xsl:try, which recovers from its errors until it writes', () => {
+    const body = `<xsl:variable name="v" select="1 idiv 0"/><a/><xsl:value-of select="$v"/>`;
+    const recovered = `<xsl:try rollback-output="no"><xsl:call-template name="t"/><xsl:catch>caught</xsl:catch></xsl:try>`;
+    expect(outcomeOf(recovered, `<xsl:template name="t">${body}</xsl:template>`)).toBe('caught ');
+  });
+
+  it('may read the one before it in a chain longer than the stack is deep', () => {
+    const chain = Array.from({ length: 5000 }, (_, i) => `<xsl:variable name="v${i + 1}" select="$v${i} + 1"/>`);
+    expect(outcomeOf(`<xsl:variable name="v0" select="0"/>${chain.join('')}${read('v5000')}`)).toBe('5000 ');
+  });
+
+  it('takes no more than a little of the stack when a chain of variables calls a function that has one too', () => {
+    const functionAt = (_: unknown, i: number) => {
+      const chain = Array.from(
+        { length: 20 },
+        (__, j) => `<xsl:variable name="v${j + 1}"><xsl:value-of select="$v${j}"/></xsl:variable>`
+      );
+      const value = i === 200 ? '1' : `f:f${i + 1}()`;
+      return `<xsl:function name="f:f${i}"><xsl:variable name="v0" select="${value}"/>${chain.join('')}<xsl:value-of select="$v20"/></xsl:function>`;
+    };
+    expect(outcomeOf('<xsl:value-of select="f:f0()"/>', Array.from({ length: 201 }, functionAt).join(''))).toBe('1 ');
+  });
+
+  /** What a body gives and the messages it writes in a run whose documents arrive by promises, where `v` reads the one at `uri`. */
+  const outcomeOfAsync = async (body: string, { uri = 'urn:a', external = '' } = {}) => {
+    const { listener, messages } = createCollectingListener();
+    const value = variable('v', `<xsl:value-of select="doc('${uri}')"/>`);
+    const declarations = `${external}<xsl:function name="f:read"><xsl:param name="x"/><xsl:sequence select="$x, doc('urn:b')"/></xsl:function>
+      ${rootTemplate(value + body)}`;
+    const options = withAsyncResolver(createAnyURIResolverOptions('<a>1</a>'));
+    const result = await transformAsync(declarations, SOURCE, { ...options, listener });
+    return `${result} ${messages.map((message) => message.text).join('')}`;
+  };
+
+  it.each([
+    ['content', (name: string) => `<xsl:variable name="${name}"><${name}/></xsl:variable>`],
+    [
+      'content that waits',
+      (name: string) => `<xsl:variable name="${name}"><${name}/><xsl:value-of select="doc('urn:a')"/></xsl:variable>`,
+    ],
+    ['a document it reads', (name: string) => `<xsl:variable name="${name}" select="doc('urn:${name}')"/>`],
+  ])('holds nodes in the order of the declarations, whichever is read first, for %s', async (_, declare) => {
+    const names = `<xsl:value-of select="($q | $p) ! (document-uri(), name(*))[1]"/>`;
+    const body = `<xsl:for-each select="1, 2">${declare('p')}${declare('q')}${when('$q', '')}${names};</xsl:for-each>`;
+    const options = createAnyURIResolverOptions('<a>1</a>');
+    const sync = transform(rootTemplate(body), SOURCE, options).replaceAll('urn:', '');
+    const async = await transformAsync(rootTemplate(body), SOURCE, withAsyncResolver(options));
+    expect([sync, async.replaceAll('urn:', '')]).toEqual(['p q;p q;', 'p q;p q;']);
+  });
+
+  it.each([
+    ['called', (json: string) => `parse-json(${json})`],
+    ['named', (json: string) => `$named(${json})`],
+    [
+      'looked up',
+      (json: string) => `function-lookup(QName('http://www.w3.org/2005/xpath-functions', 'parse-json'), 2)(${json})`,
+    ],
+    ['evaluated', (json: string) => `parse-json(${json})`],
+  ])(
+    'is evaluated where it is declared in an async run when a fallback function of parse-json, %s, may need the document it reads',
+    async (kind, call) => {
+      const external = `<xsl:function name="f:fallback" visibility="public"><xsl:param name="x"/><xsl:sequence select="string(doc('urn:a'))"/></xsl:function>${kind === 'named' ? '<xsl:variable name="named" select="parse-json#2"/>' : ''}`;
+      const json = call(String.raw`'&quot;\uD800&quot;', map { 'fallback': f:fallback#1 }`);
+      const reading =
+        kind === 'evaluated'
+          ? `<xsl:evaluate xpath="'${json.replaceAll("'", "''")}'"/>`
+          : `<xsl:value-of select="${json}"/>`;
+      expect(await outcomeOfAsync(MARK + reading + read('v'), { external })).toBe('11v v-');
+    }
+  );
+
+  it('is evaluated where it is declared in an async run when code that never waits may need the document it reads', async () => {
+    const body = `${MARK}<xsl:element name="{substring('ab', 1, count(f:read(())))}">${read('v')}</xsl:element>`;
+    expect(await outcomeOfAsync(body, { uri: 'urn:b' })).toBe('<a>1v</a> v-');
+  });
+
+  it('is evaluated where it is declared in an async run when a key may need the document it reads', async () => {
+    const external = `<xsl:key name="k" match="x"><xsl:call-template name="t"/></xsl:key><xsl:template name="t" as="item()"><xsl:sequence select="string(doc('urn:' || 'a'))"/></xsl:template>`;
+    const body = `${MARK}<xsl:value-of select="count(key('k', '1'))"/>${read('v')}`;
+    expect(await outcomeOfAsync(body, { external })).toMatch(/1v v-$/);
   });
 });
 
