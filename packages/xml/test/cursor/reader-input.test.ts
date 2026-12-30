@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { readerAt } from '@exemplarjs/test-support';
 import { SET_ENTITY_LISTENER } from '@/cursor/internal';
 import { ReaderInput } from '@/cursor/reader-input';
 import type { StreamReader as Cursor } from '@/cursor/stream-reader';
@@ -9,10 +10,28 @@ import { EventType, type InputOptions, type StreamReader, XMLInputFactory } from
 const SYNC = { method: 'test', mode: 'sync' } as const;
 const ASYNC = { method: 'test', mode: 'async' } as const;
 
+/** The accessors that name a start tag or its attributes. */
+const NAME_ACCESSORS = [
+  'name',
+  'localName',
+  'prefix',
+  'namespaceURI',
+  'attributeName',
+  'attributeLocalName',
+  'attributePrefix',
+  'attributeNamespace',
+] as const;
+
 /** A cursor over a document. */
 function cursorOver(xml: string, options: InputOptions = {}): StreamReader {
   return new XMLInputFactory(options).createStreamReader(xml);
 }
+
+/** The error for an end tag of another element than the open one, in a reader moved while it is read. */
+const END_TAG_MISMATCH = expect.objectContaining({
+  code: 'WF_END_TAG_MISMATCH',
+  description: 'An end tag where another element is open',
+});
 
 /** The events a consumer reads from a reader, each with the element's name or the text. */
 function read(reader: StreamReader | StreamReaderDelegate): string[] {
@@ -178,6 +197,90 @@ describe('ReaderInput', () => {
     });
   });
 
+  it.each([
+    ['with another name', '<a><b>x</b>y</a>', 0],
+    ['with the same name', '<a><a>x</a>y</a>', 0],
+    ['with another name, in an element read on its own', '<r><a><b>x</b>y</a>z</r>', 1],
+    ['with the same name, in an element read on its own', '<a><a><a>x</a>y</a>z</a>', 1],
+  ])('fails on the parent’s end tag when the reader is moved past its child’s, %s', (_case, xml, startTag) => {
+    const reader = readerAt(new XMLInputFactory(), xml, startTag);
+    const input = new ReaderInput(reader as unknown as Cursor, SYNC);
+    input.first();
+    while (input.depth < 2) input.next();
+    reader.skipElement();
+    expect(input.next()).toBe(EventType.CHARACTERS);
+    expect(() => input.next()).toThrow(END_TAG_MISMATCH);
+  });
+
+  it.each(['<a><b/><c>x</c></a>', '<a><b/><b>x</b></a>'])(
+    'fails on the end tag of a sibling the reader is moved into, in %s',
+    (xml) => {
+      const reader = cursorOver(xml);
+      const input = new ReaderInput(reader as unknown as Cursor, SYNC);
+      input.first();
+      while (input.depth < 2) input.next();
+      reader.nextTag();
+      reader.nextTag();
+      expect(input.next()).toBe(EventType.CHARACTERS);
+      expect(() => input.next()).toThrow(END_TAG_MISMATCH);
+    }
+  );
+
+  it('fails on an end tag whose start tag the reader was moved past', () => {
+    const reader = cursorOver('<a><b/></a>');
+    const input = new ReaderInput(reader as unknown as Cursor, SYNC);
+    input.first();
+    reader.next();
+    expect([input.next(), input.next()]).toEqual([EventType.START_ELEMENT, EventType.END_ELEMENT]);
+    expect(() => input.next()).toThrow(
+      expect.objectContaining({ code: 'WF_END_TAG_MISMATCH', description: 'An end tag with no start tag' })
+    );
+  });
+
+  it('fails on a missing end tag when a filter that drops it is added mid-read', () => {
+    const reader = cursorOver('<a><b/></a>');
+    const input = new ReaderInput(reader as unknown as Cursor, SYNC);
+    input.first();
+    createFilteredReader(reader, (r) => r.eventType() !== EventType.END_ELEMENT || r.name() !== 'b');
+    expect([input.next(), input.next()]).toEqual([EventType.START_ELEMENT, EventType.START_ELEMENT]);
+    expect(() => input.next()).toThrow(END_TAG_MISMATCH);
+  });
+
+  it('balances elements inside entities, with coalescing and entity boundaries', () => {
+    const xml = '<!DOCTYPE a [<!ENTITY e "x<b>y<c/></b>z">]><a>1&e;2<b>&e;</b></a>';
+    const elements = ['1 a', '1 b', '1 c', '2 c', '2 b', '1 b', '1 b', '1 c', '2 c', '2 b', '2 b', '2 a'];
+    for (const options of [{}, { coalescing: true }, { reportEntityBoundaries: true, coalescing: true }]) {
+      const events = read(cursorOver(xml, options));
+      expect(events.filter((event) => /^[12] /.test(event))).toEqual(elements);
+    }
+  });
+
+  it('calls no name accessor on a cursor, and only name() on a filtered cursor or a delegate that overrides none', () => {
+    const xml = '<p:a xmlns:p="urn:p" p:x="1"><b/></p:a>';
+    const calledAccessors = (wrap: (reader: StreamReader) => StreamReader | StreamReaderDelegate): string[] => {
+      const reader = cursorOver(xml);
+      for (const accessor of NAME_ACCESSORS) vi.spyOn(reader, accessor);
+      const input = new ReaderInput(wrap(reader) as unknown as Cursor, SYNC);
+      for (let type = input.first(); type !== EventType.END_DOCUMENT; type = input.next());
+      return NAME_ACCESSORS.filter((accessor) => vi.mocked(reader[accessor]).mock.calls.length > 0);
+    };
+
+    class TrimmedText extends StreamReaderDelegate {
+      override next(): EventType {
+        return super.next();
+      }
+
+      override text(): string {
+        return super.text().trim();
+      }
+    }
+
+    expect(calledAccessors((reader) => reader)).toEqual([]);
+    expect(calledAccessors((reader) => createFilteredReader(reader, () => true))).toEqual(['name']);
+    expect(calledAccessors((reader) => new StreamReaderDelegate(reader))).toEqual(['name']);
+    expect(calledAccessors((reader) => createFilteredReader(new TrimmedText(reader), () => true))).toEqual(['name']);
+  });
+
   it('passes an element and attribute names that a delegate renames consistently', () => {
     class Renaming extends StreamReaderDelegate {
       override name(): string {
@@ -216,21 +319,38 @@ describe('ReaderInput', () => {
     expect(failure(delegate)).toMatchObject({ code, message: expect.stringContaining('An ') });
   });
 
+  it.each([
+    ['a comment', '<a><!--c--></a>', EventType.COMMENT, 'NS_QNAME'],
+    ['an end tag', '<a><b/></a>', EventType.END_ELEMENT, 'WF_UNCLOSED_ELEMENT'],
+  ])('fails on %s that a delegate reports as a start tag', (_case, xml, replacedType, code) => {
+    class FakeStartTags extends StreamReaderDelegate {
+      override next(): EventType {
+        const type = super.next();
+        return type === replacedType ? EventType.START_ELEMENT : type;
+      }
+    }
+
+    const reader = new FakeStartTags(cursorOver(xml));
+    expect(failure(reader)).toMatchObject({ code });
+  });
+
   it('checks a delegate’s names as plain names with namespaces off', () => {
-    const reader = cursorOver('<a:b x:y="1"/>', { namespaceAware: false });
-    expect(read(new StreamReaderDelegate(reader))).toEqual(['7', '1 a:b', '2 a:b', '8']);
-    const renamed = Object.assign(new StreamReaderDelegate(cursorOver('<a/>', { namespaceAware: false })), {
-      name: () => '1a',
-    });
-    expect(failure(renamed)).toMatchObject({
+    const renamedDelegate = (names: Record<string, () => string>): StreamReaderDelegate =>
+      Object.assign(new StreamReaderDelegate(cursorOver('<a:b x:y="1"/>', { namespaceAware: false })), names);
+    expect(read(renamedDelegate({ name: () => 'c:d', attributeName: () => 'z' }))).toEqual([
+      '7',
+      '1 c:d',
+      '2 c:d',
+      '8',
+    ]);
+    expect(failure(renamedDelegate({ name: () => '1a' }))).toMatchObject({
       code: 'WF_NAME',
       description: 'An element named 1a, which is not a name',
     });
-  });
-
-  it('leaves the names of a cursor unchecked, as only a delegate can change them', () => {
-    const reader = createFilteredReader(cursorOver('<a/>'), () => true);
-    expect(read(reader)).toEqual(['7', '1 a', '2 a', '8']);
+    expect(failure(renamedDelegate({ attributeName: () => '1x' }))).toMatchObject({
+      code: 'WF_NAME',
+      description: 'An attribute named 1x, which is not a name',
+    });
   });
 });
 

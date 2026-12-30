@@ -1,4 +1,5 @@
 import type { EventType } from '@/cursor/event-type';
+import { HAS_FILTERS } from '@/cursor/internal';
 import { NavigableReader } from '@/cursor/navigation';
 import type { AsyncStreamReader, StreamReader } from '@/cursor/readers';
 import type { StreamReader as Cursor, Doctype } from '@/cursor/stream-reader';
@@ -168,6 +169,30 @@ export class StreamReaderDelegate extends NavigableReader {
   location(): Location {
     return this.parent.location();
   }
+}
+
+/** The accessors that name a start tag and its attributes. */
+const NAME_ACCESSORS = [
+  'name',
+  'localName',
+  'prefix',
+  'namespaceURI',
+  'attributeName',
+  'attributeLocalName',
+  'attributePrefix',
+  'attributeNamespace',
+] as const;
+
+/** Whether a delegate in a chain overrides an accessor that gives names, and so may give names no parser has checked. @internal */
+export function overridesNames(reader: Cursor | StreamReaderDelegate): boolean {
+  if (!(reader instanceof StreamReaderDelegate)) return false;
+  if (NAME_ACCESSORS.some((name) => reader[name] !== StreamReaderDelegate.prototype[name])) return true;
+  return overridesNames(reader.parent as Cursor | StreamReaderDelegate);
+}
+
+/** Whether a reader is its `cursor` itself, with no filters, so that it reports every tag. @internal */
+export function isUnfilteredCursor(reader: Cursor | StreamReaderDelegate, cursor: Cursor): boolean {
+  return reader === cursor && !cursor[HAS_FILTERS];
 }
 
 /** The cursor a reader reads with: the reader itself, or the one at the bottom of a chain of delegates. @internal */

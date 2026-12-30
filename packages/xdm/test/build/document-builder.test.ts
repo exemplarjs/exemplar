@@ -1,9 +1,9 @@
 import { at, labels } from '@test/helpers/trees';
 import { describe, expect, it } from 'vitest';
-import { streamOf, utf8, createUpperCaseTextDelegate } from '@exemplarjs/test-support';
+import { readerAt, streamOf, utf8, createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import { EventType, InvalidArgumentError, type Source, XMLError, XMLInputFactory } from '@exemplarjs/xml';
 import { createFilteredReader, StreamReaderDelegate } from '@exemplarjs/xml/filters';
-import { NodeKind, XdmDocumentBuilder } from '@/index';
+import { NodeKind, XdmDocumentBuilder, type XdmNode } from '@/index';
 
 /** A delegate that upper-cases text. */
 const UpperCaseText = createUpperCaseTextDelegate(StreamReaderDelegate);
@@ -97,6 +97,31 @@ describe('XdmDocumentBuilder', () => {
     expect([document.documentURI, document.baseURI]).toEqual(['http://example.com/d.xml', 'http://example.com/d.xml']);
   });
 
+  it('allocates the same capacity for a document from a reader as from its source', async () => {
+    const factory = new XMLInputFactory();
+    const builder = new XdmDocumentBuilder();
+    const capacityOf = (document: XdmNode): number => document.tree.parents.length;
+    const text = `<a>${'<b>x</b>'.repeat(40)}</a>`;
+    for (const source of [text, utf8(text)]) {
+      const capacity = capacityOf(builder.parse(source));
+      const capacities = [
+        factory.createStreamReader(source),
+        new StreamReaderDelegate(factory.createStreamReader(source)),
+        readerAt(factory, text, 0),
+      ].map((reader) => capacityOf(builder.parse(reader)));
+      expect(capacities).toEqual([capacity, capacity, capacity]);
+      const asyncDocument = await builder.parseAsync(factory.createAsyncStreamReader(source));
+      expect(capacityOf(asyncDocument)).toBe(capacity);
+    }
+  });
+
+  it('allocates the minimum capacity for an element inside a document, however long the document', () => {
+    const reader = readerAt(new XMLInputFactory(), `<a><b>x</b>${'<c/>'.repeat(10_000)}</a>`, 1);
+    const { tree } = new XdmDocumentBuilder().parse(reader);
+    // Arrays this small share a buffer, so they are not trimmed and show the capacity allocated.
+    expect([tree.size, tree.parents.length]).toEqual([3, 65]);
+  });
+
   it('builds an element from a reader at its start tag, with the namespaces it inherits, leaving the reader at its end', () => {
     const factory = new XMLInputFactory();
     const reader = factory.createStreamReader({
@@ -154,7 +179,7 @@ describe('XdmDocumentBuilder', () => {
     );
   });
 
-  it('stops telling its loader about a reader’s entities once it has built from it', () => {
+  it('removes its entity listener from the reader once the tree is built', () => {
     const factory = new XMLInputFactory();
     const reader = factory.createStreamReader('<!DOCTYPE r [<!ENTITY e "<i>x</i>">]><r><a>&e;</a><b>&e;</b></r>');
     while (reader.next() !== EventType.START_ELEMENT);

@@ -11,11 +11,12 @@ import {
 import type { StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import {
   CREATE_READER,
+  cursorOf,
+  DOCUMENT_LENGTH,
   ErrorFactory,
   EventDispatcher,
   isReader,
   ReaderInput,
-  asSourceObject,
   type StreamReader,
 } from '@exemplarjs/xml/internal';
 import { NameTable } from '@/names/name-table';
@@ -35,7 +36,7 @@ const CHARACTERS_PER_NODE = 22;
 const FRAGMENT_WRAPPER = 'fragment';
 
 /** How many names the trees a builder makes share one table for, before it starts a new one. */
-const SHARED_NAMES = 65_536;
+const MAX_SHARED_NAMES = 65_536;
 
 /** The reader options a reader given to the builder must have, as XDM's names and nodes need them. */
 const READER_NEEDS = { namespaceAware: true, namespacePrefixes: false, replaceEntityReferences: true };
@@ -80,7 +81,7 @@ export class XdmDocumentBuilder {
   readonly factory: XMLInputFactory;
   readonly options: XdmBuilderOptions;
   /** Whether whitespace in element content makes text nodes. */
-  readonly #keepsSpace: boolean;
+  readonly #keepIgnorableWhitespace: boolean;
   /** The name table the next tree adds its names to. */
   #names = new NameTable();
 
@@ -90,7 +91,7 @@ export class XdmDocumentBuilder {
       throw ErrorFactory.create(InvalidArgumentError, 'XdmDocumentBuilder needs a factory with namespaceAware: true');
     this.factory = factory;
     this.options = options;
-    this.#keepsSpace = options.keepIgnorableWhitespace ?? false;
+    this.#keepIgnorableWhitespace = options.keepIgnorableWhitespace ?? false;
   }
 
   /** Parses a document into a tree, or builds one from a reader from where it stands; returns its document node. */
@@ -130,7 +131,7 @@ export class XdmDocumentBuilder {
    * filters passes on; its `document` is the tree's document node once `endDocument` is called.
    */
   createSAXHandler(): XdmBuildingHandler {
-    return new XdmBuildingHandler(() => this.#treeBuilder(undefined), this.#keepsSpace);
+    return new XdmBuildingHandler(() => this.#treeBuilder(undefined), this.#keepIgnorableWhitespace);
   }
 
   /**
@@ -169,9 +170,9 @@ export class XdmDocumentBuilder {
   /** Builds a tree from a reader, from where it stands. */
   #parseReader(reader: StreamReader): XdmNode {
     const input = new ReaderInput(reader, { method: 'XdmDocumentBuilder.parse', mode: 'sync', needs: READER_NEEDS });
-    const [tree, uri] = this.#readerTree(reader);
-    input.read(new CursorLoader(reader, tree, this.#keepsSpace));
-    return readerDocument(tree, input, uri);
+    const [builder, uri] = this.#startTreeBuilder(reader);
+    input.read(new CursorLoader(reader, builder, this.#keepIgnorableWhitespace));
+    return readerDocument(builder, input, uri);
   }
 
   /** Builds a tree from a reader, from where it stands, awaiting input as it arrives. */
@@ -181,42 +182,42 @@ export class XdmDocumentBuilder {
       mode: 'async',
       needs: READER_NEEDS,
     });
-    const [tree, uri] = this.#readerTree(reader);
-    await input.readAsync(new CursorLoader(reader, tree, this.#keepsSpace));
-    return readerDocument(tree, input, uri);
+    const [builder, uri] = this.#startTreeBuilder(reader);
+    await input.readAsync(new CursorLoader(reader, builder, this.#keepIgnorableWhitespace));
+    return readerDocument(builder, input, uri);
   }
 
-  /** A new tree for a reader's input, started, and the URI the reader reads from. */
-  #readerTree(reader: StreamReader): [TreeBuilder, string | null] {
-    const tree = this.#treeBuilder(undefined);
-    tree.startDocument(null);
-    return [tree, reader.location().systemId ?? null];
+  /** A tree builder for a reader's input, its document started, and the URI the reader reads from. */
+  #startTreeBuilder(reader: StreamReader): [TreeBuilder, string | null] {
+    const builder = this.#treeBuilder(expectedNodes(reader));
+    builder.startDocument(null);
+    return [builder, reader.location().systemId ?? null];
   }
 
   /** A loader over a new tree and a cursor for the source. */
   #loader(source: Source, mode: 'sync' | 'async'): CursorLoader {
     const reader = this.factory[CREATE_READER](source, READER_OVERRIDES, mode === 'async');
-    const builder = this.#treeBuilder(expectedNodes(source));
+    const builder = this.#treeBuilder(expectedNodes(reader));
     builder.startDocument(sourceField(source, 'systemId'));
     const baseURI = sourceField(source, 'baseURI');
     if (baseURI !== null) builder.setBaseURI(ROOT_NODE, baseURI);
-    return new CursorLoader(reader, builder, this.#keepsSpace);
+    return new CursorLoader(reader, builder, this.#keepIgnorableWhitespace);
   }
 
   /** A tree builder sized for the nodes expected, if known, sharing the builder's name table. */
   #treeBuilder(expected: number | undefined): TreeBuilder {
     // Trees share names, so that later documents find theirs already there, up to a bound.
-    if (this.#names.size > SHARED_NAMES) this.#names = new NameTable();
+    if (this.#names.size > MAX_SHARED_NAMES) this.#names = new NameTable();
     const names = this.#names;
     return new TreeBuilder(expected === undefined ? { names } : { names, expectedNodes: expected });
   }
 }
 
 /** The document node of a tree read from a reader: a whole document takes the reader's URI, an element only its base URI. */
-function readerDocument(tree: TreeBuilder, input: ReaderInput, uri: string | null): XdmNode {
-  if (input.isElement && uri !== null) tree.setBaseURI(ROOT_NODE, uri);
-  else if (!input.isElement) tree.setDocumentURI(uri);
-  return documentNode(tree.finish());
+function readerDocument(builder: TreeBuilder, input: ReaderInput, uri: string | null): XdmNode {
+  if (input.isElement && uri !== null) builder.setBaseURI(ROOT_NODE, uri);
+  else if (!input.isElement) builder.setDocumentURI(uri);
+  return documentNode(builder.finish());
 }
 
 /** The document node of a finished tree. */
@@ -224,13 +225,12 @@ function documentNode(tree: Tree): XdmNode {
   return XdmNode.of(tree, ROOT_NODE);
 }
 
-/** How many nodes a source probably holds, when it is given whole, as a string or as bytes. */
-function expectedNodes(source: Source): number | undefined {
-  const object = asSourceObject(source);
-  const whole = object === undefined ? source : (object.text ?? object.bytes);
-  if (typeof whole !== 'string' && !(whole instanceof Uint8Array)) return undefined;
+/** How many nodes a reader probably gives: from its document's length if known, else few for an element and undefined for a document. */
+function expectedNodes(reader: StreamReader): number | undefined {
+  const length = cursorOf(reader)[DOCUMENT_LENGTH];
   // Bytes count as characters, which is too many beyond ASCII; the finished tree is trimmed.
-  return Math.ceil(whole.length / CHARACTERS_PER_NODE);
+  if (length !== undefined) return Math.ceil(length / CHARACTERS_PER_NODE);
+  return reader.eventType() === START_ELEMENT ? 0 : undefined;
 }
 
 /** The system id a source names, which becomes the document's URI, or the base URI it gives, if any. */

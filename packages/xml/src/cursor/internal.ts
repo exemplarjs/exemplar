@@ -25,6 +25,10 @@ export const EVENT_OFFSET: unique symbol = Symbol('eventOffset');
 export const DTD_COMPLETE: unique symbol = Symbol('dtdComplete');
 /** The unparsed entities and notations included content has added, which XInclude reports. */
 export const INCLUDED_DECLARATIONS: unique symbol = Symbol('includedDeclarations');
+/** The number of the current tag's element, unique within the cursor; undefined when another cursor read the tag. */
+export const ELEMENT_SERIAL: unique symbol = Symbol('elementSerial');
+/** How long the document is, in characters or bytes, up to its root's start tag; undefined after that, or when it was not given whole. */
+export const DOCUMENT_LENGTH: unique symbol = Symbol('documentLength');
 /** The options the cursor reads with, which consumers given a reader check. */
 export const READER_OPTIONS: unique symbol = Symbol('readerOptions');
 /** The namespace bindings in scope at the current element. */

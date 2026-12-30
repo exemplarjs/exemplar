@@ -1,8 +1,9 @@
 import * as EventCode from '@/cursor/event-codes';
 import { EventType } from '@/cursor/event-type';
-import { EVENT_OFFSET, EVENT_POSITION, HAS_FILTERS } from '@/cursor/internal';
+import { EVENT_OFFSET, EVENT_POSITION } from '@/cursor/internal';
 import type { Doctype, StreamReader } from '@/cursor/stream-reader';
 import type { Location } from '@/errors/xml-error';
+import { isUnfilteredCursor } from '@/filters/delegate';
 import { LineSegment } from '@/tokenizer/lines';
 import { copyString } from '@/util/strings';
 
@@ -288,7 +289,7 @@ export class EventBuilder {
     let text = '';
     let details: EventDetails;
     // A delegate or a filter may keep tags back, so the tags it gives are not known to pair up.
-    const isBalanced = reader === cursor && !cursor[HAS_FILTERS];
+    const isBalanced = isUnfilteredCursor(reader, cursor);
     if (type === EventCode.START_ELEMENT) {
       name = this.#qName(reader);
       namespaces = namespacesOf(reader);

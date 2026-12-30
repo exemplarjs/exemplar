@@ -1,5 +1,12 @@
 import type { EventType } from './event-type.ts';
-import type { DTD_COMPLETE, EVENT_OFFSET, READER_OPTIONS } from './internal.ts';
+import type {
+  DOCUMENT_LENGTH,
+  DTD_COMPLETE,
+  ELEMENT_SERIAL,
+  EVENT_OFFSET,
+  HAS_FILTERS,
+  READER_OPTIONS,
+} from './internal.ts';
 import type { StreamReader as Cursor } from './stream-reader.ts';
 
 /** The members only an asynchronous reader has. */
@@ -13,7 +20,13 @@ type AsyncMembers =
   | 'forEachEvent';
 
 /** The getters other exemplar packages read, left out as `Omit` drops their `@internal` tags. */
-type InternalGetters = typeof DTD_COMPLETE | typeof EVENT_OFFSET | typeof READER_OPTIONS;
+type InternalGetters =
+  | typeof DOCUMENT_LENGTH
+  | typeof DTD_COMPLETE
+  | typeof ELEMENT_SERIAL
+  | typeof EVENT_OFFSET
+  | typeof HAS_FILTERS
+  | typeof READER_OPTIONS;
 
 /** A pull reader over input that arrives over time: `next()` returns NEED_INPUT when it has to wait for `fill()`. */
 export interface AsyncStreamReader extends Cursor {

@@ -112,6 +112,15 @@ describe('opening a source', () => {
     expect(decoded({ chunks: toChunks(doc, 1) })).toBe('<a/>');
   });
 
+  it('says how long a source given whole is, and not how long chunks or a stream will be', () => {
+    const doc = utf8('<a>é</a>');
+    const whole = ['<a>é</a>', { text: '<a>é</a>' }, doc, { bytes: doc }];
+    expect(whole.map((source) => openSource(source, registry).length)).toEqual([8, 8, 9, 9]);
+    expect(openSource(toChunks(doc, 1), registry).length).toBeUndefined();
+    expect(openAsyncSource(streamOf(), registry).inputSource.length).toBeUndefined();
+    expect(openAsyncSource(doc, registry).inputSource.length).toBe(9);
+  });
+
   it('decodes bytes with an encoding the source object supplies from outside', () => {
     const inputSource = openSource({ bytes: embedBytes('<a>', [0xe9], '</a>'), encoding: 'Latin1' }, registry);
     expect(drain(inputSource.text).join('')).toBe('<a>é</a>');

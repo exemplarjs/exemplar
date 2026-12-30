@@ -31,6 +31,9 @@ export function locationOf(locator: Omit<SAXLocator, 'xmlVersion'> | undefined):
   return locator.systemId === undefined ? location : { ...location, systemId: locator.systemId };
 }
 
+/** What an element's start and end tags are both given: its name, or a number that no other element has. */
+type ElementKey = string | number;
+
 /**
  * Checks that a document given an event at a time, by a filter, a delegate or a SAX handler's
  * caller, is well formed: its elements balance with matching end tags, it has one root, and no text
@@ -45,8 +48,8 @@ export function locationOf(locator: Omit<SAXLocator, 'xmlVersion'> | undefined):
  */
 export class StructureCheck {
   readonly #locate: () => Location;
-  /** The open elements' names, which their end tags must match. */
-  readonly #openNames: string[] = [];
+  /** The open elements' keys, which their end tags must match. */
+  readonly #openElements: ElementKey[] = [];
   #sawRoot = false;
 
   constructor(locate: () => Location) {
@@ -55,23 +58,30 @@ export class StructureCheck {
 
   /** How many elements are open. */
   get depth(): number {
-    return this.#openNames.length;
+    return this.#openElements.length;
   }
 
   /** Opens an element: the root, unless one has been seen already. */
-  startElement(name: string): void {
-    if (this.#openNames.length === 0) {
+  startElement(key: ElementKey): void {
+    if (this.#openElements.length === 0) {
       if (this.#sawRoot) this.#fail(ErrorCode.WF_SECOND_ROOT, 'A second root element');
       this.#sawRoot = true;
     }
-    this.#openNames.push(name);
+    this.#openElements.push(key);
   }
 
-  /** Closes the open element, which must have the end tag's name. */
-  endElement(name: string): void {
-    const open = this.#openNames.pop();
-    if (open === undefined) this.#fail(ErrorCode.WF_END_TAG_MISMATCH, `An end tag ${name} with no start tag`);
-    if (open !== name) this.#fail(ErrorCode.WF_END_TAG_MISMATCH, `An end tag ${name} where element ${open} is open`);
+  /** Closes the open element, which must be the end tag's. */
+  endElement(key: ElementKey): void {
+    const openKey = this.#openElements.pop();
+    if (openKey !== key) this.#failEndTag(key, openKey);
+  }
+
+  /** Throws for an end tag that is not the open element's. */
+  #failEndTag(key: ElementKey, openKey: ElementKey | undefined): never {
+    const endTag = typeof key === 'string' ? `An end tag ${key}` : 'An end tag';
+    const openElement = typeof openKey === 'string' ? `element ${openKey}` : 'another element';
+    const fault = openKey === undefined ? 'with no start tag' : `where ${openElement} is open`;
+    this.#fail(ErrorCode.WF_END_TAG_MISMATCH, `${endTag} ${fault}`);
   }
 
   /** Checks text outside the root, which only whitespace may be. */
@@ -81,7 +91,7 @@ export class StructureCheck {
 
   /** Checks that the document ends with every element closed, having had a root. */
   endDocument(): void {
-    if (this.#openNames.length > 0) this.#fail(ErrorCode.WF_UNCLOSED_ELEMENT, 'Elements still open at the end');
+    if (this.#openElements.length > 0) this.#fail(ErrorCode.WF_UNCLOSED_ELEMENT, 'Elements still open at the end');
     if (!this.#sawRoot) this.#fail(ErrorCode.WF_EMPTY_DOCUMENT, 'No root element');
   }
 
