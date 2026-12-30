@@ -334,10 +334,11 @@ export class Tokenizer implements ScanState {
   private dropBeforeToken(): void {
     const discarded = this.tokenStart;
     if (discarded === 0) return;
-    this.onDrop?.(this.bufferOffset + discarded);
-    this.lines.drop(discarded);
+    const tokenOffset = this.bufferOffset + discarded;
+    this.onDrop?.(tokenOffset);
+    this.lines.drop(tokenOffset);
     this.buffer = this.buffer.slice(discarded);
-    this.bufferOffset += discarded;
+    this.bufferOffset = tokenOffset;
     this.nextTokenStart -= discarded;
     this.tokenStart = 0;
   }
