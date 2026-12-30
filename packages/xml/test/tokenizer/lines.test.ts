@@ -1,7 +1,7 @@
 import { toChunks, textSource } from '@test/helpers/lexical';
 import { describe, expect, it } from 'vitest';
 import { utf8 } from '@exemplarjs/test-support';
-import { EventType, type Location, type Source, XMLInputFactory } from '@/index';
+import { type ErrorHandler, EventType, type Location, type Source, XMLInputFactory } from '@/index';
 import { LineSegment } from '@/tokenizer/lines';
 import * as Token from '@/tokenizer/token';
 import { Tokenizer } from '@/tokenizer/tokenizer';
@@ -69,6 +69,29 @@ describe('line segments of a tokenizer', () => {
     expect(seen[0]?.[0].locate(0).systemId).toBe('s.xml');
   });
 
+  it('gives the locations in one token whatever the order they are asked for in', () => {
+    const t = new Tokenizer(textSource('<a>\n</a>\r\n<!--a\rb\r\n\nc-->'), { maxNameLength: 100 });
+    t.readDeclaration();
+    while (t.next() !== Token.COMMENT);
+    const expected = '3:1 3:2 3:3 3:4 3:5 3:6 4:1 4:2 4:3 5:1 6:1 6:2 6:3 6:4 6:5'.split(' ');
+    for (const first of expected.keys()) {
+      for (const [second, lineAndColumn] of expected.entries()) {
+        t.lines.locationAt(t.tokenStart + first);
+        const { line, column } = t.lines.locationAt(t.tokenStart + second);
+        expect(`${line}:${column}`).toBe(lineAndColumn);
+      }
+    }
+  });
+
+  it('counts a CR LF once when a location was asked for between its two pieces', () => {
+    const t = new Tokenizer(textSource('<!--a\r', null, '\nb-->'), { maxNameLength: 100 });
+    t.readDeclaration();
+    expect(t.next()).toBe(Token.NEED_INPUT);
+    t.lines.locationAt(t.buffer.length);
+    expect(t.next()).toBe(Token.COMMENT);
+    expect(t.lines.locationAt(t.buffer.indexOf('b'))).toEqual({ line: 2, column: 1, offset: 7 });
+  });
+
   it('does nothing at the end when no lines were tracked', () => {
     const t = new Tokenizer(textSource('<a/>'), { maxNameLength: 100 });
     t.readDeclaration();
@@ -124,6 +147,24 @@ describe('event locations, found after counting on', () => {
     let maxColumn = 0;
     while (reader.next() !== EventType.END_DOCUMENT) maxColumn = Math.max(maxColumn, reader.location().column);
     expect(maxColumn).toBe(xml.trimEnd().length - '</a>'.length + 1);
+  });
+
+  it('are found in linear time for many warnings in one DOCTYPE, though the handler asks for the event’s too', () => {
+    // Enough that counting the lines from the DOCTYPE's start for each would run far past the test's timeout.
+    const count = 30_000;
+    const warningLines: number[] = [];
+    const eventLines = new Set<number>();
+    const errorHandler: ErrorHandler = {
+      warning({ line }) {
+        warningLines.push(line);
+        eventLines.add(reader.location().line);
+      },
+    };
+    const xml = `<!DOCTYPE a [<!ENTITY e "x">${'\n<!ENTITY e "x">'.repeat(count)}]><a/>`;
+    const reader = new XMLInputFactory({ errorHandler }).createStreamReader(xml);
+    while (reader.next() !== EventType.END_DOCUMENT);
+    expect(warningLines).toEqual(Array.from({ length: count }, (_, i) => i + 2));
+    expect([...eventLines]).toEqual([1]);
   });
 
   it('carry the system id', () => {
