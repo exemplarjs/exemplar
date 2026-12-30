@@ -34,6 +34,7 @@ describe('a and b', () => {
       ['1 and doc("u:" || "a.xml")//n = 1', 'true', 'true'],
       ['doc("u:" || "a.xml")//n = 1 and doc("u:" || "b.xml")/b = 9', 'false', 'false'],
       ['0 and doc("u:" || "a.xml")//n = 1', 'false', 'false'],
+      ['(if (0) then doc("u:" || "a.xml") else 1) and 0', 'false', 'false'],
     ]);
   });
 });
