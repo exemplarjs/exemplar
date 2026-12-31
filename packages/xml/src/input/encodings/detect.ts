@@ -1,10 +1,10 @@
 import { ErrorCode } from '@/errors/codes';
 import { couldStartDeclaration, DECLARATION_START_LENGTH, startsWithDeclaration } from '@/tokenizer/declaration';
 import { XML_DECLARATION_OPEN_LENGTH } from '@/tokenizer/syntax';
-import { BYTE_ORDER_MARK } from '@/util/bytes';
+import { BYTE_ORDER_MARK, startsWithBytes } from '@/util/bytes';
 import { Char } from '@/util/chars';
 import { canonicalEncoding } from './decoder-registry.ts';
-import { isEbcdic } from './decoders.ts';
+import { isEbcdic, SingleByteDecoder } from './decoders.ts';
 import { SINGLE_BYTE_TABLES } from './tables.ts';
 
 /** The four-byte encodings, by byte order. */
@@ -30,15 +30,12 @@ export interface EncodingDetection {
 /** A zero byte, which pads a character to the width of UTF-16 or UTF-32. */
 const ZERO_BYTE = 0x00;
 
-/** Stands for any byte, or none, in a signature. */
-const ANY_BYTE = -1;
-
 /** The bytes EBCDIC writes for the characters of `<?xm` and `?>`. */
 const EbcdicByte = { LESS_THAN: 0x4c, QUESTION: 0x6f, LOWER_X: 0xa7, LOWER_M: 0x94, GREATER_THAN: 0x6e } as const;
 
 /** Bytes a document may start with, and what they show. */
 interface Signature<T> {
-  /** The bytes, ANY_BYTE matching any byte or none. */
+  /** The bytes, in order. */
   readonly bytes: readonly number[];
   /** The encoding of a document that starts with them. */
   readonly encoding: T;
@@ -57,7 +54,7 @@ const BYTE_ORDER_MARKS: readonly Signature<NonNullable<EncodingDetection['byteOr
   { bytes: UTF16LE, encoding: 'utf-16le' },
 ];
 
-/** How each family writes the `<` of `<?xml`, or EBCDIC the whole `<?xm`, tried in order (Appendix F.1). */
+/** How each family writes a leading `<`, or EBCDIC the whole `<?xm` (Appendix F.1); UTF-32's before UTF-16's, as XML forbids NUL. */
 const FAMILY_SIGNATURES: readonly Signature<EncodingFamily>[] = [
   { bytes: [ZERO_BYTE, ZERO_BYTE, ZERO_BYTE, Char.LESS_THAN], encoding: 'utf-32be' },
   { bytes: [Char.LESS_THAN, ZERO_BYTE, ZERO_BYTE, ZERO_BYTE], encoding: 'utf-32le' },
@@ -65,9 +62,7 @@ const FAMILY_SIGNATURES: readonly Signature<EncodingFamily>[] = [
   { bytes: [ZERO_BYTE, Char.LESS_THAN, ZERO_BYTE, ZERO_BYTE], encoding: 'x-ucs-4-3412' },
   { bytes: [EbcdicByte.LESS_THAN, EbcdicByte.QUESTION, EbcdicByte.LOWER_X, EbcdicByte.LOWER_M], encoding: 'ebcdic' },
   { bytes: [ZERO_BYTE, Char.LESS_THAN], encoding: 'utf-16be' },
-  // UTF-16LE's `<`, then a character with a zero byte, such as `?` or a letter.
-  { bytes: [Char.LESS_THAN, ZERO_BYTE, ANY_BYTE, ZERO_BYTE], encoding: 'utf-16le' },
-  { bytes: [Char.LESS_THAN, ZERO_BYTE, ZERO_BYTE, ANY_BYTE], encoding: 'utf-16le' },
+  { bytes: [Char.LESS_THAN, ZERO_BYTE], encoding: 'utf-16le' },
 ];
 
 /** The most bytes a signature takes, and so the most detection waits for before it decides. */
@@ -80,7 +75,7 @@ const SIGNATURE_STARTS: ReadonlySet<number> = new Set(
 
 /** The first of `signatures` the head starts with, if any. */
 function matchSignature<T>(head: Uint8Array, signatures: readonly Signature<T>[]): Signature<T> | undefined {
-  return signatures.find(({ bytes }) => bytes.every((byte, i) => byte === ANY_BYTE || head[i] === byte));
+  return signatures.find(({ bytes }) => startsWithBytes(head, bytes));
 }
 
 /** An encoding declaration, with the name in it (§4.3.3). */
@@ -92,17 +87,17 @@ const IBM037_TABLE = SINGLE_BYTE_TABLES['ibm037'] as string;
 const IBM1026_QUOTE = 0xfc;
 
 /** Reads the characters of an XML declaration in every EBCDIC page: IBM037_TABLE, with IBM1026's `"` too. */
-const EBCDIC_DECLARATION_CHARS = `${IBM037_TABLE.slice(0, IBM1026_QUOTE)}"${IBM037_TABLE.slice(IBM1026_QUOTE + 1)}`;
+const EBCDIC_DECODER = new SingleByteDecoder(
+  'EBCDIC',
+  `${IBM037_TABLE.slice(0, IBM1026_QUOTE)}"${IBM037_TABLE.slice(IBM1026_QUOTE + 1)}`
+);
 
-/** Reads the first `end` bytes of the head as the characters of a declaration. */
+/** Reads the characters of an XML declaration in every ASCII-compatible encoding, whatever its other bytes stand for. */
+const LATIN_1_DECODER = new SingleByteDecoder('ISO-8859-1', SINGLE_BYTE_TABLES['iso-8859-1'] as string);
+
+/** Reads the first `end` bytes of the head, or all when there are fewer, as the characters of a declaration. */
 function headAsText(head: Uint8Array, end: number, inEbcdic: boolean): string {
-  let text = '';
-  for (let i = 0; i < end; i++) {
-    const byte = head[i] as number;
-    // eslint-disable-next-line prefer-code-point -- a byte, read as Latin-1
-    text += inEbcdic ? EBCDIC_DECLARATION_CHARS.charAt(byte) : String.fromCharCode(byte);
-  }
-  return text;
+  return (inEbcdic ? EBCDIC_DECODER : LATIN_1_DECODER).decode(head.subarray(0, end));
 }
 
 /** The index of the `?>` that ends the declaration, searching from `from`; -1 if it is not yet read. */
@@ -117,7 +112,7 @@ function findDeclarationEnd(head: Uint8Array, from: number, inEbcdic: boolean): 
 
 /** Reads the `encoding` of an XML declaration in ASCII or EBCDIC, its end searched for from `from`; null if not yet read. */
 function declaredEncodingInHead(head: Uint8Array, inEbcdic: boolean, from: number): string | undefined | null {
-  const start = headAsText(head, Math.min(head.length, DECLARATION_START_LENGTH), inEbcdic);
+  const start = headAsText(head, DECLARATION_START_LENGTH, inEbcdic);
   // Too few bytes to tell whether `<?xml` and its whitespace begin the document.
   if (start.length < DECLARATION_START_LENGTH) return couldStartDeclaration(start) ? null : undefined;
   if (!startsWithDeclaration(start)) return undefined;
@@ -149,6 +144,13 @@ function mayNeedMoreBytes(head: Uint8Array): boolean {
  * Detects the encoding as XML 1.0 §4.3.3 and Appendix F say, with RFC 7303's precedence for a BOM.
  * Returns undefined when more bytes are needed; the first `bytesSearched` bytes need no search for the declaration's end again.
  */
+export function detectEncoding(head: Uint8Array, final: true, externalEncoding?: string): EncodingDetection;
+export function detectEncoding(
+  head: Uint8Array,
+  final: boolean,
+  externalEncoding?: string,
+  bytesSearched?: number
+): EncodingDetection | undefined;
 export function detectEncoding(
   head: Uint8Array,
   final: boolean,
@@ -183,7 +185,13 @@ function detectFromDeclaration(
   return { byteOrderMarkLength: 0, family, decoderName: matchesFamily(name, family) ? name : fallback };
 }
 
-/** The name of the decoder for an encoding supplied from outside: UTF-16 and UTF-32 take their byte order from the first bytes. */
+/** The name of the decoder for text read whole: for the encoding named, whatever its byte-order mark, else for the one its first bytes show. */
+export function decoderNameForText(bytes: Uint8Array, named: string | undefined): string {
+  const { decoderName, family } = detectEncoding(bytes, true, named);
+  return named === undefined ? decoderName : decoderNameFor(canonicalEncoding(named), family);
+}
+
+/** The name of the decoder for an encoding, by its canonical name: UTF-16 and UTF-32 take their byte order from the first bytes. */
 function decoderNameFor(name: string, family: EncodingFamily): string {
   if (name === 'utf-16') return family === 'utf-16le' ? 'utf-16le' : 'utf-16be';
   if (name !== 'utf-32') return name;
@@ -243,8 +251,8 @@ export function checkDeclaredEncoding(
   if (detection === undefined) return undefined;
   if (detection.externalEncoding !== undefined) return checkExternal(detection, declaredEncoding);
   if (declaredEncoding === undefined) {
-    if (detection.family === 'ascii' || detection.byteOrderMark !== undefined) return undefined;
-    const message = `A document in ${detection.family} without a byte-order mark must declare its encoding`;
+    if (detection.decoderName === 'utf-8' || detection.byteOrderMark !== undefined) return undefined;
+    const message = `A document in ${detection.decoderName} without a byte-order mark must declare its encoding`;
     return { code: ErrorCode.ENCODING_UNDECLARED, message, level: 'fatal' };
   }
   const declared = canonicalEncoding(declaredEncoding);

@@ -1,18 +1,22 @@
-import { bytes, embedBytes, join, singleByte, toChunks, utf32, verdict } from '@test/helpers/lexical';
+import { bytes, embedBytes, join, singleByte, toChunks, verdict } from '@test/helpers/lexical';
 import { reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
-import { canonicalOfAsync, utf16, utf8 } from '@exemplarjs/test-support';
+import { canonicalOfAsync, utf16, utf32, utf8 } from '@exemplarjs/test-support';
 import { type XMLError, XMLInputFactory } from '@/index';
 import { isEbcdic } from '@/input/encodings/decoders';
-import { checkDeclaredEncoding, detectEncoding, type EncodingDetection } from '@/input/encodings/detect';
+import {
+  checkDeclaredEncoding,
+  decoderNameForText,
+  detectEncoding,
+  type EncodingDetection,
+} from '@/input/encodings/detect';
 import { SINGLE_BYTE_TABLES } from '@/input/encodings/tables';
 
 /** Every EBCDIC page exemplar decodes. */
 const EBCDIC = Object.keys(SINGLE_BYTE_TABLES).filter((name) => isEbcdic(name));
 
 /** What detection decides for a whole document. */
-const detected = (head: Uint8Array, external?: string): EncodingDetection =>
-  detectEncoding(head, true, external) ?? expect.unreachable();
+const detected = (head: Uint8Array, external?: string): EncodingDetection => detectEncoding(head, true, external);
 
 /** An async iterable over chunks. */
 async function* streamOf(chunks: Uint8Array[]): AsyncGenerator<Uint8Array> {
@@ -80,6 +84,10 @@ describe('the first bytes without a byte-order mark (Appendix F.1)', () => {
     ['UTF-16LE', [0x3c, 0x00, 0x3f, 0x00], 'utf-16le'],
     ['UTF-16LE before a name', [0x3c, 0x00, 0x61, 0x00], 'utf-16le'],
     ['UTF-16LE before a character with a zero low byte', [0x3c, 0x00, 0x00, 0x4e], 'utf-16le'],
+    ['UTF-16LE before a character without a zero byte', [0x3c, 0x00, 0x2d, 0x4e], 'utf-16le'],
+    ['UTF-16LE before half a character', [0x3c, 0x00, 0x2d], 'utf-16le'],
+    ['a lone UTF-16LE <', [0x3c, 0x00], 'utf-16le'],
+    ['a lone UTF-16BE <', [0x00, 0x3c], 'utf-16be'],
   ])('tells %s by how the first < is written', (_, head, family) => {
     expect(detected(bytes(...head))).toEqual({ byteOrderMarkLength: 0, family, decoderName: family });
   });
@@ -94,7 +102,6 @@ describe('the first bytes without a byte-order mark (Appendix F.1)', () => {
 
   it('takes anything else as ASCII-compatible, and UTF-8 without a declaration', () => {
     expect(detected(utf8('<doc/>'))).toEqual({ byteOrderMarkLength: 0, family: 'ascii', decoderName: 'utf-8' });
-    expect(detected(bytes(0x3c, 0x00, 0x41, 0x42))).toMatchObject({ family: 'ascii' });
     expect(detected(bytes())).toMatchObject({ family: 'ascii', decoderName: 'utf-8' });
   });
 });
@@ -139,6 +146,7 @@ describe('the encoding declaration in the first bytes (§4.3.3)', () => {
       [],
       [0x3c],
       [0x3c, 0x00],
+      [0x3c, 0x00, 0x2d],
       [0x00, 0x3c],
       [0xfe, 0xff, 0x00],
       [0xff, 0xfe, 0x00],
@@ -195,6 +203,22 @@ describe('an encoding supplied from outside (RFC 7303)', () => {
 
   it('keeps a byte order the name gives', () => {
     expect(detected(bytes(0x3c, 0, 0x61, 0), 'UTF-16BE').decoderName).toBe('utf-16be');
+  });
+});
+
+describe('the decoder for text read whole', () => {
+  it('is for the encoding named, whatever the byte-order mark, in the byte order the first bytes show', () => {
+    expect(decoderNameForText(utf16('a', true), 'Latin1')).toBe('iso-8859-1');
+    expect(decoderNameForText(utf16('a', true), 'UTF-16BE')).toBe('utf-16be');
+    expect(decoderNameForText(utf16('a', true), 'UTF-16')).toBe('utf-16le');
+    expect(decoderNameForText(utf32('<', '2143'), 'UTF-32')).toBe('x-ucs-4-2143');
+    expect(decoderNameForText(bytes(), 'UTF-16')).toBe('utf-16be');
+  });
+
+  it('is for the encoding the first bytes show when none is named', () => {
+    expect(decoderNameForText(utf16('a', true), undefined)).toBe('utf-16le');
+    expect(decoderNameForText(utf8('<?xml version="1.0" encoding="Latin1"?>'), undefined)).toBe('iso-8859-1');
+    expect(decoderNameForText(bytes(), undefined)).toBe('utf-8');
   });
 });
 
@@ -312,6 +336,27 @@ describe('detection in documents', () => {
     expect(verdict(utf16('<a/>', true, false))).toBe('ENCODING_UNDECLARED 1:1');
   });
 
+  it('tells UTF-16 without a byte-order mark by its <, whatever character follows (Appendix F.1)', async () => {
+    for (const little of [true, false]) {
+      const doc = utf16('<中/>', little, false);
+      expect(verdict(doc)).toBe('ENCODING_UNDECLARED 1:1');
+      expect(verdict(toChunks(doc, 1))).toBe('ENCODING_UNDECLARED 1:1');
+      expect(verdict({ bytes: doc, encoding: 'UTF-16' })).toBe('accepted <中></中>');
+      expect(verdict({ chunks: toChunks(doc, 1), encoding: 'UTF-16' })).toBe('accepted <中></中>');
+      const stream = streamOf(toChunks(doc, 1));
+      const asyncReader = new XMLInputFactory().createAsyncStreamReader({ stream, encoding: 'UTF-16' });
+      expect(await canonicalOfAsync(asyncReader)).toBe('<中></中>');
+    }
+  });
+
+  it('reads an external entity in UTF-16 supplied from outside in the byte order its < shows', () => {
+    const doc = '<!DOCTYPE a [<!ENTITY e SYSTEM "e.xml">]><a>&e;</a>';
+    for (const little of [true, false]) {
+      const entityResolver = { resolveEntity: () => ({ bytes: utf16('<中/>', little, false), encoding: 'UTF-16' }) };
+      expect(verdict(doc, { entityResolver })).toBe('accepted <a><中></中></a>');
+    }
+  });
+
   it('accepts UTF-16 without a byte-order mark that declares its byte order', () => {
     expect(verdict(utf16('<?xml version="1.0" encoding="UTF-16BE"?><a/>', false, false))).toBe('accepted <a></a>');
   });
@@ -341,6 +386,18 @@ describe('detection in documents', () => {
     const doc = singleByte('ibm1140', '<?xml version="1.0" encoding="IBM01140"?><a>€</a>');
     expect(verdict(doc)).toBe('accepted <a>€</a>');
     expect(verdict(utf8('<?xml version="1.0" encoding="IBM01140"?><a/>'))).toBe('ENCODING_MISMATCH 1:1');
+  });
+
+  it('reports a NEL right after <?xml in the encoding the declaration names (XML 1.1 §2.11)', () => {
+    for (const encoding of ['iso-8859-1', 'ibm1047']) {
+      const doc = singleByte(encoding, `<?xml\u0085version="1.1" encoding="${encoding}"?><a/>`);
+      expect(verdict(doc)).toBe('WF_LINE_END_IN_DECLARATION 1:6');
+    }
+  });
+
+  it('rejects a PI that only looks like a declaration, as its encoding writes a letter where Latin-1 has NEL (§4.3.3)', () => {
+    const doc = singleByte('macintosh', '<?xmlÖ encoding="macintosh"?><a/>');
+    expect(verdict(doc)).toBe('ENCODING_UNDECLARED 1:1');
   });
 
   it('reads IBM1026, which writes " as 0xFC where IBM037 has 0x7F (Appendix F.1)', () => {

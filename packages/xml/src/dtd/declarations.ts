@@ -10,7 +10,7 @@ export interface EntityDeclaration {
   readonly value?: string;
   /** An external entity's public identifier, normalized. */
   readonly publicId?: string;
-  /** An external entity's system identifier, as written. */
+  /** An external entity's system identifier, not resolved, its line ends normalized. */
   readonly systemId?: string;
   /** The notation of an unparsed entity. */
   readonly notation?: string;

@@ -1,3 +1,7 @@
+import { Char } from './chars.ts';
+
+const BYTE_ORDER_MARK = String.fromCodePoint(Char.BYTE_ORDER_MARK);
+
 /**
  * Copies a string so that it no longer holds the input chunk it was sliced from. A slice can be a view
  * of its parent, which keeps the parent's memory alive: V8 makes one of 13 characters or more,
@@ -12,6 +16,11 @@ export function copyString(text: string): string {
   return padded.charCodeAt(0) >= 0
     ? padded.slice(0, -1)
     : /* v8 ignore next -- a character code is never negative */ text;
+}
+
+/** Text without the byte order mark, U+FEFF, it may start with. */
+export function withoutByteOrderMark(text: string): string {
+  return text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
 }
 
 /** The most strings `copyStringsInGroups` joins at once. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyString, copyStringsInGroups } from '@/util/strings';
+import { copyString, copyStringsInGroups, withoutByteOrderMark } from '@/util/strings';
 
 describe('copyString', () => {
   it('returns an equal string, whatever its length', () => {
@@ -24,5 +24,14 @@ describe('copyStringsInGroups', () => {
     const letters = ['a', 'b', 'c', 'd'];
     copyStringsInGroups(letters, 1, 3);
     expect(letters).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('withoutByteOrderMark', () => {
+  it('leaves out one byte order mark at the start, and no other', () => {
+    expect(withoutByteOrderMark('\uFEFFa\uFEFF')).toBe('a\uFEFF');
+    expect(withoutByteOrderMark('\uFEFF\uFEFF')).toBe('\uFEFF');
+    expect(withoutByteOrderMark('a')).toBe('a');
+    expect(withoutByteOrderMark('')).toBe('');
   });
 });

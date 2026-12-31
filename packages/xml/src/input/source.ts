@@ -4,8 +4,8 @@ import { DecodeError, isLatin1 } from '@/input/encodings/decoders';
 import { detectEncoding, type EncodingDetection } from '@/input/encodings/detect';
 import { grown } from '@/util/arrays';
 import { NO_BYTES } from '@/util/bytes';
-import { Char } from '@/util/chars';
 import { AsyncReaderRequiredError, ErrorFactory, IllegalStateError, InvalidArgumentError } from '@/util/errors';
+import { withoutByteOrderMark } from '@/util/strings';
 
 /** A document given with where it came from. Give its content in exactly one of `text`, `bytes`, `chunks` or `stream`. */
 export interface SourceObject {
@@ -313,10 +313,8 @@ export function openSource(source: Source, registry: DecoderRegistry): InputSour
     throw ErrorFactory.create(AsyncReaderRequiredError, 'An asynchronous source needs an asynchronous reader');
   const { systemId, baseURI } = object;
   if (object.text !== undefined) {
-    // A leading U+FEFF is skipped as a byte-order mark is.
-    // eslint-disable-next-line prefer-code-point -- U+FEFF is one code unit
-    const start = object.text.charCodeAt(0) === Char.BYTE_ORDER_MARK ? 1 : 0;
-    return { text: stringSource(object.text.slice(start)), systemId, baseURI, length: object.text.length };
+    const text = stringSource(withoutByteOrderMark(object.text));
+    return { text, systemId, baseURI, length: object.text.length };
   }
   const chunks = object.bytes === undefined ? object.chunks : [object.bytes];
   if (chunks === undefined)

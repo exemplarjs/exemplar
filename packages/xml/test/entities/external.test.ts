@@ -1,4 +1,6 @@
+import { recording } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
+import { utf16, utf32 } from '@exemplarjs/test-support';
 import { type CatalogProcessor, type InputOptions, resolveOptions } from '@/config/options';
 import { ExternalEntityReader, lineLocator, ResolutionPendingError, handleCatalogMiss } from '@/entities/external';
 import { InvalidArgumentError } from '@/index';
@@ -17,20 +19,6 @@ const BASE = 'http://example.org/doc.xml';
 /** An external reader with the given options, sync unless asked. */
 function readerOf(options: InputOptions, async = false): ExternalEntityReader {
   return new ExternalEntityReader(resolveOptions(options), new DecoderRegistry(), async);
-}
-
-/** A resolver that records each request and answers with what `answer` gives. */
-function recording(answer: (request: ResolveRequest) => unknown = () => undefined) {
-  const requests: ResolveRequest[] = [];
-  return {
-    requests,
-    resolver: {
-      resolveEntity: (request: ResolveRequest) => {
-        requests.push(request);
-        return answer(request) as ResolvedSource | undefined;
-      },
-    },
-  };
 }
 
 /** A catalog mapping system ids through a table, reading mapped URIs from another. */
@@ -291,9 +279,10 @@ describe('ExternalEntityReader.open and readText', () => {
   });
 
   it('reports a line end inside a text declaration as the document entity does (§2.11)', () => {
-    expect(() => readText({ text: '<?xml version="1.1"\u0085encoding="UTF-8"?>x' }, true)).toThrow(
-      expect.objectContaining({ code: 'WF_LINE_END_IN_DECLARATION', systemId: 'urn:e' })
-    );
+    for (const text of ['<?xml version="1.1"\u0085encoding="UTF-8"?>x', '<?xml\u2028encoding="UTF-8"?>x'])
+      expect(() => readText({ text }, true)).toThrow(
+        expect.objectContaining({ code: 'WF_LINE_END_IN_DECLARATION', systemId: 'urn:e' })
+      );
   });
 
   it('accepts an XML 1.1 entity in an XML 1.1 document', () => {
@@ -303,6 +292,20 @@ describe('ExternalEntityReader.open and readText', () => {
   it('rejects bytes whose text declaration contradicts their byte-order mark (§4.3.3)', () => {
     const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...encoder.encode('<?xml encoding="UTF-16"?>x')]);
     expect(() => readText({ bytes })).toThrow(expect.objectContaining({ code: 'ENCODING_MISMATCH' }));
+  });
+
+  it('rejects UTF-16 and UTF-32 with neither a byte-order mark nor a text declaration, unless named from outside (§4.3.3)', () => {
+    const text = '<!ELEMENT a ANY>';
+    for (const bytes of [utf16(text, true, false), utf16(text, false, false)]) {
+      expect(() => readText({ bytes })).toThrow(
+        expect.objectContaining({ code: 'ENCODING_UNDECLARED', line: 1, column: 1, systemId: 'urn:e' })
+      );
+      expect(readText({ bytes, encoding: 'UTF-16' }).text).toBe(text);
+    }
+    expect(readText({ bytes: utf16(text, true) }).text).toBe(text);
+    expect(() => readText({ bytes: utf32(text, '1234') })).toThrow(
+      expect.objectContaining({ code: 'ENCODING_UNDECLARED' })
+    );
   });
 
   it('rejects bytes that are not legal in their encoding, where they are', () => {

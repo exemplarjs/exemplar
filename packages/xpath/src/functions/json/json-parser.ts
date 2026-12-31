@@ -1,4 +1,4 @@
-import { releaseMatchedText } from '@exemplarjs/xml/internal';
+import { releaseMatchedText, withoutByteOrderMark } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { ESCAPE_BODY } from './json-strings.ts';
 
@@ -32,15 +32,15 @@ const WHITESPACE = /[ \t\n\r]+/y;
 
 /**
  * Reads JSON text (RFC 7159) into a JsonValue: any value at the top, with whitespace around
- * tokens; FOJS0001 for anything else. Strings go through the decoder, so that the caller's
- * escape and fallback options decide what they hold.
+ * tokens, after an optional byte order mark; FOJS0001 for anything else. Strings go through the
+ * decoder, so that the caller's escape and fallback options decide what they hold.
  *
  * @example
  * parseJson('{"a": [1, "two"]}', (raw) => raw); // { kind: 'object', entries: [{ key: 'a', value: ... }] }
  */
 export function parseJson(text: string, decode: StringDecoder): JsonValue {
   try {
-    const parser = new JsonParser(text, decode);
+    const parser = new JsonParser(withoutByteOrderMark(text), decode);
     const value = parser.value();
     parser.end();
     return value;

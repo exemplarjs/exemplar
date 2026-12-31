@@ -1,6 +1,7 @@
-import { bytes, embedBytes, join, singleByte, toChunks, utf32, verdict } from '@test/helpers/lexical';
+import { bytes, embedBytes, join, singleByte, toChunks, verdict } from '@test/helpers/lexical';
+import { canonical } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
-import { utf8 } from '@exemplarjs/test-support';
+import { utf32, utf8 } from '@exemplarjs/test-support';
 import {
   DecodeError,
   isEbcdic,
@@ -109,6 +110,14 @@ describe('UTF-32 and UCS-4', () => {
     expect(decoder.decode(data.subarray(6, 7), { stream: true })).toBe('');
     expect(decoder.decode(data.subarray(7))).toBe('b');
     expect(decoder.decode()).toBe('');
+  });
+
+  it('keeps a U+FEFF that starts a chunk, with bad bytes after it or not', () => {
+    const decoder = new Utf32Decoder('UTF-32BE', '1234');
+    expect(decoder.decode(utf32('\uFEFF\uFEFFa', '1234'), { stream: true })).toBe('\uFEFF\uFEFFa');
+    expect(decoder.decode(utf32('\uFEFFb', '1234'), { stream: true })).toBe('\uFEFFb');
+    const bad = join(utf32('\uFEFFc', '1234'), bytes(0, 0, 0xd8, 0));
+    expect(failure(() => decoder.decode(bad)).decoded).toBe('\uFEFFc');
   });
 
   it('rejects a partial unit at the end, after the whole ones', () => {
@@ -267,6 +276,23 @@ describe('documents in the encodings exemplar decodes itself', () => {
         expect(verdict(toChunks(doc, 1)), order).toBe('accepted <a>\u{1F600}</a>');
       }
     }
+  });
+
+  it('keeps U+FEFF after the byte-order mark in UTF-32 and UCS-4, wherever the chunks split (§4.3.3)', () => {
+    for (const order of ['1234', '4321', '2143', '3412']) {
+      const doc = utf32('<?xml version="1.0" encoding="UTF-32"?><a>x\uFEFFy</a>', order, true);
+      for (let split = 0; split <= doc.length; split++) {
+        const chunks = [doc.subarray(0, split), doc.subarray(split)];
+        expect(verdict(chunks), `${order} split at ${split}`).toBe('accepted <a>x\uFEFFy</a>');
+      }
+      expect(verdict(utf32('\uFEFF<a/>', order, true)), order).toBe('WF_CONTENT_OUTSIDE_ROOT 1:1');
+    }
+  });
+
+  it('keeps a U+FEFF after the byte-order mark of an external entity in UTF-32 (§4.3.3)', () => {
+    const doc = '<!DOCTYPE a [<!ENTITY e SYSTEM "e.xml">]><a>&e;</a>';
+    const entityResolver = { resolveEntity: () => ({ bytes: utf32('\uFEFFx', '1234', true) }) };
+    expect(canonical(doc, { entityResolver })).toBe('<a>\uFEFFx</a>');
   });
 
   it('rejects a surrogate code point, and a truncated unit, in UTF-32', () => {

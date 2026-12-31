@@ -1,5 +1,6 @@
-/** The bytes of a UTF-16 code unit. */
+/** The bytes of a UTF-16 code unit, and of a UTF-32 one. */
 const UNIT_BYTES = 2;
+const UTF32_UNIT_BYTES = 4;
 
 /** UTF-8 bytes of a string. */
 export function utf8(text: string): Uint8Array {
@@ -13,6 +14,18 @@ export function utf16(text: string, littleEndian: boolean, bom = true): Uint8Arr
   const view = new DataView(out.buffer);
   // eslint-disable-next-line prefer-code-point -- UTF-16 is written in code units
   for (let i = 0; i < units.length; i++) view.setUint16(i * UNIT_BYTES, units.charCodeAt(i), littleEndian);
+  return out;
+}
+
+/** UTF-32 bytes of a string, each character's in an order such as '1234' (big-endian), after a byte-order mark if asked. */
+export function utf32(text: string, order: string, bom = false): Uint8Array {
+  const characters = Array.from(bom ? `\uFEFF${text}` : text);
+  const out = new Uint8Array(characters.length * UTF32_UNIT_BYTES);
+  const bigEndian = new DataView(new ArrayBuffer(UTF32_UNIT_BYTES));
+  for (const [i, character] of characters.entries()) {
+    bigEndian.setUint32(0, character.codePointAt(0) as number);
+    for (let k = 0; k < UTF32_UNIT_BYTES; k++) out[i * UTF32_UNIT_BYTES + k] = bigEndian.getUint8(Number(order[k]) - 1);
+  }
   return out;
 }
 

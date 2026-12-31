@@ -22,16 +22,6 @@ export function embedBytes(before: string, raw: readonly number[], after = ''): 
   return join(utf8(before), bytes(...raw), utf8(after));
 }
 
-/** A string's code points as four bytes each, in a byte order such as '1234' (big-endian), after a BOM if asked. */
-export function utf32(text: string, order: string, bom = false): Uint8Array {
-  const points = Array.from(bom ? `\uFEFF${text}` : text, (c) => c.codePointAt(0) as number);
-  const out = new Uint8Array(points.length * 4);
-  for (const [i, c] of points.entries()) {
-    for (let k = 0; k < 4; k++) out[i * 4 + k] = (c >>> ((4 - Number(order[k])) * 8)) & 0xff;
-  }
-  return out;
-}
-
 /** A string in a single-byte encoding exemplar has a table for. */
 export function singleByte(name: string, text: string): Uint8Array {
   const table = SINGLE_BYTE_TABLES[name] as string;

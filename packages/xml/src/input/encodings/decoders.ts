@@ -65,8 +65,8 @@ function textBeforeBadBytes(bytes: Uint8Array, label: string): string {
   return text;
 }
 
-/** Turns code units into a string, a block at a time, natively. */
-const UTF16_DECODER = new TextDecoder('utf-16le');
+/** Turns code units into a string, a block at a time, natively, U+FEFF included. */
+const UTF16_DECODER = new TextDecoder('utf-16le', { ignoreBOM: true });
 
 /** Decodes ASCII natively: UTF-8 reads it as every ASCII-compatible encoding does, and every runtime has it. */
 const ASCII_DECODER = new TextDecoder();
@@ -77,7 +77,7 @@ function unitsToString(units: Uint16Array, length: number): string {
 }
 
 /** A decoder for a single-byte encoding, by its table; a byte the table leaves undefined is an error. */
-class SingleByteDecoder implements Decoder {
+export class SingleByteDecoder implements Decoder {
   readonly #name: string;
   /** The code unit each byte decodes to. */
   readonly #table: Uint16Array;

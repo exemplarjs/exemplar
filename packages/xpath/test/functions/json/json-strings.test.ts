@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeEscapes, escapingDecoder } from '@/functions/json/json-strings';
+import { decodeEscapes, escapeNonChars, escapingDecoder } from '@/functions/json/json-strings';
 
 /** The start of a `\uXXXX` escape, kept apart so that escapes stay as written. */
 const U = String.raw`\u`;
@@ -55,5 +55,19 @@ describe('decoding escapes', () => {
   it('gives the fallback the escape each such character was written with', () => {
     const fallback = decodeEscapes((written) => `[${written}]`);
     expect(fallback(String.raw`\b` + `${U}0001${U}d800${U}0041`)).toBe(String.raw`[\b]` + `[${U}0001][${U}d800]A`);
+  });
+});
+
+describe('escapeNonChars', () => {
+  it('writes each character XML cannot hold, or lone surrogate, as its escape', () => {
+    expect(escapeNonChars('"\0\u0001\b\f\uD800\uFFFE\uFFFF"')).toBe(
+      `"${U}0000${U}0001` + String.raw`\b\f` + `${U}D800${U}FFFE${U}FFFF"`
+    );
+  });
+
+  it('leaves every other character, and the escapes already there, as they are', () => {
+    const json = `{\r\n\t"\u007F\u0085\u{1F600}": "${U}0001` + String.raw`\n\\"}`;
+    expect(escapeNonChars(json)).toBe(json);
+    expect(escapeNonChars(`${json}\u0001`)).toBe(`${json}${U}0001`);
   });
 });

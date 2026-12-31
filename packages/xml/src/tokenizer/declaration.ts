@@ -19,9 +19,10 @@ export type DeclarationKind = 'xml' | 'text';
 
 /**
  * `<?xml` followed by whitespace or `?`, which tells an XML or text declaration from a PI such as
- * `<?xml-stylesheet`. The `?` lets `<?xml?>` count, so it fails as a declaration with no version.
+ * `<?xml-stylesheet`. The `?` lets `<?xml?>` count, so it fails as a declaration with no version,
+ * and NEL and LS count so that they fail as line ends a declaration may not hold.
  */
-const DECLARATION_START = /^<\?xml[\t\n\r ?]/;
+const DECLARATION_START = /^<\?xml[\t\n\r ?\u0085\u2028]/;
 
 /** How many characters it takes to tell whether text starts with a declaration: `<?xml` and one more. */
 export const DECLARATION_START_LENGTH = '<?xml '.length;
