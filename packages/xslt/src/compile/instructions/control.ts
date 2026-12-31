@@ -12,7 +12,7 @@ import type { ElementCompiler } from '@/compile/element-compiler';
 import { compileConstructor, compileValue, markTemporaryOutput } from '@/compile/sequence-constructors';
 import { ChooseInstruction } from '@/instructions/control/choose-instruction';
 import { ForEachInstruction } from '@/instructions/control/for-each-instruction';
-import { IfInstruction } from '@/instructions/control/if-instruction';
+import { AsyncIfInstruction, IfInstruction } from '@/instructions/control/if-instruction';
 import { VariableInstruction } from '@/instructions/control/variable-instruction';
 import { type Instruction, NO_OP } from '@/instructions/instruction';
 import {
@@ -77,7 +77,8 @@ export function compileVariable(compiler: ElementCompiler): Instruction {
 export function compileIf(compiler: ElementCompiler): Instruction {
   const test = compiler.compileRequiredExpression('test');
   const body = compileConstructor(compiler);
-  return new IfInstruction(compiler.location, test, body);
+  const { location } = compiler;
+  return test.isAsync ? new AsyncIfInstruction(location, test, body) : new IfInstruction(location, test, body);
 }
 
 /** `xsl:choose`: the first `xsl:when` whose test holds, or `xsl:otherwise`. */
