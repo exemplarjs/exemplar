@@ -4,6 +4,7 @@ import { ErrorFactory, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
 import { type Document, Element, type Node, Text } from '@/nodes';
 import { DocumentBuilder } from './builder.ts';
 import { fail } from './names.ts';
+import { documentOf } from './nodes/tree.ts';
 
 /** The namespace Firefox puts its `parsererror` element in. */
 // eslint-disable-next-line no-clear-text-protocols -- a namespace name, never fetched
@@ -53,15 +54,26 @@ function errorDocument(builder: DocumentBuilder, error: XMLError, text: string):
   return document;
 }
 
-const SERIALIZER = new XMLOutputFactory({ omitXMLDeclaration: true, checkWellFormedness: false });
+const OUTPUT_OPTIONS = { omitXMLDeclaration: true, checkWellFormedness: false } as const;
+const OUTPUT_FACTORY_XML_10 = new XMLOutputFactory(OUTPUT_OPTIONS);
+const OUTPUT_FACTORY_XML_11 = new XMLOutputFactory({ ...OUTPUT_OPTIONS, version: '1.1' });
+/** A C1 control or LS left unescaped, as in a comment, which XML 1.0 reads as it is but XML 1.1 refuses or changes. */
+const C1_CONTROL_OR_LINE_SEPARATOR = /[\u007F-\u009F\u2028]/;
 
-/** Serializes nodes to strings as browsers' `XMLSerializer` does. */
+/**
+ * Serializes nodes to strings as browsers' `XMLSerializer` does. An XML 1.1 document starts with
+ * `<?xml version="1.1"?>`, unless it holds literal characters that only XML 1.0 reads as they are.
+ */
 export class XMLSerializer {
   serializeToString(node: Node): string {
     const sink = new StringSink();
-    const writer = SERIALIZER.createStreamWriter(sink);
+    const document = documentOf(node);
+    const version11 = document?.xmlVersion === '1.1';
+    const writer = (version11 ? OUTPUT_FACTORY_XML_11 : OUTPUT_FACTORY_XML_10).createStreamWriter(sink);
     writer.writeNode(node);
     writer.flush();
-    return sink.toString();
+    const text = sink.toString();
+    const declaresVersion = version11 && node === document && !C1_CONTROL_OR_LINE_SEPARATOR.test(text);
+    return declaresVersion ? `<?xml version="1.1"?>${text}` : text;
   }
 }

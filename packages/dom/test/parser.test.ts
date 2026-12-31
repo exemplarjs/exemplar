@@ -1,8 +1,17 @@
 import { build, domException, newDocument, serialize } from '@test/helpers/dom';
 import { resolver } from '@test/helpers/stubs';
 import { describe, expect, it } from 'vitest';
+import { utf16 } from '@exemplarjs/test-support';
 import { InvalidArgumentError, XMLInputFactory } from '@exemplarjs/xml';
-import { type Document, DOMParser, type Element, PARSER_ERROR_NAMESPACE, XMLSerializer } from '@/index';
+import {
+  type Document,
+  DOMImplementation,
+  DOMParser,
+  type Element,
+  PARSER_ERROR_NAMESPACE,
+  type Text,
+  XMLSerializer,
+} from '@/index';
 
 /** Parses a string as application/xml. */
 function parse(text: string, parser = new DOMParser()): Document {
@@ -113,9 +122,41 @@ describe('DOMParser.parseFromString: documents that are not well-formed', () => 
 });
 
 describe('XMLSerializer.serializeToString', () => {
-  it('writes no XML declaration, as browsers do', () => {
-    const document = build('<?xml version="1.1" encoding="UTF-8" standalone="yes"?><r/>');
+  it('writes no XML declaration for an XML 1.0 document', () => {
+    const document = build('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><r/>');
     expect(serialize(document)).toBe('<r/>');
+  });
+
+  it.each([
+    ['an undeclared prefix', '<r xmlns:q="u"><s xmlns:q=""/></r>'],
+    ['control characters', '<r a="&#1;">&#1;</r>'],
+    ['NEL and LS', '<r a="&#133;">&#133;&#8232;</r>'],
+  ])('declares the version of an XML 1.1 document, so that %s can be read back (XML 1.1 §2.8)', (_name, xml) => {
+    const document = build(`<?xml version="1.1"?>${xml}`);
+    expect(serialize(document)).toBe(`<?xml version="1.1"?>${xml}`);
+    expect(build(serialize(document)).isEqualNode(document)).toBe(true);
+  });
+
+  it('writes no XML declaration for an XML 1.1 document with a literal C1 control (XML 1.1 §2.2)', () => {
+    const document = build('<?xml version="1.1"?><r/>');
+    document.appendChild(document.createComment('\u0080'));
+    expect(serialize(document)).toBe('<r/><!--\u0080-->');
+  });
+
+  it('names no encoding, so that the string can be stored in UTF-16 (§4.3.3)', () => {
+    const document = build('<?xml version="1.1" encoding="UTF-8"?><r>&#1;</r>');
+    const bytes = utf16(serialize(document), true);
+    expect(build(bytes).isEqualNode(document)).toBe(true);
+  });
+
+  it('escapes the nodes of an XML 1.1 document for that version, and writes no declaration before them', () => {
+    const { documentElement } = build('<?xml version="1.1"?><r a="&#1;">&#133;</r>');
+    expect(serialize(documentElement as Element)).toBe('<r a="&#1;">&#133;</r>');
+    expect(serialize(documentElement?.firstChild as Text)).toBe('&#133;');
+  });
+
+  it('writes a document type that belongs to no document', () => {
+    expect(serialize(new DOMImplementation().createDocumentType('r', '', 's'))).toBe('<!DOCTYPE r SYSTEM "s">');
   });
 
   it('escapes text and attribute values so that they read back the same', () => {
