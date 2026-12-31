@@ -1,5 +1,5 @@
 import { AsyncEventReader, type StartElementEvent, type XMLEvent } from '@exemplarjs/xml';
-import { XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import { consumeEvents, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
 import { EventCode } from '@exemplarjs/xml/internal/constants';
 import type { StreamWriter } from './stream-writer.ts';
 
@@ -36,10 +36,11 @@ export class EventWriter {
    */
   async addAsync(events: AsyncEventReader | AsyncIterable<XMLEvent>): Promise<void> {
     if (events instanceof AsyncEventReader) {
-      for await (const batch of events.batches()) {
-        for (const event of batch) this.#write(event);
-        await this.#writer.drain();
-      }
+      await consumeEvents(
+        events,
+        (event) => this.#write(event),
+        () => this.#writer.drain()
+      );
       return;
     }
     let written = 0;

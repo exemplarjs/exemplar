@@ -27,6 +27,7 @@ import {
   DOCUMENT_LENGTH,
   DTD_COMPLETE,
   DTD_ITEMS,
+  ELEMENT_DEPTH,
   ELEMENT_SERIAL,
   type EntityListener,
   EVENT_OFFSET,
@@ -119,7 +120,10 @@ export class StreamReader extends NavigableReader {
     }
   }
 
-  /** Waits for more input: the stream's next chunk, the next `feed`, or a resolver's answer. A sync reader never waits. */
+  /**
+   * Waits for the input the last NEED_INPUT asked for: the stream's next chunk, the next `feed`, or a resolver's answer.
+   * Called again before `next()` returns NEED_INPUT again, it reads no further chunk. A sync reader never waits.
+   */
   fill(): Promise<void> {
     return this.#core.input.fill(this.#core.expander.takePending());
   }
@@ -174,6 +178,11 @@ export class StreamReader extends NavigableReader {
   get [ELEMENT_SERIAL](): number | undefined {
     const elements = this.#elements;
     return elements.serials[elements.depth - 1];
+  }
+
+  /** The depth of the element the current start or end tag is of, 0 for the root. @internal */
+  get [ELEMENT_DEPTH](): number {
+    return this.#elements.depth - 1;
   }
 
   /** How long the document is, when it was given whole and the reader is no further than its root's start tag. @internal */

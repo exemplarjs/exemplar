@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { stalledStreamOf, utf8, withTimeout } from '@exemplarjs/test-support';
+import { CONSUME_BATCH } from '@/events/event-reader';
+import { StreamReaderDelegate } from '@/filters/index';
 import { type AsyncEventReader, EventType, type XMLError, type XMLEvent, XMLInputFactory } from '@/index';
 
 const factory = new XMLInputFactory();
@@ -337,6 +340,368 @@ describe('the async event reader, further', () => {
     expect(await reader.next()).toEqual({ done: true, value: undefined });
   });
 
+  /** What several calls of `next`, made at once, settle with: a summary of the event, `done`, or the error's message. */
+  const callNext = async (reader: AsyncEventReader, count: number): Promise<string[]> => {
+    const calls = await Promise.allSettled(Array.from({ length: count }, () => reader.next()));
+    return calls.map((call) => {
+      if (call.status === 'rejected') return (call.reason as Error).message;
+      return call.value.done ? 'done' : summary(call.value.value);
+    });
+  };
+
+  it.each([1, 5, 100])('answers overlapping calls of next in order, from a stream in chunks of %i', async (size) => {
+    const reader = factory.createAsyncEventReader(chunked(DOCUMENT, size));
+    expect(await callNext(reader, SUMMARIES.length + 2)).toEqual([...SUMMARIES, 'done', 'done']);
+  });
+
+  it('answers overlapping calls of next in order when fed, those made after a feed included', async () => {
+    const reader = factory.createAsyncEventReader();
+    const encoder = new TextEncoder();
+    const early = callNext(reader, 2);
+    reader.feed(encoder.encode('<a'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    reader.feed(encoder.encode('><b/>'));
+    const late = callNext(reader, 5);
+    reader.feed(encoder.encode('</a>'));
+    reader.endOfInput();
+    expect([await early, await late]).toEqual([
+      ['start ', '<a>'],
+      ['<b>', '</b>', '</a>', 'end', 'done'],
+    ]);
+  });
+
+  it('gives overlapping calls of next the events before an error, then the error', async () => {
+    const mismatch = expect.stringContaining('WF_END_TAG_MISMATCH');
+    const malformed = factory.createAsyncEventReader(chunked('<a><b></a>', 4));
+    expect(await callNext(malformed, 5)).toEqual(['start ', '<a>', '<b>', mismatch, mismatch]);
+    const chunks = [new TextEncoder().encode('<a><b/>')];
+    const broken = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks.pop();
+        if (chunk === undefined) controller.error(new Error('The stream broke'));
+        else controller.enqueue(chunk);
+      },
+    });
+    expect(await callNext(factory.createAsyncEventReader(broken), 6)).toEqual([
+      'start ',
+      '<a>',
+      '<b>',
+      '</b>',
+      'The stream broke',
+      'The stream broke',
+    ]);
+  });
+
+  it('answers a call of next with an event already there, though a later chunk has yet to come', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(new TextEncoder().encode('<a><b/>')),
+    });
+    expect(await callNext(factory.createAsyncEventReader(stream), 4)).toEqual(['start ', '<a>', '<b>', '</b>']);
+  });
+
+  /** A summary of what one read of events gives: an event, or each event of a batch. */
+  const summaries = ({ value }: { readonly value?: unknown }): string[] =>
+    [value ?? []].flat().map((event) => summary(event as XMLEvent));
+
+  it('awaits the next chunk whether next() follows batches() or batches() follows next()', async () => {
+    const reader = factory.createAsyncEventReader(chunked('<a><b/><c/><d/></a>', 7));
+    const batches = reader.batches();
+    expect(summaries(await batches.next())).toEqual(['start ', '<a>', '<b>', '</b>']);
+    expect(summaries(await reader.next())).toEqual(['<c>']);
+    expect(summaries(await batches.next())).toEqual(['</c>']);
+    expect(await callNext(reader, 5)).toEqual(['<d>', '</d>', '</a>', 'end', 'done']);
+    expect(await batches.next()).toEqual({ done: true, value: undefined });
+  });
+
+  it('reads a chunk fed before or after the call of next() that follows a batch', async () => {
+    const reader = factory.createAsyncEventReader();
+    const batches = reader.batches();
+    const encoder = new TextEncoder();
+    reader.feed(encoder.encode('<a>'));
+    expect(summaries(await batches.next())).toEqual(['start ', '<a>']);
+    reader.feed(encoder.encode('<b>'));
+    expect(summaries(await reader.next())).toEqual(['<b>']);
+    reader.feed(encoder.encode('</b>'));
+    expect(summaries(await batches.next())).toEqual(['</b>']);
+    const waiting = reader.next();
+    reader.feed(encoder.encode('</a>'));
+    expect(summaries(await waiting)).toEqual(['</a>']);
+  });
+
+  it('answers overlapping calls of next and batches in order', async () => {
+    const reader = factory.createAsyncEventReader();
+    const encoder = new TextEncoder();
+    const reads = [reader.batches().next(), reader.next(), reader.batches().next()];
+    reader.feed(encoder.encode('<a><b/>'));
+    await reads[0];
+    reader.feed(encoder.encode('<c/><d/>'));
+    const answers = await Promise.all(reads);
+    expect(answers.map((answer) => summaries(answer))).toEqual([
+      ['start ', '<a>', '<b>', '</b>'],
+      ['<c>'],
+      ['</c>', '<d>', '</d>'],
+    ]);
+  });
+
+  it('gives next and batches the events after those a stream has requested', async () => {
+    const reader = factory.createAsyncEventReader(chunked('<a><b/><c/></a><!--d-->', 7));
+    const events = reader.stream().getReader();
+    const streamed: string[] = [];
+    while (streamed.length < 4) streamed.push(...summaries(await events.read()));
+    const [asked, next, batch] = [events.read(), reader.next(), reader.batches().next()];
+    streamed.push(...summaries(await asked), ...summaries(await events.read()));
+    expect(streamed).toEqual(['start ', '<a>', '<b>', '</b>', '<c>', '</c>']);
+    expect([summaries(await next), summaries(await batch)]).toEqual([['</a>'], ['<!--d-->']]);
+  });
+
+  it.each<[string, (events: ReadableStream<XMLEvent>, last: string) => Promise<unknown>]>([
+    [
+      'by a loop',
+      async (events, last) => {
+        for await (const event of events) if (summary(event) === last) return;
+      },
+    ],
+    [
+      'by a cancelled reader',
+      async (events, last) => {
+        const reader = events.getReader();
+        let step = await reader.read();
+        while (summaries(step)[0] !== last) step = await reader.read();
+        await reader.cancel();
+      },
+    ],
+  ])('drops no more than the rest of its batch from a stream left early %s', async (_, leave) => {
+    const rest = ['<d>', '</d>', '<e>', '</e>', '</a>', 'end'];
+    for (const last of ['</b>', '</c>']) {
+      const reader = factory.createAsyncEventReader(chunked('<a><b/><c/><d/><e/></a>', 11));
+      await leave(reader.stream(), last);
+      expect(await callNext(reader, rest.length)).toEqual(rest);
+    }
+  });
+
+  it('reads nothing for a stream until it is asked for an event', async () => {
+    const reader = factory.createAsyncEventReader('<a/>');
+    const events = reader.stream();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await callNext(reader, 1)).toEqual(['start ']);
+    const streamed = await Array.fromAsync(events);
+    expect(streamed.map((event) => summary(event))).toEqual(['<a>', '</a>', 'end']);
+  });
+
+  /** Asks a stream for an event there is no input for yet, then cancels it. */
+  const cancelPendingRead = async (stream: ReadableStream<XMLEvent>): Promise<void> => {
+    const events = stream.getReader();
+    const waiting = events.read();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await events.cancel();
+    expect(await waiting).toEqual({ done: true, value: undefined });
+  };
+
+  it('gives the events a cancelled stream was awaiting to the next reads, before an error', async () => {
+    const { promise: chunk, resolve } = Promise.withResolvers<Uint8Array>();
+    const source = async function* () {
+      yield await chunk;
+      throw new Error('The source broke');
+    };
+    const reader = factory.createAsyncEventReader(source());
+    await cancelPendingRead(reader.stream());
+    resolve(new TextEncoder().encode('<a><b/>'));
+    expect(await callNext(reader, 5)).toEqual(['start ', '<a>', '<b>', '</b>', 'The source broke']);
+  });
+
+  it('gives the error a cancelled stream was awaiting to the next read', async () => {
+    const { promise: broken, reject } = Promise.withResolvers<never>();
+    const source = async function* () {
+      yield await broken;
+    };
+    const reader = factory.createAsyncEventReader(source());
+    await cancelPendingRead(reader.stream());
+    reject(new Error('The source broke'));
+    expect(await callNext(reader, 1)).toEqual(['The source broke']);
+  });
+
+  it.each([0, 1, 2, 3, 4, 5, 6])(
+    'gives an error to a stream or to the next read when cancelled %i ticks later',
+    async (ticks) => {
+      const refuse = (event: XMLEvent) => {
+        if (event.type === EventType.COMMENT) throw new Error('The filter failed');
+        return true;
+      };
+      const reader = factory.createAsyncEventReader('<a><!--c--><b/></a>').addFilter(refuse);
+      const events = reader.stream().getReader();
+      await events.read();
+      await events.read();
+      const failing = events.read().then(() => 'done', String);
+      for (let i = 0; i < ticks; i++) await Promise.resolve();
+      await events.cancel().catch(() => undefined);
+      const after = await reader.next().then((step) => summaries(step), String);
+      const failed = 'Error: The filter failed';
+      expect([
+        ['done', failed],
+        [failed, ['<b>']],
+      ]).toContainEqual([await failing, after]);
+    }
+  );
+
+  /** The ways to read, each giving the first events it reads. */
+  const READ_METHODS: [string, (reader: AsyncEventReader) => Promise<string[]>][] = [
+    ['next', async (reader) => summaries(await reader.next())],
+    ['a batch', async (reader) => summaries(await reader.batches().next())],
+    ['a stream', async (reader) => summaries(await reader.stream().getReader().read())],
+  ];
+
+  /** Consumes the first `count` events of a reader's next batch, then throws, which leaves the others to be read. */
+  const consumeThenThrow = async (reader: AsyncEventReader, count: number): Promise<string[]> => {
+    const consumed: string[] = [];
+    const consuming = reader[CONSUME_BATCH]((event) => {
+      consumed.push(summary(event));
+      if (consumed.length === count) throw new Error('The handler stopped');
+    });
+    await expect(consuming).rejects.toThrow('The handler stopped');
+    return consumed;
+  };
+
+  it('reads the events left of a batch before any others, whichever way it reads', async () => {
+    const reader = factory.createAsyncEventReader(chunked('<a><b/><c/><d/></a>', 7));
+    expect(await consumeThenThrow(reader, 1)).toEqual(['start ']);
+    expect(await callNext(reader, 1)).toEqual(['<a>']);
+    expect(await consumeThenThrow(reader, 1)).toEqual(['<b>']);
+    expect(summaries(await reader.batches().next())).toEqual(['</b>']);
+    expect(await callNext(reader, 7)).toEqual(['<c>', '</c>', '<d>', '</d>', '</a>', 'end', 'done']);
+  });
+
+  it('gives the events left of a batch to the reads already pending, without requesting input', async () => {
+    const reader = factory.createAsyncEventReader();
+    const reads = [
+      consumeThenThrow(reader, 1),
+      callNext(reader, 1),
+      consumeThenThrow(reader, 1),
+      reader.batches().next().then(summaries),
+    ];
+    reader.feed(utf8('<a><b/><c>'));
+    expect(await Promise.all(reads)).toEqual([['start '], ['<a>'], ['<b>'], ['</b>', '<c>']]);
+  });
+
+  it('applies a filter added meanwhile to the events left of a batch, but for the end of the document', async () => {
+    const reader = factory.createAsyncEventReader('<a><b/><c/></a>');
+    expect(await consumeThenThrow(reader, 3)).toEqual(['start ', '<a>', '<b>']);
+    reader.addFilter((event) => event.type === EventType.START_ELEMENT);
+    expect(await callNext(reader, 3)).toEqual(['<c>', 'end', 'done']);
+  });
+
+  it('shows a filter the events left of a batch once each, in the order of the document', async () => {
+    const reader = factory.createAsyncEventReader('<a><b/><!--c--><d/></a>');
+    const seen: string[][] = [[], []];
+    /** Adds a filter that accepts every event and notes what it sees. */
+    const watch = (list: string[]) => reader.addFilter((event) => list.push(summary(event)) > 0);
+    watch(seen[0] as string[]);
+    expect(await consumeThenThrow(reader, 2)).toEqual(['start ', '<a>']);
+    watch(seen[1] as string[]);
+    const rest = ['<b>', '</b>', '<!--c-->', '<d>', '</d>', '</a>'];
+    expect(await callNext(reader, rest.length + 1)).toEqual([...rest, 'end']);
+    expect(seen).toEqual([['start ', '<a>', ...rest], rest]);
+  });
+
+  it('applies a filter the handler adds to the events after the current one', async () => {
+    const reader = factory.createAsyncEventReader('<a><!--b--><c/><!--d--></a>');
+    const consumed: string[] = [];
+    await reader[CONSUME_BATCH]((event) => {
+      consumed.push(summary(event));
+      if (event.type === EventType.COMMENT) reader.addFilter(({ type }) => type !== EventType.COMMENT);
+    });
+    expect(consumed).toEqual(['start ', '<a>', '<!--b-->', '<c>', '</c>', '</a>', 'end']);
+  });
+
+  it('applies a filter added after a batch is loaded to every event of it', async () => {
+    const reader = factory.createAsyncEventReader('<a><!--b--></a>');
+    const consuming = consumeThenThrow(reader, 3);
+    reader.addFilter((event) => event.type !== EventType.COMMENT);
+    expect(await consuming).toEqual(['start ', '<a>', '</a>']);
+    expect(await callNext(reader, 2)).toEqual(['end', 'done']);
+  });
+
+  /** Refuses end tags, and fails on comments. */
+  const failOnComments = ({ type }: XMLEvent): boolean => {
+    if (type === EventType.COMMENT) throw new Error('The filter failed');
+    return type !== EventType.END_ELEMENT;
+  };
+
+  it('rejects the read that reaches an event left of a batch when a filter throws at it', async () => {
+    const text = '<a><b/><!--1--><c/><!--2--><d/></a>';
+    const createPartlyReadReader = async (source: string): Promise<AsyncEventReader> => {
+      const reader = factory.createAsyncEventReader(source);
+      await consumeThenThrow(reader, 2);
+      return reader.addFilter(failOnComments);
+    };
+    const failure = 'The filter failed';
+    expect(await callNext(await createPartlyReadReader(text), 7)).toEqual([
+      '<b>',
+      failure,
+      '<c>',
+      failure,
+      '<d>',
+      'end',
+      'done',
+    ]);
+
+    const batched = await createPartlyReadReader(text);
+    const seen: string[] = [];
+    while (seen.at(-1) !== 'end') {
+      const batch = batched.batches().next();
+      seen.push(...(await batch.then(summaries, (error: Error) => [error.message])));
+    }
+    expect(seen).toEqual(['<b>', failure, '<c>', failure, '<d>', 'end']);
+
+    const dispatched = await createPartlyReadReader(text);
+    const consumed: string[] = [];
+    const consuming = () =>
+      dispatched[CONSUME_BATCH]((event) => consumed.push(summary(event))).catch(({ message }) =>
+        consumed.push(message)
+      );
+    while (consumed.at(-1) !== 'end') await consuming();
+    expect(consumed).toEqual(seen);
+  });
+
+  it('streams the events left of a batch that a later filter accepts, then ends', async () => {
+    const reader = factory.createAsyncEventReader('<a><!--1--><b/><!--2--></a>');
+    await consumeThenThrow(reader, 2);
+    const stream = reader.addFilter(({ type }) => type !== EventType.COMMENT).stream();
+    const streamed = await Array.fromAsync(stream, (event) => summary(event));
+    expect(streamed).toEqual(['<b>', '</b>', '</a>', 'end']);
+  });
+
+  it('asks a filter about an event left of a batch only when that is read', async () => {
+    const reader = factory.createAsyncEventReader('<a><!--1--><b/><!--2--></a>');
+    await consumeThenThrow(reader, 2);
+    let isWanted = true;
+    reader.addFilter((event) => isWanted || event.type !== EventType.COMMENT);
+    expect(await callNext(reader, 1)).toEqual(['<!--1-->']);
+    isWanted = false;
+    expect(await callNext(reader, 4)).toEqual(['<b>', '</b>', '</a>', 'end']);
+  });
+
+  it.each(READ_METHODS)('awaits input in %s when a filter rejects every event left of a batch', async (_what, read) => {
+    const reader = factory.createAsyncEventReader();
+    reader.feed(utf8('<a><b>'));
+    await consumeThenThrow(reader, 2);
+    reader.addFilter((event) => event.type !== EventType.START_ELEMENT);
+    const reading = read(reader);
+    expect(await withTimeout(reading)).toBeUndefined();
+    reader.feed(utf8('</b>'));
+    expect(await reading).toEqual(['</b>']);
+  });
+
+  it('gives an error, or the end of the document, after the events left of a batch before it', async () => {
+    const failing = factory.createAsyncEventReader(chunked('<a><b></a>', 10));
+    expect(await consumeThenThrow(failing, 1)).toEqual(['start ']);
+    expect(await callNext(failing, 3)).toEqual(['<a>', '<b>', expect.stringContaining('WF_END_TAG_MISMATCH')]);
+    const ending = factory.createAsyncEventReader('<a/>');
+    expect(await consumeThenThrow(ending, 2)).toEqual(['start ', '<a>']);
+    const streamed = await Array.fromAsync(ending.stream());
+    expect(streamed.map((event) => summary(event))).toEqual(['</a>', 'end']);
+    expect(await callNext(ending, 1)).toEqual(['done']);
+  });
+
   it('yields each chunk’s events together in batches, and no empty batch', async () => {
     const batches: number[] = [];
     for await (const batch of factory.createAsyncEventReader(chunked('<a><b/><c/></a>', 4)).batches())
@@ -395,7 +760,7 @@ describe('the async event reader, further', () => {
     expect(await read(reader().stream())).toEqual(expected);
   });
 
-  it('gives no error to a consumer that stops at the last event before a fatal error, but in a stream', async () => {
+  it('gives no error to a consumer that stops at the last event before a fatal error', async () => {
     const bad = '<a><b></a>';
     /** The events read from `events` up to `<b>`, where the consumer stops. */
     const readToB = async (events: AsyncIterable<XMLEvent | XMLEvent[]>): Promise<string[]> => {
@@ -411,8 +776,7 @@ describe('the async event reader, further', () => {
     const expected = ['start ', '<a>', '<b>'];
     expect(await readToB(reader())).toEqual(expected);
     expect(await readToB(reader().batches())).toEqual(expected);
-    // A stream reads ahead to refill its queue, so it has met the error by the time the consumer stops.
-    await expect(readToB(reader().stream())).rejects.toThrow(expect.objectContaining({ code: 'WF_END_TAG_MISMATCH' }));
+    expect(await readToB(reader().stream())).toEqual(expected);
   });
 
   it('rejects with the reader’s error, per event, per batch and in streams', async () => {
@@ -439,6 +803,16 @@ describe('the async event reader, further', () => {
     cursor.feed(new TextEncoder().encode('t</a>'));
     cursor.endOfInput();
     expect(await events).toEqual(['start ', '<a>', '"t"', '</a>', 'end']);
+  });
+
+  it('reads on from a cursor that has read part of the document, naming the elements then open at their ends', async () => {
+    const cursor = factory.createAsyncStreamReader();
+    cursor.feed(new TextEncoder().encode('<a><b>'));
+    while (cursor.next() !== EventType.NEED_INPUT);
+    const reader = factory.createAsyncEventReader(cursor);
+    cursor.feed(new TextEncoder().encode('t</b></a>'));
+    cursor.endOfInput();
+    expect(await Array.fromAsync(reader, (event) => summary(event))).toEqual(['"t"', '</b>', '</a>', 'end']);
   });
 
   it('is fed itself when created without a source, per event, per batch and in streams', async () => {
@@ -526,6 +900,69 @@ describe('the async event reader, further', () => {
     const seen = [...(first.value ?? []), value as XMLEvent, ...(second?.value ?? [])].map((event) => summary(event));
     expect(seen).toEqual(['start ', '<r>', '<a>', '</a>', '<b>', '</b>', '<c>', '</c>', '<d>']);
   });
+
+  it('gives the events already fed in the next batch, after the cursor is moved on from NEED_INPUT', async () => {
+    const cursor = factory.createAsyncStreamReader();
+    const reader = factory.createAsyncEventReader(cursor);
+    const feed = (text: string) => cursor.feed(utf8(text));
+    feed('<r><a>');
+    await reader.batches().next();
+    feed('</a><b/><c>');
+    cursor.next();
+    const batch = await withTimeout(reader.batches().next());
+    expect(summaries(batch ?? {})).toEqual(['<b>', '</b>', '<c>']);
+  });
+
+  it.each(READ_METHODS)(
+    'gives %s the events of a chunk already awaited, without awaiting another',
+    async (_what, read) => {
+      const cursor = factory.createAsyncStreamReader(stalledStreamOf('<a>', '<b/>'));
+      const reader = factory.createAsyncEventReader(cursor);
+      expect(summaries(await reader.batches().next())).toEqual(['start ', '<a>']);
+      await cursor.fill();
+      const events = await withTimeout(read(reader));
+      expect(events?.[0]).toBe('<b>');
+    }
+  );
+
+  /** Gives each start tag only after `fill()`, as when something has to be looked up for it. */
+  class LookupDelegate extends StreamReaderDelegate {
+    #state: 'reading' | 'waiting' | 'found' = 'reading';
+
+    override next(): EventType {
+      if (this.#state === 'waiting') throw new Error('Read on before fill()');
+      const type = this.#state === 'found' ? this.eventType() : super.next();
+      const isNewTag = this.#state === 'reading' && type === EventType.START_ELEMENT;
+      this.#state = isNewTag ? 'waiting' : 'reading';
+      return isNewTag ? EventType.NEED_INPUT : type;
+    }
+
+    override async fill(): Promise<void> {
+      if (this.#state === 'waiting') this.#state = 'found';
+      else await super.fill();
+    }
+  }
+
+  it('awaits a delegate’s own fill(), though the cursor has its input', async () => {
+    const reader = () =>
+      factory.createAsyncEventReader(new LookupDelegate(factory.createAsyncStreamReader('<a><b/>t</a>')));
+    const batches = await Array.fromAsync(reader().batches(), (batch) => batch.map((event) => summary(event)));
+    expect(batches).toEqual([['start '], ['<a>'], ['<b>', '</b>', '"t"', '</a>', 'end']]);
+    const events = ['start ', '<a>', '<b>', '</b>', '"t"', '</a>', 'end'];
+    expect(await Array.fromAsync(reader(), (event) => summary(event))).toEqual(events);
+    expect(await Array.fromAsync(reader().stream(), (event) => summary(event))).toEqual(events);
+  });
+
+  it.each(READ_METHODS)(
+    'gives %s the event after a delegate’s own fill(), once the caller has awaited that',
+    async (_what, read) => {
+      const delegate = new LookupDelegate(factory.createAsyncStreamReader(stalledStreamOf('<a>')));
+      const reader = factory.createAsyncEventReader(delegate);
+      expect(summaries(await reader.batches().next())).toEqual(['start ']);
+      await delegate.fill();
+      expect(await withTimeout(read(reader))).toEqual(['<a>']);
+    }
+  );
 
   it('can be fed only when created without a source', () => {
     const reader = factory.createAsyncEventReader(factory.createStreamReader('<a/>'));

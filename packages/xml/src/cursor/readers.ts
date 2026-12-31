@@ -2,6 +2,7 @@ import type { EventType } from './event-type.ts';
 import type {
   DOCUMENT_LENGTH,
   DTD_COMPLETE,
+  ELEMENT_DEPTH,
   ELEMENT_SERIAL,
   EVENT_OFFSET,
   HAS_FILTERS,
@@ -23,6 +24,7 @@ type AsyncMembers =
 type InternalGetters =
   | typeof DOCUMENT_LENGTH
   | typeof DTD_COMPLETE
+  | typeof ELEMENT_DEPTH
   | typeof ELEMENT_SERIAL
   | typeof EVENT_OFFSET
   | typeof HAS_FILTERS

@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { streamOf, utf8 } from '@exemplarjs/test-support';
 import { EventDispatcher, type EventHandler } from '@/events/event-dispatch';
-import { EventType, XMLEventFactory, XMLInputFactory, type XMLEvent } from '@/index';
+import { AsyncEventReader, EventType, XMLEventFactory, XMLInputFactory, type XMLEvent } from '@/index';
 import type { SAXLocator } from '@/util/structure-check';
 
 const eventFactory = new XMLEventFactory();
+
+/** An async event reader whose batches leave comments out. */
+class WithoutComments extends AsyncEventReader {
+  override async *batches(): AsyncGenerator<XMLEvent[], void, undefined> {
+    for await (const batch of super.batches()) yield batch.filter((event) => event.type !== EventType.COMMENT);
+  }
+}
 
 /** A handler that records each call, with the locator's line for start tags. */
 function recorder(): { handler: EventHandler; calls: string[] } {
@@ -144,6 +152,52 @@ describe('EventDispatcher', () => {
     };
     new EventDispatcher(handler).dispatchAll([]);
     expect(where).toEqual([0, 0, undefined, '1.0']);
+  });
+
+  it('leaves an async event reader after the event the handler threw at', async () => {
+    const reader = new XMLInputFactory().createAsyncEventReader(new TextEncoder().encode('<a><b/>text</a>'));
+    const handler: EventHandler = {
+      endElement: () => {
+        throw new Error('The handler stopped');
+      },
+    };
+    await expect(new EventDispatcher(handler).dispatchAllAsync(reader)).rejects.toThrow('The handler stopped');
+    const rest = await Array.fromAsync(reader);
+    expect(rest.map((event) => event.type)).toEqual([
+      EventType.CHARACTERS,
+      EventType.END_ELEMENT,
+      EventType.END_DOCUMENT,
+    ]);
+  });
+
+  it('passes on the batches an async event reader’s subclass gives in place of its own', async () => {
+    const { handler, calls } = recorder();
+    const reader = new WithoutComments(new XMLInputFactory().createAsyncStreamReader('<a><!--c-->x</a>'));
+    await new EventDispatcher(handler).dispatchAllAsync(reader);
+    expect(calls.map((call) => call.slice(0, call.indexOf('(')))).toEqual([
+      'startDocument',
+      'startElement',
+      'characters',
+      'endElement',
+      'endDocument',
+    ]);
+  });
+
+  it('skips the rest of a subclass’s batch when the handler throws', async () => {
+    const source = streamOf(utf8('<a><!--c--><b/>x</a>'), '<a><!--c--><b/>'.length);
+    const reader = new WithoutComments(new XMLInputFactory().createAsyncStreamReader(source));
+    const handler: EventHandler = {
+      startElement: () => {
+        throw new Error('The handler stopped');
+      },
+    };
+    await expect(new EventDispatcher(handler).dispatchAllAsync(reader)).rejects.toThrow('The handler stopped');
+    const rest = await Array.fromAsync(reader);
+    expect(rest.map((event) => event.type)).toEqual([
+      EventType.CHARACTERS,
+      EventType.END_ELEMENT,
+      EventType.END_DOCUMENT,
+    ]);
   });
 
   it('passes events on as they arrive, from an async event reader in batches or from any async iterable', async () => {

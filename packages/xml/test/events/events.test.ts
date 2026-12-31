@@ -243,6 +243,51 @@ describe('EventBuilder', () => {
     expect(eventTagsOf(overDelegate())).toEqual(tagsOf(overDelegate()));
   });
 
+  it.each([
+    ['a start tag', EventType.START_ELEMENT],
+    ['text', EventType.CHARACTERS],
+    ['an end tag', EventType.END_ELEMENT],
+  ])('gives end tags their names and namespaces from a cursor already at %s inside the root', (_what, type) => {
+    const factory = new XMLInputFactory();
+    const cursor = factory.createStreamReader('<a xmlns="u"><p:b xmlns:p="v">t</p:b><c/></a>');
+    cursor.nextTag();
+    while (cursor.next() !== type);
+    const endTags = [...factory.createEventReader(cursor)].filter((event) => event.type === EventType.END_ELEMENT);
+    expect(endTags.map(({ name, namespaces }) => [name.toString(), name.namespaceURI, namespaces])).toEqual([
+      ['p:b', 'v', [{ prefix: 'p', namespaceURI: 'v' }]],
+      ['c', 'u', []],
+      ['a', 'u', [{ prefix: '', namespaceURI: 'u' }]],
+    ]);
+  });
+
+  it.each<[string, (cursor: StreamReader) => void, string[]]>([
+    ['past an element', (cursor) => cursor.skipElement(), ['d u ', 'b u p=w', 'a u =u']],
+    [
+      'to the start tag of the next element, of the same name',
+      (cursor) => {
+        cursor.skipElement();
+        cursor.next();
+      },
+      ['d u ', 'b u p=w', 'a u =u'],
+    ],
+    ['to a child’s start tag', (cursor) => cursor.next(), ['c v ', 'b v =v', 'd u ', 'b u p=w', 'a u =u']],
+  ])(
+    'gives end tags their own names and namespaces when the cursor is moved %s between events',
+    (_what, move, expected) => {
+      const factory = new XMLInputFactory();
+      const cursor = factory.createStreamReader('<a xmlns="u"><b xmlns="v"><c/></b><b xmlns:p="w"><d/></b></a>');
+      const events = factory.createEventReader(cursor);
+      for (let depth = 0; depth < 2;) if (events.nextEvent().type === EventType.START_ELEMENT) depth++;
+      move(cursor);
+      const endTags = [...events].filter((event) => event.type === EventType.END_ELEMENT);
+      const written = endTags.map(({ name, namespaces }) => {
+        const declared = namespaces.map(({ prefix, namespaceURI }) => `${prefix}=${namespaceURI}`);
+        return `${name.toString()} ${name.namespaceURI} ${declared.join(',')}`;
+      });
+      expect(written).toEqual(expected);
+    }
+  );
+
   it('builds an event for the cursor’s current event', () => {
     const reader = new XMLInputFactory().createStreamReader('<a x="1"/>');
     const builder = new EventBuilder();

@@ -1,6 +1,7 @@
 import { cursor } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { utf8 } from '@exemplarjs/test-support';
+import { ELEMENT_DEPTH } from '@/cursor/internal';
 import { EventType, XMLInputFactory } from '@/index';
 import {
   ANCESTOR_XML_ATTRIBUTES,
@@ -22,6 +23,13 @@ describe('the internal hooks for consumers of a reader', () => {
     for (let type = reader.next(); type !== EventType.END_DOCUMENT; type = reader.next())
       tags.push(`${type === EventType.END_ELEMENT ? '/' : ''}${reader.name()}${reader[ELEMENT_SERIAL]}`);
     expect(tags).toEqual(['a1', 'b2', 'c3', '/c3', '/b2', 'b4', '/b4', '/a1']);
+  });
+
+  it('give the depth of each element, the same at its start and end tags', () => {
+    const reader = cursor('<a><b><c/></b><b/></a>');
+    const depths: number[] = [];
+    while (reader.next() !== EventType.END_DOCUMENT) depths.push(reader[ELEMENT_DEPTH]);
+    expect(depths).toEqual([0, 1, 2, 2, 1, 1, 1, 0]);
   });
 
   it('give the length of a document given whole, up to its root’s start tag', () => {

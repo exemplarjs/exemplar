@@ -27,6 +27,8 @@ export const DTD_COMPLETE: unique symbol = Symbol('dtdComplete');
 export const INCLUDED_DECLARATIONS: unique symbol = Symbol('includedDeclarations');
 /** The number of the current tag's element, unique within the cursor; undefined when another cursor read the tag. */
 export const ELEMENT_SERIAL: unique symbol = Symbol('elementSerial');
+/** The depth of the current tag's element, 0 for the root; it says nothing of a tag another cursor read. */
+export const ELEMENT_DEPTH: unique symbol = Symbol('elementDepth');
 /** How long the document is, in characters or bytes, up to its root's start tag; undefined after that, or when it was not given whole. */
 export const DOCUMENT_LENGTH: unique symbol = Symbol('documentLength');
 /** The options the cursor reads with, which consumers given a reader check. */
