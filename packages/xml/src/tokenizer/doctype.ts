@@ -1,5 +1,7 @@
 import { ErrorCode } from '@/errors/codes';
 import { Char, isPubidText, isQuote } from '@/util/chars';
+import { normalizeLineEnds } from '@/util/normalize';
+import { normalizePublicId } from '@/util/whitespace';
 import * as Needle from './needles.ts';
 import { MORE, scanError } from './scanner.ts';
 import {
@@ -44,7 +46,7 @@ const EXTERNAL_ID_KEYWORDS = ['SYSTEM', 'PUBLIC'];
  * from the start of the DOCTYPE.
  */
 export class DoctypeScanner {
-  /** The public identifier, from `PUBLIC "…"`; undefined when there is none. */
+  /** The public identifier, from `PUBLIC "…"`, its whitespace normalized; undefined when there is none. */
   publicId: string | undefined;
   /** The system identifier, the external subset's URI; undefined when there is none. */
   systemId: string | undefined;
@@ -52,7 +54,7 @@ export class DoctypeScanner {
   subsetStart = -1;
   /** Where the internal subset's text ends in the buffer, at `]`; -1 when there is none. */
   subsetEnd = -1;
-  /** The text of the literal `#scanLiteral` read last. */
+  /** The text of the literal `#scanLiteral` read last, its line ends normalized. */
   #lastLiteral = '';
 
   /**
@@ -108,7 +110,7 @@ export class DoctypeScanner {
     let pos = this.#scanLiteral(tokenizer, keywordEnd);
     if (pos === MORE) return MORE;
     if (keyword === 'PUBLIC') {
-      this.publicId = this.#lastLiteral;
+      this.publicId = normalizePublicId(this.#lastLiteral);
       if (!isPubidText(this.#lastLiteral)) {
         throw scanError(
           ErrorCode.WF_DOCTYPE,
@@ -143,7 +145,7 @@ export class DoctypeScanner {
     const closingQuote = text.indexOf(String.fromCharCode(quote), openingQuote + 1);
     if (closingQuote === -1) return requireMore(tokenizer, openingQuote, 'Unterminated literal');
     tokenizer.checkCharacters(openingQuote + 1, closingQuote);
-    this.#lastLiteral = text.slice(openingQuote + 1, closingQuote);
+    this.#lastLiteral = normalizeLineEnds(text.slice(openingQuote + 1, closingQuote), tokenizer.version11);
     return closingQuote + 1;
   }
 }

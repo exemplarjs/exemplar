@@ -60,7 +60,18 @@ describe('the JSON parser', () => {
     expect(failure('{} x')).toBe('FOJS0001');
   });
 
-  it('says where the text goes wrong', () => {
-    expect(() => parseJson('[1, x]', raw)).toThrow('Expected a JSON value at offset 4 of the JSON text');
+  it('ignores one byte order mark at the start, and keeps one in a string (F&O §17.5.1, §17.5.3)', () => {
+    expect(parseJson('\uFEFF 1', raw)).toEqual({ kind: 'number', text: '1' });
+    expect(parseJson('\uFEFF"\uFEFFa"', raw)).toEqual({ kind: 'string', text: '\uFEFFa' });
+    expect(parseJson('"\uFEFF"', raw)).toEqual({ kind: 'string', text: '\uFEFF' });
+    for (const text of ['\uFEFF', '\uFEFF\uFEFF1', ' \uFEFF1', '1\uFEFF', '[\uFEFF1]', '{"a"\uFEFF:1}']) {
+      expect(failure(text), JSON.stringify(text)).toBe('FOJS0001');
+    }
+  });
+
+  it('says where the text goes wrong, counting from after a byte order mark', () => {
+    for (const text of ['[1, x]', '\uFEFF[1, x]']) {
+      expect(() => parseJson(text, raw)).toThrow('Expected a JSON value at offset 4 of the JSON text');
+    }
   });
 });

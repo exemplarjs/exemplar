@@ -117,6 +117,7 @@ describe('spotting a declaration', () => {
     for (const text of ['<?xml version="1.0"?>', '<?xml\tversion', '<?xml\n', '<?xml\r', '<?xml?>']) {
       expect(startsWithDeclaration(text)).toBe(true);
     }
+    for (const lineEnd of ['\u0085', '\u2028']) expect(startsWithDeclaration(`<?xml${lineEnd}`)).toBe(true);
     for (const text of ['<?xml-stylesheet?>', '<?xmlns?>', '<?XML ?>', ' <?xml ?>', '<?xml']) {
       expect(startsWithDeclaration(text)).toBe(false);
     }
@@ -181,6 +182,10 @@ describe('the XML declaration in documents', () => {
   it('rejects NEL and LS in the declaration of an XML 1.1 document (§2.11)', () => {
     expect(errorOf('<?xml version="1.1"\u0085?><a/>').code).toBe('WF_LINE_END_IN_DECLARATION');
     expect(errorOf('<?xml version="1.1"\u2028?><a/>').code).toBe('WF_LINE_END_IN_DECLARATION');
+    for (const lineEnd of ['\u0085', '\u2028']) {
+      const problem = { code: 'WF_LINE_END_IN_DECLARATION', line: 1, column: 6 };
+      expect(errorOf(`<?xml${lineEnd}version="1.1"?><a/>`)).toMatchObject(problem);
+    }
   });
 
   it('rejects an XML declaration that is not at the very start', () => {

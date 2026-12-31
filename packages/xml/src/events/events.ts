@@ -131,7 +131,7 @@ export interface ProcessingInstructionEvent extends EventBase {
 /** The DOCTYPE, with the declarations its DTD made. */
 export interface DTDEvent extends EventBase {
   readonly type: typeof EventType.DTD;
-  /** The DOCTYPE as written. */
+  /** The DOCTYPE as written, but for its line ends, which are normalized. */
   readonly text: string;
   /** The DOCTYPE's name and identifiers, and the entities and notations its DTD declared. */
   readonly doctype: Doctype;

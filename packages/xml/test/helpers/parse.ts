@@ -3,6 +3,8 @@ import {
   type AsyncStreamReader,
   EventType,
   type InputOptions,
+  type ResolvedSource,
+  type ResolveRequest,
   type Source,
   type StreamReader,
   XMLError,
@@ -21,6 +23,20 @@ export function cursor(source: Source, options: InputOptions = {}): Cursor {
 /** Creates a reader over a source with the given options. */
 export function reader(source: Source, options: InputOptions = {}): StreamReader {
   return new XMLInputFactory(options).createStreamReader(source);
+}
+
+/** A resolver that records each request and answers with what `answer` gives. */
+export function recording(answer: (request: ResolveRequest) => unknown = () => undefined) {
+  const requests: ResolveRequest[] = [];
+  return {
+    requests,
+    resolver: {
+      resolveEntity: (request: ResolveRequest) => {
+        requests.push(request);
+        return answer(request) as ResolvedSource | undefined;
+      },
+    },
+  };
 }
 
 /** Returns a document's canonical form, or throws the XMLError it raises. */

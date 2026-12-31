@@ -255,7 +255,7 @@ describe('the DOCTYPE (§2.8)', () => {
     const pubid = "-'()+,./:=?;!*#@$_% \r\nAZaz09";
     const r = reader(`<!DOCTYPE a PUBLIC "${pubid}" "a.dtd"><a/>`);
     r.next();
-    expect(r.doctype().publicId).toBe(pubid);
+    expect(r.doctype().publicId).toBe(pubid.replace(' \r\n', ' '));
   });
 
   it('rejects a public identifier with a character PubidChar does not allow (§2.3 [13])', () => {

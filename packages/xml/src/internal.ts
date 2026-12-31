@@ -35,11 +35,17 @@ export { EventDispatcher, reportEntity } from './events/event-dispatch.ts';
 export { hasElementContent } from './cursor/core/element-content.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';
-export { DecodeError, UNDEFINED_CHARACTER, UTF16_UNIT_BYTES, withCarry } from './input/encodings/decoders.ts';
+export {
+  DecodeError,
+  fatalDecoder,
+  UNDEFINED_CHARACTER,
+  UTF16_UNIT_BYTES,
+  withCarry,
+} from './input/encodings/decoders.ts';
 export { SINGLE_BYTE_TABLES } from './input/encodings/tables.ts';
 export { handleCatalogMiss } from './entities/external.ts';
-export { type DecoderRegistry, canonicalEncoding } from './input/encodings/decoder-registry.ts';
-export { detectEncoding } from './input/encodings/detect.ts';
+export { canonicalEncoding, DecoderRegistry } from './input/encodings/decoder-registry.ts';
+export { decoderNameForText, detectEncoding } from './input/encodings/detect.ts';
 export {
   type AsyncInputSource,
   type ByteStream,
@@ -52,15 +58,7 @@ export { accessAllows, accessRefusedError, orElse, resolverMissingError } from '
 export type { LineSegment } from './tokenizer/lines.ts';
 
 // The shared helpers in src/util.
-export {
-  BYTE_BITS,
-  BYTE_MASK,
-  BYTE_ORDER_MARK,
-  BYTE_VALUES,
-  HEX_DIGITS_PER_BYTE,
-  NO_BYTES,
-  startsWithBytes,
-} from './util/bytes.ts';
+export { BYTE_BITS, BYTE_MASK, BYTE_VALUES, HEX_DIGITS_PER_BYTE, NO_BYTES, startsWithBytes } from './util/bytes.ts';
 export { ErrorFactory } from './util/errors.ts';
 export {
   CODE_UNIT_HEX_DIGITS,
@@ -80,7 +78,7 @@ export { ignoreRejection } from './util/promises.ts';
 export { GROWTH_FACTOR, grown, lastIndexAtOrBefore } from './util/arrays.ts';
 export { LruCache } from './util/lru-cache.ts';
 export { computeIfAbsent } from './util/maps.ts';
-export { copyString, copyStringsInGroups } from './util/strings.ts';
+export { copyString, copyStringsInGroups, withoutByteOrderMark } from './util/strings.ts';
 export { NAME_SLOTS, NameCache, slotOf } from './util/names/name-cache.ts';
 export { NameCheck } from './util/names/name-check.ts';
 export { startsWithDeclaration } from './tokenizer/declaration.ts';

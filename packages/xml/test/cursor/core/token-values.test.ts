@@ -22,3 +22,21 @@ describe('tokenText', () => {
     expect(texts('<a>&lt;\r\r\n</a><!-- &amp;\r -->')).toEqual(['<\n\n', ' &amp;\n ']);
   });
 });
+
+describe('the DOCTYPE', () => {
+  it.each([
+    ['CR LF', '1.0', '\r\n'],
+    ['CR', '1.0', '\r'],
+    ['NEL', '1.1', '\u0085'],
+    ['LS', '1.1', '\u2028'],
+    ['CR NEL', '1.1', '\r\u0085'],
+  ])('has %s in XML %s turned into LF, in its text and its internal subset (§2.11)', (_name, version, lineEnd) => {
+    const doctype = "<!DOCTYPE a [~<!ENTITY~e 'v'>~]>";
+    const reader = new XMLInputFactory().createStreamReader(
+      `<?xml version="${version}"?>${doctype.replaceAll('~', lineEnd)}<a/>`
+    );
+    expect(reader.next()).toBe(EventType.DTD);
+    expect(reader.text()).toBe(doctype.replaceAll('~', '\n'));
+    expect(reader.doctype().internalSubset).toBe("\n<!ENTITY\ne 'v'>\n");
+  });
+});

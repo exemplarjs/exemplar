@@ -58,6 +58,10 @@ describe('json-to-xml', () => {
     expect(strings(`empty(base-uri(json-to-xml('1')))`)).toEqual(['true']);
   });
 
+  it('ignores a byte order mark at the start (F&O §17.5.3)', () => {
+    expect(xml(`json-to-xml('\uFEFF["a"]')`)).toBe('<array><string>a</string></array>');
+  });
+
   it('raises FOJS0001 for text that is not JSON', () => {
     expect(errorCode(`json-to-xml('[1,]')`)).toBe('FOJS0001');
   });

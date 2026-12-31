@@ -49,11 +49,11 @@ const TEXT_NORMALIZATION_FLAGS = ScanFlag.CR | ScanFlag.NEL_OR_LS | ScanFlag.REF
 export interface Doctype {
   /** The DOCTYPE's name, which should match the root element's. */
   readonly name: string;
-  /** The public identifier of the external subset, if the DOCTYPE names one. */
+  /** The public identifier of the external subset, its whitespace normalized, if the DOCTYPE names one. */
   readonly publicId?: string;
-  /** The system identifier of the external subset, as written, if the DOCTYPE names one. */
+  /** The system identifier of the external subset, not resolved, its line ends normalized, if the DOCTYPE names one. */
   readonly systemId?: string;
-  /** The internal subset as written, between the brackets, if there is one. */
+  /** The internal subset, the text between the brackets with its line ends normalized, if there is one. */
   readonly internalSubset?: string;
   /** The general entities declared, in the order they were read. */
   readonly entities: readonly EntityDeclaration[];

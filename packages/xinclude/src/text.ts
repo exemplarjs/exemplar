@@ -1,12 +1,13 @@
 import type { ResolvedSource } from '@exemplarjs/xml';
 import {
-  BYTE_ORDER_MARK,
   canonicalEncoding,
+  decoderNameForText,
   type DecoderRegistry,
   detectEncoding,
   ErrorFactory,
   containsNonChar,
   startsWithBytes,
+  withoutByteOrderMark,
 } from '@exemplarjs/xml/internal';
 
 /** Why a text inclusion failed: a resource error, which a fallback may replace, or a fatal one. */
@@ -20,38 +21,29 @@ export class TextInclusionError extends Error {
   }
 }
 
-/** The start of an XML declaration, `<?xml`, in ASCII. */
-const XML_DECLARATION_START = new TextEncoder().encode('<?xml');
+const ENCODER = new TextEncoder();
 
-const { UTF16BE, UTF16LE } = BYTE_ORDER_MARK;
+/** An XML declaration's start, `<?xml`, in the encodings where a `<` alone may not show that text is XML. */
+const XML_DECLARATION_STARTS = {
+  ascii: ENCODER.encode('<?xml'),
+  'utf-16be': ENCODER.encode('\0<\0?\0x\0m\0l'),
+  'utf-16le': ENCODER.encode('<\0?\0x\0m\0l\0'),
+};
 
 /** The encoding XML's rules give text that begins as an XML document does, without a BOM; undefined for other text. */
-function encodingByXmlRules(bytes: Uint8Array): string | undefined {
-  const detection = detectEncoding(bytes, true);
-  if (detection === undefined || detection.byteOrderMark !== undefined) return undefined;
-  // An ASCII-compatible encoding is detected only for text that starts with an XML declaration.
-  const startsAsXml = detection.family !== 'ascii' || startsWithBytes(bytes, XML_DECLARATION_START);
-  return startsAsXml ? detection.decoderName : undefined;
+function encodingByXmlRules(bytes: Uint8Array, attribute: string | undefined): string | undefined {
+  const { byteOrderMark, decoderName, family } = detectEncoding(bytes, true);
+  if (byteOrderMark !== undefined) return undefined;
+  const isUtf16 = family === 'utf-16be' || family === 'utf-16le';
+  // UTF-16's `<` is U+3C00 in the other byte order, so it does not outweigh an attribute that names the order.
+  const needsDeclaration = family === 'ascii' || (isUtf16 && namesByteOrder(attribute));
+  if (needsDeclaration && !startsWithBytes(bytes, XML_DECLARATION_STARTS[family])) return undefined;
+  return decoderName;
 }
 
-/** The encoding of text nothing names: UTF-16 when it starts with the first byte of either UTF-16 BOM, else UTF-8. */
-function defaultEncoding(bytes: Uint8Array): string {
-  const first = bytes[0];
-  const startsAsUtf16 = first === UTF16BE[0] || first === UTF16LE[0];
-  return startsAsUtf16 ? 'UTF-16' : 'UTF-8';
-}
-
-/** The encoding of included text: one supplied from outside, then XML's rules for XML, then the `encoding` attribute, else UTF-8. */
-function encodingOf(source: ResolvedSource, attribute: string | undefined, bytes: Uint8Array): string {
-  const named = source.encoding ?? encodingByXmlRules(bytes) ?? attribute ?? defaultEncoding(bytes);
-  // UTF-16 takes its byte order from a BOM.
-  if (canonicalEncoding(named) !== 'utf-16') return named;
-  return startsWithBytes(bytes, UTF16LE) ? 'UTF-16LE' : 'UTF-16BE';
-}
-
-/** Whether an encoding's name gives its byte order, so a leading U+FEFF is a character rather than a BOM. */
-function namesByteOrder(name: string): boolean {
-  return /^(utf-16|utf-32)(le|be)$/.test(canonicalEncoding(name));
+/** Whether an encoding is named, and by its byte order too, so a leading U+FEFF is a character rather than a BOM. */
+function namesByteOrder(name: string | undefined): boolean {
+  return name !== undefined && /^(utf-16|utf-32)(le|be)$/.test(canonicalEncoding(name));
 }
 
 /** Reads a resource as text for `parse="text"` (XInclude §4.3): decoded, its BOM dropped, its characters checked. */
@@ -67,10 +59,9 @@ export function includedText(
     const bytes = source.bytes;
     if (bytes === undefined)
       throw ErrorFactory.create(TextInclusionError, 'The resource cannot be read as text here', 'resource');
-    const named = source.encoding ?? encoding;
-    preservesByteOrderMark = named !== undefined && namesByteOrder(named);
-    const name = encodingOf(source, encoding, bytes);
-    const factory = registry.get(canonicalEncoding(name));
+    preservesByteOrderMark = namesByteOrder(source.encoding ?? encoding);
+    const name = decoderNameForText(bytes, source.encoding ?? encodingByXmlRules(bytes, encoding) ?? encoding);
+    const factory = registry.get(name);
     if (factory === undefined)
       throw ErrorFactory.create(TextInclusionError, `The encoding ${name} is not supported`, 'resource');
     try {
@@ -79,7 +70,7 @@ export function includedText(
       throw ErrorFactory.create(TextInclusionError, `The resource holds bytes that are not ${name}`, 'fatal');
     }
   }
-  if (text.startsWith('\uFEFF') && !preservesByteOrderMark) text = text.slice(1);
+  if (!preservesByteOrderMark) text = withoutByteOrderMark(text);
   if (containsNonChar(text, version11)) {
     throw ErrorFactory.create(TextInclusionError, 'The included text holds a character XML does not allow', 'fatal');
   }

@@ -56,6 +56,10 @@ describe('parse-json', () => {
     expect(read("map { 'fallback': function($s) { $s } }")).toEqual(['97', '92', '117', '70', '70', '70', '69']);
   });
 
+  it('ignores a byte order mark at the start (F&O §17.5.1)', () => {
+    expect(strings(`parse-json('\uFEFF["a"]')?*`)).toEqual(['a']);
+  });
+
   it('raises FOJS0001 for text that is not JSON', () => {
     expect(errorCode(`parse-json('[1,]')`)).toBe('FOJS0001');
     expect(errorCode(`parse-json('')`)).toBe('FOJS0001');

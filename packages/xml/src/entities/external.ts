@@ -209,7 +209,7 @@ export class ExternalEntityReader {
   }
 }
 
-/** Reads an optional text declaration at the start of an external entity; returns where its content starts. */
+/** Reads an optional text declaration at the start of an external entity, and checks its encoding; returns where its content starts. */
 function readTextDeclaration(
   text: string,
   inputSource: InputSource,
@@ -217,11 +217,10 @@ function readTextDeclaration(
   locate: (index: number) => Location,
   fail: ExternalFail
 ): number {
-  if (!startsWithDeclaration(text)) return 0;
   const parser = new DeclarationParser(text);
   let declaration;
   try {
-    declaration = parser.parse('text');
+    if (startsWithDeclaration(text)) declaration = parser.parse('text');
   } catch (error) {
     const failure = ErrorFactory.expect(error, ScanError);
     return fail(failure.code as ErrorCode, failure.message, locate(failure.index));

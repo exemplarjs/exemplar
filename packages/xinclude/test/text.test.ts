@@ -1,5 +1,6 @@
 import { decoderRegistry } from '@test/helpers/xinclude';
 import { describe, expect, it } from 'vitest';
+import { utf16, utf32 } from '@exemplarjs/test-support';
 import type { ResolvedSource } from '@exemplarjs/xml';
 import { includedText, TextInclusionError } from '@/text';
 
@@ -63,6 +64,23 @@ describe('includedText', () => {
     expect(text({ bytes: bytes(0, 0x3c, 0, 0x61, 0, 0x2f, 0, 0x3e) })).toBe('<a/>');
   });
 
+  it.each([
+    ['UTF-16BE', false],
+    ['UTF-16LE', true],
+  ])(
+    'reads %s text without a BOM as the attribute names it, though it starts as < does in the other order',
+    (name, littleEndian) => {
+      for (const written of ['\u3C00\u4E2D', '\u3C00\u6100', '\u3C00'])
+        expect(text({ bytes: utf16(written, littleEndian, false) }, name)).toBe(written);
+    }
+  );
+
+  it('prefers the byte order an XML declaration is written in to the one the attribute names (XInclude §4.3)', () => {
+    const declared = '<?xml version="1.0" encoding="UTF-16"?><a/>';
+    expect(text({ bytes: utf16(declared, true, false) }, 'UTF-16BE')).toBe(declared);
+    expect(text({ bytes: utf16(declared, false, false) }, 'UTF-16LE')).toBe(declared);
+  });
+
   it('drops a UTF-8 byte order mark', () => {
     expect(text({ bytes: bytes(0xef, 0xbb, 0xbf, 'hi') })).toBe('hi');
   });
@@ -79,9 +97,54 @@ describe('includedText', () => {
     expect(text({ bytes: bytes(0, 'h', 0, 'i') }, 'UTF-16')).toBe('hi');
   });
 
+  it('reads UTF-16 supplied from outside without a BOM in the byte order a leading < shows', () => {
+    expect(text({ bytes: utf16('<a', true, false), encoding: 'UTF-16' })).toBe('<a');
+    expect(text({ bytes: utf16('<a', false, false), encoding: 'UTF-16' })).toBe('<a');
+    expect(text({ bytes: utf16('<\u4E2D', true, false), encoding: 'UTF-16' })).toBe('<\u4E2D');
+    expect(text({ bytes: bytes('<', 0), encoding: 'UTF-16' })).toBe('<');
+  });
+
+  it('takes the byte order of UTF-16 from a BOM, whatever the text after it looks like', () => {
+    expect(text({ bytes: utf16('\u3C00\u6100', false), encoding: 'UTF-16' })).toBe('\u3C00\u6100');
+  });
+
+  it.each([0xfe, 0xff])('fails fatally on the lone byte %i, half of a UTF-16 BOM', (byte) => {
+    expect(failure({ bytes: bytes(byte) }).isFatal).toBe(true);
+  });
+
   it('keeps a leading U+FEFF as a character when the encoding name gives the byte order', () => {
     expect(text({ bytes: bytes(0xff, 0xfe, 'h', 0) }, 'UTF-16LE')).toBe('﻿h');
     expect(text({ bytes: bytes(0xfe, 0xff, 0, 'h'), encoding: 'UTF-16BE' })).toBe('﻿h');
+    expect(text({ bytes: bytes(0xff, 0xfe, 0, 0, 'h', 0, 0, 0) }, 'UTF-32LE')).toBe('\uFEFFh');
+    expect(text({ bytes: bytes(0, 0, 0xfe, 0xff, 0, 0, 0, 'h'), encoding: 'UTF-32BE' })).toBe('\uFEFFh');
+  });
+
+  it.each(['1234', '4321', '2143', '3412'])(
+    'reads UTF-32 after a BOM in the byte order %s, by any of its names or none, and drops the BOM',
+    (order) => {
+      const data = utf32('h', order, true);
+      expect(text({ bytes: data })).toBe('h');
+      for (const name of ['UTF-32', 'ISO-10646-UCS-4', 'csUCS4']) {
+        expect(text({ bytes: data }, name), name).toBe('h');
+        expect(text({ bytes: data, encoding: name }), name).toBe('h');
+      }
+    }
+  );
+
+  it('reads UTF-32 named without a BOM in the byte order a leading < shows, else as big-endian', () => {
+    expect(text({ bytes: bytes('<', 0, 0, 0), encoding: 'UTF-32' })).toBe('<');
+    expect(text({ bytes: bytes(0, 0, 0, 'h') }, 'UTF-32')).toBe('h');
+    expect(failure({ bytes: bytes('h', 0, 0, 0) }, 'UTF-32').isFatal).toBe(true);
+  });
+
+  it('reads UTF-32 without a BOM in the byte order its name gives', () => {
+    expect(text({ bytes: bytes('h', 0, 0, 0) }, 'UTF-32LE')).toBe('h');
+    expect(text({ bytes: bytes(0, 0, 0, 'h') }, 'UTF-32BE')).toBe('h');
+  });
+
+  it('fails fatally on text named UTF-32 that starts with the BOM of another encoding (XInclude §4.3)', () => {
+    expect(failure({ bytes: bytes(0xff, 0xfe, 'h', 0) }, 'UTF-32').isFatal).toBe(true);
+    expect(failure({ bytes: bytes(0xef, 0xbb, 0xbf, 'h') }, 'UTF-32').isFatal).toBe(true);
   });
 
   it('drops a leading U+FEFF from text supplied as a string', () => {

@@ -206,6 +206,13 @@ describe('parse-xml-fragment', () => {
     expect(errorCode(`parse-xml-fragment('<!DOCTYPE a><a/>')`)).toBe('FODC0006');
     expect(strings('count(parse-xml-fragment(()))')).toEqual(['0']);
   });
+
+  it('leaves out one byte order mark at the start, as parse-xml does (XML §4.3.3)', () => {
+    expect(strings('string(parse-xml("\uFEFF<a>x</a>"))')).toEqual(['x']);
+    expect(strings('string(parse-xml-fragment("\uFEFFx\uFEFF"))')).toEqual(['x\uFEFF']);
+    expect(strings('string(parse-xml-fragment("\uFEFF\uFEFFx"))')).toEqual(['\uFEFFx']);
+    expect(strings(`string(parse-xml-fragment('\uFEFF<?xml encoding="utf-8"?>\uFEFFx'))`)).toEqual(['\uFEFFx']);
+  });
 });
 
 describe('parse-xml reading a DTD through a resolver that answers with a promise', () => {

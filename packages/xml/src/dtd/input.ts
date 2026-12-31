@@ -362,7 +362,7 @@ export class DtdInput {
     const frame = this.currentFrame();
     // eslint-disable-next-line prefer-code-point -- spaces and line ends are single code units
     const next = frame.text.charCodeAt(frame.pos + 1);
-    return frame.pos + 1 < frame.end && !isWhitespaceChar(next, false);
+    return frame.pos + 1 < frame.end && !isWhitespaceChar(next, this.#hasVersion11LineEnds());
   }
 
   /** Reads a name in the current frame; `expected` names what is expected, for the error. */

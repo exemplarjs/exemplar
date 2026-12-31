@@ -8,6 +8,7 @@ import {
   splitFragment,
   startsWithDeclaration,
   WHITESPACE_CLASS,
+  withoutByteOrderMark,
 } from '@exemplarjs/xml/internal';
 import { dynamicError, XPathErrorCode, XPathException } from '@/api/xpath-exception';
 import { booleanResult, propagatingEmpty } from '@/functions/core/values';
@@ -246,6 +247,6 @@ export const DOCUMENT_FUNCTIONS: readonly FunctionDefinition[] = [
     )
   ),
   defineParseFunction('fn:parse-xml-fragment($arg as xs:string?) as document-node()?', (xml, builder, baseURI) =>
-    builder.parseFragment(withoutTextDeclaration(xml), baseURI)
+    builder.parseFragment(withoutTextDeclaration(withoutByteOrderMark(xml)), baseURI)
   ),
 ];

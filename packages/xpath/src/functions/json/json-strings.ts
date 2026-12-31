@@ -1,4 +1,4 @@
-import { CODE_UNIT_HEX_DIGITS, isChar, upperHex } from '@exemplarjs/xml/internal';
+import { CODE_UNIT_HEX_DIGITS, containsNonChar, isChar, upperHex } from '@exemplarjs/xml/internal';
 import type { StringDecoder } from './json-parser.ts';
 
 /** The one-letter escapes, by the characters they are written for. */
@@ -75,6 +75,14 @@ function unescapeCharacter(written: string): string {
 /** Whether XML can hold a character. */
 function isAllowedInXML(character: string): boolean {
   return isChar(character.codePointAt(0) as number, false);
+}
+
+/** JSON text with each character XML cannot hold, lone surrogates included, replaced by its escape. */
+export function escapeNonChars(json: string): string {
+  if (!containsNonChar(json, false)) return json;
+  return json.replaceAll(ESCAPE_OR_SPECIAL, (written) =>
+    isEscape(written) || isAllowedInXML(written) ? written : escapeCharacter(written)
+  );
 }
 
 /**
