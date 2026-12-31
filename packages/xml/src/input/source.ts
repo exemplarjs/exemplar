@@ -122,30 +122,39 @@ export class ChunkQueue {
   readonly #chunks: Uint8Array[] = [];
   /** Whether the input has ended. */
   #ended = false;
-  /** Resolves the last promise `ready` made; resolving it again does nothing. */
+  /** The promise `ready` gives every caller until a chunk or the end arrives; undefined while none waits. */
+  #ready: Promise<void> | undefined;
+  /** Resolves `#ready`. */
   #resolveReady: (() => void) | undefined;
 
   /** Adds a chunk. */
   push(chunk: Uint8Array): void {
     if (this.#ended) throw ErrorFactory.create(IllegalStateError, 'Input has already ended');
     this.#chunks.push(chunk);
-    this.#resolveReady?.();
+    this.#signalReady();
   }
 
   /** Signals the end of input; false when it had already ended. */
   end(): boolean {
     if (this.#ended) return false;
     this.#ended = true;
-    this.#resolveReady?.();
+    this.#signalReady();
     return true;
   }
 
   /** Resolves once a chunk or the end is there to read. */
   ready(): Promise<void> {
     if (this.#chunks.length > 0 || this.#ended) return Promise.resolve();
-    return new Promise((resolve) => {
+    this.#ready ??= new Promise((resolve) => {
       this.#resolveReady = resolve;
     });
+    return this.#ready;
+  }
+
+  /** Resolves the promise `ready` gave, if one waits; a later wait gets a new one. */
+  #signalReady(): void {
+    this.#resolveReady?.();
+    this.#ready = undefined;
   }
 
   /** The next chunk, undefined at the end, or PENDING while there is none yet. */
@@ -355,14 +364,20 @@ function createByteReader(stream: ByteStream): () => Promise<Uint8Array | undefi
   return async () => chunkOf(await iterator.next());
 }
 
-/** Moves a stream's chunks into a queue, one per call. */
+/** Moves a stream's chunks into a queue, one per call; calls that overlap share one, as a stream need not take calls that overlap. */
 function streamPump(stream: ByteStream, queue: ChunkQueue): () => Promise<void> {
   const read = createByteReader(stream);
-  return async () => {
-    const chunk = await read();
-    if (chunk === undefined) queue.end();
-    else queue.push(chunk);
+  let pending: Promise<void> | undefined;
+  const pump = async (): Promise<void> => {
+    try {
+      const chunk = await read();
+      if (chunk === undefined) queue.end();
+      else queue.push(chunk);
+    } finally {
+      pending = undefined;
+    }
   };
+  return () => (pending ??= pump());
 }
 
 /** Reads a whole stream into one array. */

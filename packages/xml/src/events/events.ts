@@ -1,6 +1,6 @@
 import * as EventCode from '@/cursor/event-codes';
 import { EventType } from '@/cursor/event-type';
-import { EVENT_OFFSET, EVENT_POSITION } from '@/cursor/internal';
+import { ELEMENT_DEPTH, ELEMENT_SERIAL, EVENT_OFFSET, EVENT_POSITION } from '@/cursor/internal';
 import type { Doctype, StreamReader } from '@/cursor/stream-reader';
 import type { Location } from '@/errors/xml-error';
 import { isUnfilteredCursor } from '@/filters/delegate';
@@ -269,12 +269,15 @@ type DocumentDetails = Pick<StartDocumentEvent, 'version' | 'encoding' | 'standa
 /**
  * Builds event objects from a cursor. Their strings are copied, so an event doesn't keep the input
  * alive; element names are shared between events with the same name, and an end tag reuses its
- * start tag's name and namespaces unless a filter or delegate may have kept either tag back.
+ * start tag's name and namespaces if the builder built that start tag, which the element's number
+ * shows. Any other end tag's come from the reader, as when the cursor was moved between events.
  */
 export class EventBuilder {
-  /** The open elements' names, which their end tags report again. */
+  /** The number of the last element built at each depth, which its end tag has too. */
+  readonly #serials: (number | undefined)[] = [];
+  /** The name of that element, which its end tag reports again. */
   readonly #names: QName[] = [];
-  /** The open elements' namespace declarations, which their end tags report going out of scope. */
+  /** The namespaces it declares, which its end tag reports going out of scope. */
   readonly #namespaces: (readonly Namespace[])[] = [];
   /** Element names seen so far, by qualified name, up to QNAME_CACHE_SIZE. */
   readonly #qNameCache = new Map<string, QName>();
@@ -288,19 +291,21 @@ export class EventBuilder {
     let namespaces = NO_NAMESPACES;
     let text = '';
     let details: EventDetails;
-    // A delegate or a filter may keep tags back, so the tags it gives are not known to pair up.
-    const isBalanced = isUnfilteredCursor(reader, cursor);
     if (type === EventCode.START_ELEMENT) {
       name = this.#qName(reader);
       namespaces = namespacesOf(reader);
       attributes = attributesOf(reader);
-      if (isBalanced) {
-        this.#names.push(name);
-        this.#namespaces.push(namespaces);
+      // Remembered for the end tag, unless a delegate may name that differently or a filter may drop it.
+      if (isUnfilteredCursor(reader, cursor)) {
+        const depth = cursor[ELEMENT_DEPTH];
+        this.#serials[depth] = cursor[ELEMENT_SERIAL];
+        this.#names[depth] = name;
+        this.#namespaces[depth] = namespaces;
       }
-    } else if (type === EventCode.END_ELEMENT && isBalanced) {
-      name = this.#names.pop();
-      namespaces = this.#namespaces.pop() as readonly Namespace[];
+    } else if (type === EventCode.END_ELEMENT && this.#hasStartTag(cursor)) {
+      const depth = cursor[ELEMENT_DEPTH];
+      name = this.#names[depth];
+      namespaces = this.#namespaces[depth] as readonly Namespace[];
     } else if (type === EventCode.END_ELEMENT) {
       name = this.#qName(reader);
       namespaces = namespacesOf(reader);
@@ -318,6 +323,12 @@ export class EventBuilder {
       if (type === EventCode.DTD) details = reader.doctype();
     }
     return new Event(type, name, attributes, namespaces, text, details, position, offset) as unknown as XMLEvent;
+  }
+
+  /** Whether the start tag last built at this depth is that of the element whose end tag the cursor is at. */
+  #hasStartTag(cursor: StreamReader): boolean {
+    const serial = cursor[ELEMENT_SERIAL];
+    return serial !== undefined && this.#serials[cursor[ELEMENT_DEPTH]] === serial;
   }
 
   /** The current element's name, shared with earlier elements of the same name and namespace. */

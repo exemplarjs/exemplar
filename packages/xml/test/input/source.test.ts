@@ -308,6 +308,22 @@ describe('ChunkQueue', () => {
     await ending;
     await queue.ready();
   });
+
+  it('resolves every pending `ready()` promise when a chunk or the end arrives, and none made after it is read', async () => {
+    const queue = new ChunkQueue();
+    const resolved: string[] = [];
+    /** Waits for the queue, noting when it is ready. */
+    const awaitReady = (name: string) => void queue.ready().then(() => resolved.push(name));
+    for (const name of ['a', 'b']) awaitReady(name);
+    queue.push(bytes(1));
+    queue.next();
+    for (const name of ['c', 'd']) awaitReady(name);
+    await Promise.resolve();
+    expect(resolved).toEqual(['a', 'b']);
+    queue.end();
+    await Promise.resolve();
+    expect(resolved).toEqual(['a', 'b', 'c', 'd']);
+  });
 });
 
 describe('streams', () => {
@@ -371,6 +387,35 @@ describe('streams', () => {
     await pump?.();
     expect(drain(inputSource.text).join('')).toBe('<a>é</a>');
     expect(inputSource.text.detection?.externalEncoding).toBe('iso-8859-1');
+  });
+
+  it('requests one chunk at a time from a stream, shared by overlapping calls', async () => {
+    const chunks = [utf8('<a>'), utf8('</a>')].values();
+    let requests = 0;
+    const next = async (): Promise<IteratorResult<Uint8Array>> => {
+      requests++;
+      await Promise.resolve();
+      return chunks.next();
+    };
+    const { inputSource, pump } = openAsyncSource({ [Symbol.asyncIterator]: () => ({ next }) }, registry);
+    await Promise.all([pump?.(), pump?.()]);
+    expect([requests, inputSource.text.read(), inputSource.text.read()]).toEqual([1, '<a>', PENDING]);
+    await pump?.();
+    expect([requests, inputSource.text.read()]).toEqual([2, '</a>']);
+  });
+
+  it('rejects every overlapping call when the stream breaks, and requests again on the next', async () => {
+    let requests = 0;
+    const next = async (): Promise<IteratorResult<Uint8Array>> => {
+      requests++;
+      await Promise.resolve();
+      throw new Error('The stream broke');
+    };
+    const { pump } = openAsyncSource({ [Symbol.asyncIterator]: () => ({ next }) }, registry);
+    const results = await Promise.allSettled([pump?.(), pump?.()]);
+    expect([requests, results.map((result) => result.status)]).toEqual([1, ['rejected', 'rejected']]);
+    await expect(pump?.()).rejects.toThrow('The stream broke');
+    expect(requests).toBe(2);
   });
 
   it('opens anything the synchronous reader takes without a queue', () => {

@@ -1,6 +1,14 @@
 import { canonical } from '@test/helpers/canonical';
 import { describe, expect, it } from 'vitest';
-import { EventType, type InputOptions, XMLEventFactory, type XMLEvent, XMLInputFactory } from '@exemplarjs/xml';
+import { streamOf, utf8 } from '@exemplarjs/test-support';
+import {
+  AsyncEventReader,
+  EventType,
+  type InputOptions,
+  XMLEventFactory,
+  type XMLEvent,
+  XMLInputFactory,
+} from '@exemplarjs/xml';
 import { EventWriter, type OutputOptions, StringSink, WriterError, XMLOutputFactory } from '@/index';
 
 /** Copies a document through an event reader and an event writer; returns the output. */
@@ -104,6 +112,38 @@ describe('EventWriter (XMLEventWriter)', () => {
     const writer = new XMLOutputFactory(NO_DECLARATION).createEventWriter(sink);
     await writer.addAsync(new XMLInputFactory().createAsyncEventReader(stream()));
     expect(sink.toString()).toBe('<a x="1"><b>text</b><!--c--></a>');
+  });
+
+  it('leaves an async event reader after the event it failed to write', async () => {
+    const reader = new XMLInputFactory().createAsyncEventReader(new TextEncoder().encode('<a><b/></a>'));
+    const writer = new XMLOutputFactory().createEventWriter(new StringSink());
+    writer.add(eventsOf('<c/>'));
+    await expect(writer.addAsync(reader)).rejects.toThrow(WriterError);
+    const next = await reader.next();
+    expect(next.value?.type).toBe(EventType.START_ELEMENT);
+  });
+
+  it('writes the batches an async event reader’s subclass gives in place of its own, awaiting drain() after each', async () => {
+    /** Leaves comments out of the batches. */
+    class WithoutComments extends AsyncEventReader {
+      override async *batches(): AsyncGenerator<XMLEvent[], void, undefined> {
+        for await (const batch of super.batches()) yield batch.filter((event) => event.type !== EventType.COMMENT);
+      }
+    }
+    let waits = 0;
+    const chunks: string[] = [];
+    const writer = new XMLOutputFactory(NO_DECLARATION).createEventWriter({
+      write: (chunk) => void chunks.push(chunk),
+      drain: async () => {
+        waits++;
+      },
+    });
+    const source = streamOf(utf8('<a><!--c-->x</a>'), '<a><!--c-->'.length);
+    const cursor = new XMLInputFactory().createAsyncStreamReader(source);
+    await writer.addAsync(new WithoutComments(cursor));
+    writer.flush();
+    expect(chunks.join('')).toBe('<a>x</a>');
+    expect(waits).toBeGreaterThan(1);
   });
 
   it('awaits drain() on the destination after each batch of an async copy', async () => {

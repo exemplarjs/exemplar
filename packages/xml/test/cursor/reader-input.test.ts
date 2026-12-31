@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readerAt } from '@exemplarjs/test-support';
+import { readerAt, stalledStreamOf, withTimeout } from '@exemplarjs/test-support';
 import { SET_ENTITY_LISTENER } from '@/cursor/internal';
 import { ReaderInput } from '@/cursor/reader-input';
 import type { StreamReader as Cursor } from '@/cursor/stream-reader';
@@ -414,6 +414,16 @@ describe('ReaderInput.read', () => {
     await new ReaderInput(reader as unknown as Cursor, ASYNC).readAsync({ ...consumer, drain });
     expect(seen.filter((entry) => entry === 'drain').length).toBeGreaterThan(1);
     expect(seen.filter((entry) => entry !== 'drain')).toEqual(['7', '1', 'inherit ', '2', '8']);
+  });
+
+  it('reads a chunk the consumer’s drain() awaited, without awaiting another', async () => {
+    const reader = new XMLInputFactory().createAsyncStreamReader(stalledStreamOf('<a>'));
+    const { consumer, seen } = recorder();
+    const drain = () => reader.fill();
+    const input = new ReaderInput(reader as unknown as Cursor, ASYNC);
+    const reading = input.readAsync({ ...consumer, drain });
+    expect(await withTimeout(reading.then(() => 'read'))).toBeUndefined();
+    expect(seen).toEqual(['7', '1', 'inherit ']);
   });
 
   it('stops the reader telling of entities once read, even when reading fails', () => {

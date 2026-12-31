@@ -10,7 +10,7 @@ import {
   XI,
 } from '@test/helpers/xinclude';
 import { describe, expect, it } from 'vitest';
-import { asyncErrorOf, errorOf } from '@exemplarjs/test-support';
+import { asyncErrorOf, errorOf, stalledStreamOf, withTimeout } from '@exemplarjs/test-support';
 import {
   AsyncReaderRequiredError,
   type CatalogProcessor,
@@ -24,6 +24,7 @@ import {
   type ResolveRequest,
   XMLInputFactory,
   XMLError,
+  type XMLEvent,
 } from '@exemplarjs/xml';
 import { fetchResolver } from '@exemplarjs/xml/resolvers';
 import { xincludeProcessor } from '@/index';
@@ -467,6 +468,21 @@ describe('resolvers that answer with streams', () => {
     expect(await eventsAsync(f.createAsyncStreamReader({ text: INCLUDE, systemId: MAIN }))).toBe(
       `<r ${XI}><it></it></r>`
     );
+  });
+
+  it('gives an event reader an answer or a chunk the caller already awaited, without awaiting it again', async () => {
+    const stream = stalledStreamOf(`<r ${XI}><xi:include href="part.xml"/>`, '<q/>');
+    const f = streaming(STREAMED, async (s) => s);
+    const cursor = f.createAsyncStreamReader({ stream, systemId: MAIN });
+    const batches = f.createAsyncEventReader(cursor).batches();
+    const names: string[][] = [];
+    for (let i = 0; i < 4; i++) {
+      if (i > 0) await cursor.fill();
+      const batch = await withTimeout(batches.next());
+      const events: readonly XMLEvent[] = batch?.value ?? [];
+      names.push(events.flatMap((event) => (event.type === EventType.START_ELEMENT ? [event.name.localName] : [])));
+    }
+    expect(names).toEqual([[], ['r'], ['part'], ['q']]);
   });
 
   it('treats a stream that fails as a resource error', async () => {

@@ -32,6 +32,7 @@ export {
   locationOf,
 } from './util/structure-check.ts';
 export { EventDispatcher, reportEntity } from './events/event-dispatch.ts';
+export { consumeEvents } from './events/event-reader.ts';
 export { hasElementContent } from './cursor/core/element-content.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';

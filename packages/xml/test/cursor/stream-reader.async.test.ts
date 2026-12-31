@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { utf8, withTimeout } from '@exemplarjs/test-support';
 import { createFilteredReader } from '@/filters/index';
 import { IllegalStateError } from '@/index';
 import { type AsyncStreamReader, EventType, type InputOptions, type Source, XMLError, XMLInputFactory } from '@/index';
@@ -219,6 +220,86 @@ describe('pending input', () => {
     while (event !== EventType.NEED_INPUT) event = reader.next();
     reader.endOfInput();
     expect(() => reader.next()).toThrow('await fill()');
+  });
+
+  /** An asynchronous cursor over chunks, and how many of them it has requested from its stream. */
+  const countingReader = (chunks: string[], options: InputOptions = {}) => {
+    let requested = 0;
+    const next = async (): Promise<IteratorResult<Uint8Array>> => {
+      const chunk = chunks[requested++];
+      if (chunk === 'broken') throw new Error('The stream broke');
+      return chunk === undefined ? { done: true, value: undefined } : { done: false, value: utf8(chunk) };
+    };
+    const reader = asyncReader({ [Symbol.asyncIterator]: () => ({ next }) }, options);
+    return { reader, chunksRequested: () => requested };
+  };
+
+  /** Moves a cursor on until it needs input. */
+  const readUntilNeedInput = (reader: AsyncStreamReader): void => {
+    while (reader.next() !== EventType.NEED_INPUT);
+  };
+
+  it('requests one chunk however often fill() is called, until next() returns NEED_INPUT again', async () => {
+    const { reader, chunksRequested } = countingReader(['<a>', '<b/>', '</a>']);
+    readUntilNeedInput(reader);
+    await Promise.all([reader.fill(), reader.fill()]);
+    await reader.fill();
+    expect([chunksRequested(), reader.next(), reader.next()]).toEqual([
+      1,
+      EventType.START_DOCUMENT,
+      EventType.START_ELEMENT,
+    ]);
+    await reader.fill();
+    expect(chunksRequested()).toBe(1);
+    readUntilNeedInput(reader);
+    await reader.fill();
+    expect([chunksRequested(), reader.next(), reader.name()]).toEqual([2, EventType.START_ELEMENT, 'b']);
+  });
+
+  it('asks the stream again when fill() is called after one that failed', async () => {
+    const { reader, chunksRequested } = countingReader(['<a>', 'broken', '</a>']);
+    readUntilNeedInput(reader);
+    await reader.fill();
+    readUntilNeedInput(reader);
+    await expect(reader.fill()).rejects.toThrow('The stream broke');
+    await reader.fill();
+    expect([chunksRequested(), reader.next()]).toEqual([3, EventType.END_ELEMENT]);
+  });
+
+  it('resolves fill() after a feed, even when the chunk has already been read', async () => {
+    const reader = new XMLInputFactory().createAsyncStreamReader();
+    readUntilNeedInput(reader);
+    reader.feed(utf8('<a>'));
+    reader.next();
+    reader.next();
+    expect(await withTimeout(reader.fill().then(() => 'filled'))).toBe('filled');
+  });
+
+  it('awaits a resolver’s answer in every fill(), without requesting a chunk or mistaking a fed one for it', async () => {
+    const start = '<!DOCTYPE a [<!ENTITY e SYSTEM "e.xml">]><a>&e;';
+    const options: InputOptions = {
+      accessExternalEntities: 'all',
+      entityResolver: {
+        resolveEntity: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          return { text: '<e/>' };
+        },
+      },
+    };
+    const { reader, chunksRequested } = countingReader([start, '</a>'], options);
+    readUntilNeedInput(reader);
+    await reader.fill();
+    readUntilNeedInput(reader);
+    await reader.fill();
+    await reader.fill();
+    expect([chunksRequested(), reader.next(), reader.name()]).toEqual([1, EventType.START_ELEMENT, 'e']);
+
+    const fed = new XMLInputFactory(options).createAsyncStreamReader();
+    fed.feed(utf8(start));
+    readUntilNeedInput(fed);
+    fed.feed(utf8('</a>'));
+    await fed.fill();
+    expect([fed.next(), fed.name()]).toEqual([EventType.START_ELEMENT, 'e']);
   });
 
   it('reads through a document a few bytes at a time with fill() between', async () => {

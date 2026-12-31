@@ -3,7 +3,7 @@ import type { Doctype } from '@/cursor/stream-reader';
 import type { EntityDeclaration } from '@/dtd/declarations';
 import type { SAXAttributes, SAXLocator } from '@/util/structure-check';
 import { resolveTargetURI } from '@/util/uri';
-import { AsyncEventReader } from './event-reader.ts';
+import { AsyncEventReader, consumeEvents } from './event-reader.ts';
 import type { Attribute, EndElementEvent, StartElementEvent, XMLEvent } from './events.ts';
 
 /** The events other than an element's start or end tag. */
@@ -116,7 +116,7 @@ export class EventDispatcher {
   /** Passes every event on as it arrives, then ends the document if the events did not. */
   async dispatchAllAsync(events: AsyncIterable<XMLEvent> | Iterable<XMLEvent>): Promise<void> {
     if (events instanceof AsyncEventReader) {
-      for await (const batch of events.batches()) for (const event of batch) this.dispatch(event);
+      await consumeEvents(events, (event) => this.dispatch(event));
     } else {
       for await (const event of events) this.dispatch(event);
     }

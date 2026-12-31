@@ -45,3 +45,20 @@ export function streamOf(bytes: Uint8Array, size: number): ReadableStream<Uint8A
     },
   });
 }
+
+/** A web stream giving the UTF-8 bytes of each text as a chunk, then nothing more, though it does not end. */
+export function stalledStreamOf(...texts: string[]): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const text of texts) controller.enqueue(utf8(text));
+    },
+  });
+}
+
+/** How long `withTimeout` allows a read, in milliseconds. */
+const READ_TIMEOUT = 100;
+
+/** What a read resolves to, or undefined when it is still pending after the timeout. */
+export function withTimeout<T>(promise: Promise<T>): Promise<T | undefined> {
+  return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(resolve, READ_TIMEOUT, undefined))]);
+}

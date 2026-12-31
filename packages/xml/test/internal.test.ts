@@ -63,6 +63,7 @@ describe('@exemplarjs/xml/internal', () => {
       'codePointLabel',
       'collapseWhitespace',
       'computeIfAbsent',
+      'consumeEvents',
       'containsNonChar',
       'copyString',
       'copyStringsInGroups',
