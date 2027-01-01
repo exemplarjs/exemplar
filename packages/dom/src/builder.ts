@@ -9,10 +9,12 @@ import type { StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import {
   CREATE_READER,
   cursorOf,
+  ENCLOSING_BASE,
   EventDispatcher,
   isReader,
   READER_OPTIONS,
   ReaderInput,
+  type ResolvedOptions,
   type StreamReader,
 } from '@exemplarjs/xml/internal';
 import { EventCode } from '@exemplarjs/xml/internal/constants';
@@ -55,15 +57,15 @@ export interface BuilderOptions {
  *
  * It also builds from a reader, which can be filtered or a delegate that changes what it reports,
  * from where the reader stands: at the start of a document, the whole document; at a start tag,
- * that element as a document of its own, leaving the reader at its end tag. The reader's options
- * then decide what the tree holds.
+ * that element as a document of its own, with the namespaces and base URI it has where it stands,
+ * leaving the reader at its end tag. The reader's options then decide what the tree holds.
  */
 export class DocumentBuilder {
   readonly factory: XMLInputFactory;
   readonly options: BuilderOptions;
   readonly #implementation: DOMImplementation;
   /** The builder's own options, resolved. */
-  readonly #ignoring: Omit<ContentOptions, 'coalescing'>;
+  readonly #ignoring: Omit<ContentOptions, 'coalescing' | 'attributeDefaults'>;
 
   constructor(factory: XMLInputFactory = new XMLInputFactory(), options: BuilderOptions = {}) {
     this.factory = factory;
@@ -99,13 +101,11 @@ export class DocumentBuilder {
 
   /**
    * A SAX handler that builds a tree from the events it is given, such as those a chain of SAX
-   * filters passes on; its `document` is the tree once `endDocument` is called.
+   * filters passes on; its `document` is the tree once `endDocument` is called. The text a filter
+   * sees is split where entities start and end, even with `coalescing`.
    */
   createSAXHandler(): DOMBuildingHandler {
-    return new DOMBuildingHandler(this.#implementation, {
-      ...this.#ignoring,
-      coalescing: this.factory.options.coalescing,
-    });
+    return new DOMBuildingHandler(this.#implementation, this.#contentOptions(this.factory.options));
   }
 
   /** An empty document. */
@@ -144,28 +144,26 @@ export class DocumentBuilder {
   #parseReader(reader: StreamReader): Document {
     const input = new ReaderInput(reader, { method: 'DocumentBuilder.parse', mode: 'sync' });
     const tree = this.#readerTreeBuilder(reader);
-    const uri = reader.location().systemId ?? null;
     input.read(tree);
-    return readerDocument(tree.document, input, uri);
+    tree.document._setURIs(input.documentURI, input.enclosingBase);
+    return tree.document;
   }
 
   /** Builds a tree from a reader, from where it stands, awaiting input as it arrives. */
   async #parseReaderAsync(reader: StreamReader): Promise<Document> {
     const input = new ReaderInput(reader, { method: 'DocumentBuilder.parseAsync', mode: 'async' });
     const tree = this.#readerTreeBuilder(reader);
-    const uri = reader.location().systemId ?? null;
     await input.readAsync(tree);
-    return readerDocument(tree.document, input, uri);
+    tree.document._setURIs(input.documentURI, input.enclosingBase);
+    return tree.document;
   }
 
   /** A tree builder over a new document for a reader, with the reader's options. */
   #readerTreeBuilder(reader: StreamReader): TreeBuilder {
     const options = cursorOf(reader)[READER_OPTIONS];
     return new TreeBuilder(reader, new Document(this.#implementation), {
-      ...this.#ignoring,
+      ...this.#contentOptions(options),
       namespaceAware: options.namespaceAware,
-      coalescing: options.coalescing,
-      attributeDefaults: options.applyAttributeDefaults,
       entityReferences: false,
       declaresNamespaces: options.namespaceAware && !options.namespacePrefixes,
     });
@@ -175,23 +173,18 @@ export class DocumentBuilder {
   #treeBuilder(source: Source, mode: 'sync' | 'async'): TreeBuilder {
     const reader = this.factory[CREATE_READER](source, READER_OVERRIDES, mode === 'async');
     const document = new Document(this.#implementation);
-    if (typeof source === 'object' && 'systemId' in source && source.systemId !== undefined) {
-      document._documentURI = source.systemId;
-    }
+    document._setURIs(reader.location().systemId, reader[ENCLOSING_BASE]);
     const options = this.factory.options;
     return new TreeBuilder(reader, document, {
-      ...this.#ignoring,
+      ...this.#contentOptions(options),
       namespaceAware: options.namespaceAware,
-      coalescing: options.coalescing,
-      attributeDefaults: options.applyAttributeDefaults,
       entityReferences: !options.replaceEntityReferences,
       declaresNamespaces: false,
     });
   }
-}
 
-/** A document read from a reader: a whole document takes the reader's URI, an element read on its own none. */
-function readerDocument(document: Document, input: ReaderInput, uri: string | null): Document {
-  if (!input.isElement) document._documentURI = uri;
-  return document;
+  /** What the builder's own options and a reader's decide of any tree. */
+  #contentOptions({ coalescing, applyAttributeDefaults }: ResolvedOptions): ContentOptions {
+    return { ...this.#ignoring, coalescing, attributeDefaults: applyAttributeDefaults };
+  }
 }

@@ -8,7 +8,7 @@ import {
   NameCheck,
   prefixOf,
   type SAXAttributes,
-  type SAXLocator,
+  SAXTreeHandler,
   StructureCheck,
 } from '@exemplarjs/xml/internal';
 import { XdmNode } from '@/node/xdm-node';
@@ -16,7 +16,6 @@ import type { NamespaceBinding } from '@/tree/namespaces';
 import { ROOT_NODE } from '@/tree/tree';
 import type { TreeBuilder } from '@/tree/tree-builder';
 import { flagsOf } from './cursor-loader.ts';
-import { OpenEntities } from './open-entities.ts';
 
 /** A binding in scope, with the depth of the element that made it. */
 interface ScopedBinding extends NamespaceBinding {
@@ -40,16 +39,15 @@ interface ScopedBinding extends NamespaceBinding {
  * attribute uses without a mapping in scope is declared on it. Each `startDocument` starts a new
  * tree, so one handler can build one document after another.
  */
-export class XdmBuildingHandler {
+export class XdmBuildingHandler extends SAXTreeHandler {
   readonly #newTree: () => TreeBuilder;
   /** Whether whitespace in element content makes text nodes. */
   readonly #keepIgnorableWhitespace: boolean;
   #tree: TreeBuilder | undefined;
   /** Where the events are, for the errors the checks throw. */
-  readonly #locate = (): Location => locationOf(this.#locator);
+  readonly #locate = (): Location => locationOf(this.entityScope.locator);
   #structure = new StructureCheck(this.#locate);
   #nameCheck = new NameCheck(this.#locate);
-  #locator: SAXLocator | undefined;
   #document: XdmNode | undefined;
   /** The prefix mappings for the next start tag. */
   readonly #pendingBindings: NamespaceBinding[] = [];
@@ -57,10 +55,10 @@ export class XdmBuildingHandler {
   readonly #bindings: ScopedBinding[] = [];
   /** Whether the events are inside the DTD, whose comments and processing instructions the tree leaves out. */
   #inDTD = false;
-  #entities = new OpenEntities();
 
   /** A handler whose trees come from `newTree`, which the builder gives. @internal */
   constructor(newTree: () => TreeBuilder, keepIgnorableWhitespace: boolean) {
+    super();
     this.#newTree = newTree;
     this.#keepIgnorableWhitespace = keepIgnorableWhitespace;
   }
@@ -71,20 +69,16 @@ export class XdmBuildingHandler {
     return this.#document;
   }
 
-  setDocumentLocator(locator: SAXLocator): void {
-    this.#locator = locator;
-  }
-
   startDocument(): void {
     const tree = this.#newTree();
-    tree.startDocument(this.#locator?.systemId ?? null);
+    tree.startDocument(null);
+    tree.setDocumentURIs(this.entityScope.locator?.systemId, this.entityScope.startDocument());
     this.#tree = tree;
     this.#document = undefined;
     this.#structure = new StructureCheck(this.#locate);
     this.#pendingBindings.length = 0;
     this.#bindings.length = 0;
     this.#inDTD = false;
-    this.#entities = new OpenEntities();
   }
 
   endDocument(): void {
@@ -109,7 +103,6 @@ export class XdmBuildingHandler {
     const prefix = prefixOf(qName);
     this.#nameCheck.checkQName('element', qName, localName, prefix, uri);
     const names = tree.names;
-    const parent = tree.current;
     const element = tree.startElement(names.code(qName, names.namespace(uri)));
     this.#declarePendingBindings(tree);
     this.#declareIfUnbound(tree, prefix, uri);
@@ -123,13 +116,14 @@ export class XdmBuildingHandler {
       if (attributePrefix !== '') this.#declareIfUnbound(tree, attributePrefix, attributeURI);
       tree.attribute(names.code(name, names.namespace(attributeURI)), attributes.value(i), flagsOf(attributes.type(i)));
     }
-    if (this.#entities.atTopOfExternal(parent)) this.#setEntityBase(tree, element);
+    tree.setBaseURI(element, this.entityScope.enter(attributes));
   }
 
   endElement(_uri: string, _localName: string, qName: string): void {
     const depth = this.#structure.depth;
     this.#structure.endElement(qName);
     this.#requireTree().endElement();
+    this.entityScope.leave();
     while (this.#bindings.at(-1)?.depth === depth) this.#bindings.pop();
   }
 
@@ -150,9 +144,8 @@ export class XdmBuildingHandler {
   processingInstruction(target: string, data: string): void {
     if (this.#inDTD) return;
     const tree = this.#requireTree();
-    const parent = tree.current;
     const instruction = tree.processingInstruction(tree.names.code(target, ''), data);
-    if (this.#entities.atTopOfExternal(parent)) this.#setEntityBase(tree, instruction);
+    tree.setBaseURI(instruction, this.entityScope.instructionBase());
   }
 
   startDTD(): void {
@@ -164,19 +157,11 @@ export class XdmBuildingHandler {
   }
 
   externalEntityDecl(name: string): void {
-    this.#entities.declareExternal(name);
+    this.entityScope.declareExternal(name);
   }
 
   unparsedEntityDecl(name: string, publicId: string | undefined, systemId: string): void {
     this.#requireTree().addUnparsedEntity(name, { systemId, publicId: publicId ?? '' });
-  }
-
-  startEntity(name: string): void {
-    if (!this.#inDTD) this.#entities.start(name, this.#requireTree().current);
-  }
-
-  endEntity(): void {
-    if (!this.#inDTD) this.#entities.end();
   }
 
   /** The tree being built; events before `startDocument` are refused. */
@@ -211,11 +196,5 @@ export class XdmBuildingHandler {
       if (binding.prefix === prefix) return binding.uri;
     }
     return '';
-  }
-
-  /** Gives a node at the top of an external entity the entity's URI. */
-  #setEntityBase(tree: TreeBuilder, node: number): void {
-    const systemId = this.#locator?.systemId;
-    if (systemId !== undefined) tree.setBaseURI(node, systemId);
   }
 }

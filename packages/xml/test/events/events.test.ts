@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EventBuilder } from '@/events/events';
+import { EXTERNAL_ENTITY } from '@/cursor/internal';
+import { type Event, EventBuilder } from '@/events/events';
 import { createDelegatedReader, createFilteredReader, type StreamFilter, StreamReaderDelegate } from '@/filters/index';
 import {
   type AsyncStreamReader,
@@ -99,6 +100,16 @@ describe('event objects (StAX XMLEvent)', () => {
     const end = first(events, EventType.END_ELEMENT);
     expect(end.name).toBe(start.name);
     expect(end.namespaces).toBe(start.namespaces);
+  });
+
+  it('give start tags and PIs the external entity they are in, null in the document’s own text', () => {
+    const entityResolver = { resolveEntity: () => ({ text: '<b/><?p d?>', systemId: 'file:///e' }) };
+    const text = '<!DOCTYPE a [<!ENTITY e SYSTEM "e">]><a>&e;<c/></a>';
+    const inEntity = eventsOf(text, { entityResolver, accessExternalEntities: 'all' })
+      .filter(({ type }) => type === EventType.START_ELEMENT || type === EventType.PROCESSING_INSTRUCTION)
+      .map((event) => (event as Event)[EXTERNAL_ENTITY]);
+    expect(inEntity).toEqual([null, { uri: 'file:///e' }, { uri: 'file:///e' }, null]);
+    expect(inEntity[1]).toBe(inEntity[2]);
   });
 
   it('give PIs their target and data, and text events their text', () => {

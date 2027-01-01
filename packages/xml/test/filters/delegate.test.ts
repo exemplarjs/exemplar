@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createUpperCaseTextDelegate } from '@exemplarjs/test-support';
 import type { StreamReader as Cursor } from '@/cursor/stream-reader';
-import { cursorOf, overridesNames, StreamReaderDelegate } from '@/filters/delegate';
+import { cursorOf, enclosingBaseOf, overridesNames, reportedEntityURI, StreamReaderDelegate } from '@/filters/delegate';
 import { IllegalStateError } from '@/index';
 import type { AsyncStreamReader as StreamReader } from '@/index';
 import { EventType, XMLInputFactory } from '@/index';
@@ -132,6 +132,36 @@ describe('StreamReaderDelegate (StAX StreamReaderDelegate)', () => {
     const delegate = new StreamReaderDelegate(new StreamReaderDelegate(cursor));
     expect(cursorOf(delegate)).toBe(cursor);
     expect(cursorOf(cursor)).toBe(cursor);
+  });
+
+  it('gives consumers the base URI around its event, from the URI a delegate gives in place of the cursor’s', () => {
+    const source = { text: '<a xml:base="x/"><b/></a>', systemId: 'file:///a' };
+    const cursor = new XMLInputFactory().createStreamReader(source) as Cursor;
+    while (cursor.next() !== EventType.START_ELEMENT || cursor.name() !== 'b');
+    const delegate = new StreamReaderDelegate(cursor);
+    expect(enclosingBaseOf(delegate)).toEqual({ startURI: 'file:///a', references: ['x/'] });
+    const moved = Object.assign(delegate, { location: () => ({ ...cursor.location(), systemId: 'file:///moved' }) });
+    expect(enclosingBaseOf(moved)).toEqual({ startURI: 'file:///moved', references: ['x/'] });
+  });
+
+  it('gives a node at the top of an external entity the URI a delegate gives that, wherever the event is', () => {
+    const factory = new XMLInputFactory({
+      accessExternalEntities: 'all',
+      entityResolver: { resolveEntity: () => ({ text: '<b/>', systemId: 'file:///e' }) },
+    });
+    const source = { text: '<!DOCTYPE a [<!ENTITY e SYSTEM "e">]><a>&e;</a>', systemId: 'file:///a' };
+    const cursor = factory.createStreamReader(source) as Cursor;
+    const delegate = new StreamReaderDelegate(cursor);
+    const moved = new StreamReaderDelegate(cursor);
+    const location = () => ({ ...cursor.location(), systemId: `${cursor.location().systemId}/moved` });
+    Object.assign(moved, { location });
+    const bases = (uri?: string): unknown[] =>
+      [cursor, delegate, moved].map((reader) => reportedEntityURI(reader, uri));
+    while (cursor.next() !== EventType.START_ELEMENT);
+    expect(bases()).toEqual([undefined, undefined, undefined]);
+    expect([cursor.next(), cursor.name()]).toEqual([EventType.START_ELEMENT, 'b']);
+    for (const uri of ['file:///e', 'file:///other']) expect(bases(uri)).toEqual([uri, uri, `${uri}/moved`]);
+    expect(cursor.location().systemId).toBe('file:///e');
   });
 
   it('tells consumers whether any delegate in a chain overrides an accessor that gives names', () => {

@@ -17,14 +17,28 @@ import {
   cursorOf,
   reportEntity,
   DTD_ITEMS,
+  ENCLOSING_BASE,
+  type EnclosingBase,
+  EXTERNAL_ENTITY,
+  type ExternalEntity,
   INCLUDED_DECLARATIONS,
+  IS_DECLARATION_INCLUDED,
   isReader,
+  isUnfilteredCursor,
+  PARSER_LINK,
+  type ParserLink,
+  ParserLocator,
   SET_ENTITY_LISTENER,
+  SAXTreeHandler,
   READER_OPTIONS,
   ReaderInput,
+  REPORTED_URI,
   type ResolvedOptions,
   resolveTargetURI,
+  START_TAG_SERIAL,
+  type SAXLocator,
   StreamReader,
+  WITH_SYSTEM_ID,
 } from '@exemplarjs/xml/internal';
 import { EventCode } from '@exemplarjs/xml/internal/constants';
 import { NoXmlnsURIAttributes, ReaderAttributes } from './attributes.ts';
@@ -58,8 +72,9 @@ export interface SAXOptions {
  *
  * It also reads a reader, which can be filtered or a delegate that changes what it reports, from
  * where the reader stands: at the start of a document, the whole document; at a start tag, that
- * element as a document of its own, leaving the reader at its end tag. The reader's own options
- * and error handler then apply.
+ * element as a document of its own, leaving the reader at its end tag. The namespaces it inherits
+ * are reported as prefix mappings, but not an `xml:base` of its ancestors, which SAX cannot say; only
+ * exemplar's own tree builders learn of it. The reader's own options and error handler then apply.
  */
 export class SAXParser {
   /** Makes the cursor each parse reads through. */
@@ -77,56 +92,58 @@ export class SAXParser {
 
   /** Parses a document, or reads a reader from where it stands, calling the handler's methods as it goes. */
   parse(source: Source | PublicStreamReader | StreamReaderDelegate, handler: SAXHandler): void {
-    if (isReader(source)) this.#parseReader(source as StreamReader, handler);
-    else this.#parseSource(source, handler);
-  }
-
-  /** Parses a document from a source with the factory's cursor. */
-  #parseSource(source: Source, handler: SAXHandler): void {
-    const reporting = new ErrorReporting();
-    const reader = this.#reader(source, handler, false, reporting);
-    const dispatcher = this.#dispatcher(reader, handler, this.factory.options, source, reporting);
-    let type = dispatcher.reader.eventType();
-    while (!dispatcher.dispatch(type)) type = dispatcher.reader.next();
-  }
-
-  /** Parses a stream or any other source, or reads a reader, awaiting input as it arrives. */
-  parseAsync(
-    source: Source | PublicStreamReader | AsyncStreamReader | StreamReaderDelegate,
-    handler: SAXHandler
-  ): Promise<void> {
-    return isReader(source)
-      ? this.#parseReaderAsync(source as StreamReader, handler)
-      : this.#parseSourceAsync(source, handler);
-  }
-
-  /** Parses a document from a source with the factory's cursor, awaiting input as it arrives. */
-  async #parseSourceAsync(source: Source, handler: SAXHandler): Promise<void> {
-    const reporting = new ErrorReporting();
-    const reader = this.#reader(source, handler, true, reporting);
-    const dispatcher = this.#dispatcher(reader, handler, this.factory.options, source, reporting);
-    for (let type = dispatcher.reader.eventType(); ; type = dispatcher.reader.next()) {
-      if (type === EventCode.NEED_INPUT) await dispatcher.reader.fill();
-      else if (dispatcher.dispatch(type)) return;
+    const state = new ParseState();
+    // All in one method, as a handler may parse another document, and so on many levels deep.
+    try {
+      if (isReader(source)) {
+        const input = new ReaderInput(source as StreamReader, { method: 'SAXParser.parse', mode: 'sync' });
+        input.read(
+          new InheritingDispatch(input, this.#readerDispatcher(source as StreamReader, handler, state), handler)
+        );
+      } else {
+        const dispatcher = this.#sourceDispatcher(source, handler, false, state);
+        let type = dispatcher.reader.eventType();
+        while (!dispatcher.dispatch(type)) type = dispatcher.reader.next();
+      }
+    } finally {
+      state.end();
     }
   }
 
-  /** Reads a reader from where it stands. */
-  #parseReader(reader: StreamReader, handler: SAXHandler): void {
-    const input = new ReaderInput(reader, { method: 'SAXParser.parse', mode: 'sync' });
-    input.read(new InheritingDispatch(input, this.#readerDispatcher(reader, handler), handler));
-  }
-
-  /** Reads a reader from where it stands, awaiting input as it arrives. */
-  async #parseReaderAsync(reader: StreamReader, handler: SAXHandler): Promise<void> {
-    const input = new ReaderInput(reader, { method: 'SAXParser.parseAsync', mode: 'async' });
-    await input.readAsync(new InheritingDispatch(input, this.#readerDispatcher(reader, handler), handler));
+  /** Parses a stream or any other source, or reads a reader, awaiting input as it arrives. */
+  async parseAsync(
+    source: Source | PublicStreamReader | AsyncStreamReader | StreamReaderDelegate,
+    handler: SAXHandler
+  ): Promise<void> {
+    const state = new ParseState();
+    try {
+      if (isReader(source)) {
+        const input = new ReaderInput(source as StreamReader, { method: 'SAXParser.parseAsync', mode: 'async' });
+        const dispatcher = this.#readerDispatcher(source as StreamReader, handler, state);
+        await input.readAsync(new InheritingDispatch(input, dispatcher, handler));
+      } else {
+        const dispatcher = this.#sourceDispatcher(source, handler, true, state);
+        for (let type = dispatcher.reader.eventType(); ; type = dispatcher.reader.next()) {
+          if (type === EventCode.NEED_INPUT) await dispatcher.reader.fill();
+          else if (dispatcher.dispatch(type)) return;
+        }
+      }
+    } finally {
+      state.end();
+    }
   }
 
   /** The dispatcher for a reader given to the parser, with the reader's options. */
-  #readerDispatcher(reader: StreamReader, handler: SAXHandler): ReaderDispatcher {
-    this.#listen(reader, handler);
-    return this.#dispatcher(reader, handler, cursorOf(reader)[READER_OPTIONS], undefined, new ErrorReporting());
+  #readerDispatcher(reader: StreamReader, handler: SAXHandler, state: ParseState): ReaderDispatcher {
+    return this.#dispatcher(reader, handler, cursorOf(reader)[READER_OPTIONS], undefined, state);
+  }
+
+  /** The dispatcher for a source, read by a cursor whose errors go to the handler, falling back on the factory's error handler. */
+  #sourceDispatcher(source: Source, handler: SAXHandler, async: boolean, state: ParseState): ReaderDispatcher {
+    const { factory } = this;
+    const errorHandler = errorHandlerFor(handler, factory.options.errorHandler, state);
+    const reader = factory[CREATE_READER](source, READER_OVERRIDES, async, errorHandler);
+    return this.#dispatcher(reader, handler, factory.options, source, state);
   }
 
   /** The dispatcher for one parse, with the `Attributes` the namespace features call for. */
@@ -135,38 +152,17 @@ export class SAXParser {
     handler: SAXHandler,
     options: ResolvedOptions,
     source: Source | undefined,
-    reporting: ErrorReporting
+    state: ParseState
   ): ReaderDispatcher {
+    state.listen(reader, handler);
     const { namespaceAware, namespacePrefixes } = options;
     // Reported namespace declarations carry no namespace URI unless xmlns-uris is on.
     const dropsXmlnsURIs = namespaceAware && namespacePrefixes && !this.#xmlnsURIs;
+    const locator = new ReaderLocator(reader, source, state);
     const attributes = dropsXmlnsURIs
-      ? new NoXmlnsURIAttributes(reader, true)
-      : new ReaderAttributes(reader, namespaceAware);
-    const locator = new ReaderLocator(reader, source, reporting);
+      ? new NoXmlnsURIAttributes(reader, true, locator)
+      : new ReaderAttributes(reader, namespaceAware, locator);
     return new ReaderDispatcher(reader, handler, locator, attributes, namespaceAware, this.#resolveDTDURIs);
-  }
-
-  /** A cursor whose errors go to the handler, falling back on the factory's error handler. */
-  #reader(source: Source, handler: SAXHandler, async: boolean, reporting: ErrorReporting): StreamReader {
-    const reader = this.factory[CREATE_READER](
-      source,
-      READER_OVERRIDES,
-      async,
-      errorHandlerFor(handler, this.factory.options.errorHandler, reporting)
-    );
-    this.#listen(reader, handler);
-    return reader;
-  }
-
-  /** Has the reader tell the handler where expanded entities start and end, if it wants to hear. */
-  #listen(reader: StreamReader, handler: SAXHandler): void {
-    if (handler.startEntity !== undefined || handler.endEntity !== undefined) {
-      cursorOf(reader)[SET_ENTITY_LISTENER]({
-        startEntity: (name) => handler.startEntity?.(name),
-        endEntity: (name) => handler.endEntity?.(name),
-      });
-    }
   }
 }
 
@@ -199,29 +195,69 @@ class InheritingDispatch {
   }
 }
 
-/** The error being reported, which the locator gives the position of while the handler hears of it, as the JDK's does. */
-class ErrorReporting {
+/** What a parse's cursor and attributes lead to; it does not hold the handler, as either may be kept after the parse. */
+class ParseState implements ParserLink {
+  /** The parse's locator, until it ends. */
+  locator: ParserLocator | undefined;
+  /** The error being reported, which the locator gives the position of while the handler hears of it, as the JDK's does. */
   error: XMLError | undefined;
+  /** The cursor that tells the handler of entities. */
+  #observedCursor: StreamReader | undefined;
+
+  /** Has the reader tell the handler where expanded entities start and end, if it wants to hear. */
+  listen(reader: StreamReader, handler: SAXHandler): void {
+    if (handler.startEntity === undefined && handler.endEntity === undefined) return;
+    const cursor = cursorOf(reader);
+    this.#observedCursor = cursor;
+    cursor[SET_ENTITY_LISTENER]({
+      startEntity: (name) => handler.startEntity?.(name),
+      endEntity: (name) => handler.endEntity?.(name),
+      // A filter or delegate sees each text whole, as it may go by it; a tree joins it again.
+      splitsText: isUnfilteredCursor(reader, cursor) && hasCustomEntityMethods(handler),
+    });
+  }
+
+  /** Ends the parse: its cursor tells the handler of no more entities, and attributes that are kept no longer lead to it. */
+  end(): void {
+    this.#observedCursor?.[SET_ENTITY_LISTENER](undefined);
+    this.#observedCursor = undefined;
+    this.locator = undefined;
+  }
 }
 
-/** Whether a handler does something with one kind of error, looking past filters that would only pass it on. */
-function handlesError(handler: SAXHandler, name: keyof ErrorHandler): boolean {
+/** The handler at the end of a chain of filters. */
+function lastHandler(handler: SAXHandler): SAXHandler {
+  let last = handler;
+  while (last instanceof XMLFilterImpl) last = last.handler;
+  return last;
+}
+
+/** The method one kind of call goes to, past filters that only pass it on. */
+function methodFor<Name extends keyof SAXHandler>(handler: SAXHandler, name: Name): SAXHandler[Name] {
   const passesOn = handler instanceof XMLFilterImpl && handler[name] === XMLFilterImpl.prototype[name];
-  return passesOn ? handlesError(handler.handler, name) : handler[name] !== undefined;
+  return passesOn ? methodFor(handler.handler, name) : handler[name];
+}
+
+/** Whether a handler does something of its own where entities start or end; a tree's only notes it. */
+function hasCustomEntityMethods(handler: SAXHandler): boolean {
+  return (['startEntity', 'endEntity'] as const).some((name) => {
+    const method = methodFor(handler, name);
+    return method !== undefined && method !== SAXTreeHandler.prototype[name];
+  });
 }
 
 /** The handler's error methods, each falling back on the factory's, with the error noted while each runs. */
-function errorHandlerFor(handler: SAXHandler, fallback: ErrorHandler, reporting: ErrorReporting): ErrorHandler {
+function errorHandlerFor(handler: SAXHandler, fallback: ErrorHandler, state: ParseState): ErrorHandler {
   const combined: { -readonly [K in keyof ErrorHandler]: ErrorHandler[K] } = {};
   for (const name of ['warning', 'error', 'fatalError'] as const) {
-    const from = handlesError(handler, name) ? handler : fallback;
+    const from = methodFor(handler, name) === undefined ? fallback : handler;
     if (from[name] === undefined) continue;
     combined[name] = (error: XMLError) => {
-      reporting.error = error;
+      state.error = error;
       try {
         from[name]?.(error);
       } finally {
-        reporting.error = undefined;
+        state.error = undefined;
       }
     };
   }
@@ -229,15 +265,20 @@ function errorHandlerFor(handler: SAXHandler, fallback: ErrorHandler, reporting:
 }
 
 /** The cursor's location, read as SAX's `Locator2`; each getter asks the cursor, or the error being reported, when called. */
-class ReaderLocator implements Locator {
+class ReaderLocator extends ParserLocator implements Locator {
   readonly #reader: StreamReader;
-  readonly #reporting: ErrorReporting;
+  /** The cursor the reader reads with, which says what entity an event is in. */
+  readonly #cursor: StreamReader;
+  readonly [PARSER_LINK]: ParseState;
   readonly #systemId: string | undefined;
   readonly #publicId: string | undefined;
 
-  constructor(reader: StreamReader, source: Source | undefined, reporting: ErrorReporting) {
+  constructor(reader: StreamReader, source: Source | undefined, state: ParseState) {
+    super();
     this.#reader = reader;
-    this.#reporting = reporting;
+    this.#cursor = cursorOf(reader);
+    this[PARSER_LINK] = state;
+    state.locator = this;
     // Strings, bytes and chunks carry no identifiers; a source object may give either or both.
     const isSourceObject = typeof source === 'object' && !(source instanceof Uint8Array);
     const object = isSourceObject ? (source as SourceObject) : undefined;
@@ -246,15 +287,15 @@ class ReaderLocator implements Locator {
   }
 
   get lineNumber(): number {
-    return (this.#reporting.error ?? this.#reader.location()).line;
+    return (this[PARSER_LINK].error ?? this.#reader.location()).line;
   }
 
   get columnNumber(): number {
-    return (this.#reporting.error ?? this.#reader.location()).column;
+    return (this[PARSER_LINK].error ?? this.#reader.location()).column;
   }
 
   get systemId(): string | undefined {
-    return (this.#reporting.error ?? this.#reader.location()).systemId ?? this.#systemId;
+    return (this[PARSER_LINK].error ?? this.#reader.location()).systemId ?? this.#systemId;
   }
 
   get publicId(): string | undefined {
@@ -267,6 +308,25 @@ class ReaderLocator implements Locator {
 
   get encoding(): string | undefined {
     return this.#reader.declaredEncoding() ?? this.#reader.encoding();
+  }
+
+  get [EXTERNAL_ENTITY](): ExternalEntity | null {
+    return this.#cursor[EXTERNAL_ENTITY] ?? null;
+  }
+
+  get [ENCLOSING_BASE](): EnclosingBase {
+    return this.#cursor[ENCLOSING_BASE];
+  }
+
+  /** A filter's locator asks this one in turn, and this one the reader, so each layer changes the URI as it does any other. */
+  [REPORTED_URI](uri: string | undefined, locator: SAXLocator): string | undefined {
+    if (locator === this && this.#reader === this.#cursor) return uri;
+    return this.#cursor[WITH_SYSTEM_ID](uri, () => locator.systemId);
+  }
+
+  /** Included declarations are reported before the start tag that names them, the DTD's own at the DTD. */
+  override get [IS_DECLARATION_INCLUDED](): boolean {
+    return this.#reader.eventType() !== EventCode.DTD;
   }
 }
 
@@ -375,6 +435,7 @@ class ReaderDispatcher {
     const handler = this.#handler;
     if (type === EventCode.START_DOCUMENT) {
       handler.setDocumentLocator?.(this.#locator);
+      SAXTreeHandler.setParserLocator(lastHandler(handler), this.#locator);
       handler.startDocument?.();
     } else if (type === EventCode.DTD) {
       const doctype = this.reader.doctype();
@@ -393,6 +454,7 @@ class ReaderDispatcher {
     const handler = this.#handler;
     const reader = this.reader;
     this.#depth++;
+    this.#attributes[START_TAG_SERIAL]++;
     const qName = reader.name();
     if (!this.#namespaceAware) {
       this.#openElementNames.push(qName);

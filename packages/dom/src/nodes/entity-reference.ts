@@ -5,6 +5,8 @@ import { Node } from './node.ts';
 /** A reference to an entity; its children are the entity's, and read-only. */
 export class EntityReference extends Node {
   readonly #name: string;
+  /** Whether the entity is an included document's, which this document does not have. @internal */
+  _isIncluded = false;
 
   constructor(owner: Document | null, name: string) {
     super(owner);
@@ -20,16 +22,22 @@ export class EntityReference extends Node {
     return this.#name;
   }
 
-  /** The base URI of the entity it refers to. */
+  /** The base URI of the entity it refers to; null when this document has none. */
   override get baseURI(): string | null {
+    if (this._isIncluded) return null;
     return this._owner?.doctype?.entities.getNamedItem(this.#name)?.baseURI ?? null;
   }
 
   _shallow(owner: Document): Node {
-    return owner._entityReference(this.#name);
+    const copy = new EntityReference(owner, this.#name);
+    copy._isIncluded = this._isIncluded;
+    return copy;
   }
 
+  /** A copy that always has the content, read-only. @internal */
   override _clone(owner: Document, _deep: boolean): Node {
-    return this._shallow(owner);
+    const copy = super._clone(owner, true);
+    copy._setReadonly(true);
+    return copy;
   }
 }

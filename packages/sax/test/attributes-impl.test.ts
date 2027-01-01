@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { XMLInputFactory } from '@exemplarjs/xml';
-import { type Attributes, AttributesImpl, SAXParser } from '@/index';
+import { EXTERNAL_ENTITY, PARSER_LINK, START_TAG_SERIAL } from '@exemplarjs/xml/internal';
+import { type Attributes, AttributesImpl, type SAXHandler, SAXParser } from '@/index';
 
 /** The attributes of a document's root, as the parser gives them, copied during startElement. */
 function rootAttributes(xml: string): AttributesImpl {
@@ -65,6 +66,36 @@ describe('AttributesImpl (SAX AttributesImpl, Attributes2Impl)', () => {
     attributes.addAttribute('', 'a', 'a', 'CDATA', '1');
     attributes.setAttributes(rootAttributes('<r x="9"/>'));
     expect(lines(attributes)).toEqual([' x x CDATA 9 true']);
+  });
+
+  it('copies a start tag’s external entity and serial, until cleared or set from another parser’s attributes', () => {
+    const copied = rootAttributes('<r/>');
+    expect([copied[EXTERNAL_ENTITY], copied[START_TAG_SERIAL]]).toEqual([null, 1]);
+    copied.clear();
+    expect([copied[EXTERNAL_ENTITY], copied[START_TAG_SERIAL], copied[PARSER_LINK]]).toEqual([undefined, 0, undefined]);
+    const other = { length: 0 } as Attributes;
+    copied.setAttributes(other);
+    expect([copied[EXTERNAL_ENTITY], copied[START_TAG_SERIAL]]).toEqual([undefined, 0]);
+  });
+
+  it('leads to the locator of the parser it copies from only until the parse ends, even with an error', async () => {
+    const parser = new SAXParser();
+    for (const parse of [parser.parse.bind(parser), parser.parseAsync.bind(parser)]) {
+      for (const text of ['<r/>', '<r>']) {
+        const locators: unknown[] = [];
+        let copied = new AttributesImpl();
+        const handler: SAXHandler = {
+          setDocumentLocator: (locator) => locators.push(locator),
+          startElement: (_uri, _localName, _qName, attributes) => {
+            copied = new AttributesImpl(attributes);
+            locators.push(copied[PARSER_LINK]?.locator);
+          },
+        };
+        await Promise.allSettled([Promise.try(parse, text, handler)]);
+        expect(locators[1]).toBe(locators[0]);
+        expect(copied[PARSER_LINK]?.locator).toBeUndefined();
+      }
+    }
   });
 
   it('throws a RangeError for an index it does not have', () => {

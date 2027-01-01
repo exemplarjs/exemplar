@@ -8,32 +8,44 @@ export {
   DTD_COMPLETE,
   DTD_ITEMS,
   ELEMENT_SERIAL,
+  ENCLOSING_BASE,
+  type EnclosingBase,
   EVENT_OFFSET,
   EVENT_POSITION,
   type EntityListener,
+  EXTERNAL_ENTITY,
+  REPORTED_URI,
   HAS_FILTERS,
   INCLUDED_DECLARATIONS,
+  IS_DECLARATION_INCLUDED,
+  WITH_SYSTEM_ID,
   SET_ENTITY_LISTENER,
+  PARSER_LINK,
+  START_TAG_SERIAL,
   NAMESPACES_IN_SCOPE,
   READER_OPTIONS,
   isIndex,
   outOfRange,
 } from './cursor/internal.ts';
+export type { ExternalEntity } from './entities/entity-stack.ts';
 export { isCharacterData } from './cursor/event-type.ts';
 export { StreamReader, isReader } from './cursor/stream-reader.ts';
-export { cursorOf } from './filters/delegate.ts';
+export { cursorOf, isUnfilteredCursor, reportedEntityURI } from './filters/delegate.ts';
 export { ReaderInput } from './cursor/reader-input.ts';
 export {
   NO_LOCATION,
+  type ParserLink,
   type SAXAttributes,
   type SAXLocator,
+  ParserLocator,
   StructureCheck,
   attributeIndex,
   locationOf,
 } from './util/structure-check.ts';
+export { EntityScope } from './util/entity-scope.ts';
+export { SAXTreeHandler } from './util/sax-tree-handler.ts';
 export { EventDispatcher, reportEntity } from './events/event-dispatch.ts';
 export { consumeEvents } from './events/event-reader.ts';
-export { hasElementContent } from './cursor/core/element-content.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';
 export {

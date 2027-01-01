@@ -4,6 +4,14 @@ import { describe, expect, it } from 'vitest';
 import { type Attributes, AttributesImpl, SAXParser, XMLFilterImpl } from '@exemplarjs/sax';
 import { IllegalStateError, XMLEventFactory, XMLInputFactory } from '@exemplarjs/xml';
 import {
+  ENCLOSING_BASE,
+  EXTERNAL_ENTITY,
+  IS_DECLARATION_INCLUDED,
+  PARSER_LINK,
+  ParserLocator,
+  REPORTED_URI,
+} from '@exemplarjs/xml/internal';
+import {
   type Attr,
   type Document,
   DocumentBuilder,
@@ -50,6 +58,25 @@ function failure(send: (handler: DOMBuildingHandler) => void): unknown {
 }
 
 const NONE = new AttributesImpl();
+
+/** A parser's locator at the declaration of an included document. */
+class IncludingLocator extends ParserLocator {
+  readonly lineNumber = 1;
+  readonly columnNumber = 1;
+  readonly systemId = undefined;
+  readonly xmlVersion = '1.0';
+  readonly [EXTERNAL_ENTITY] = null;
+  readonly [ENCLOSING_BASE] = undefined;
+  readonly [PARSER_LINK] = { locator: this };
+
+  override get [IS_DECLARATION_INCLUDED](): boolean {
+    return true;
+  }
+
+  [REPORTED_URI](uri: string | undefined): string | undefined {
+    return uri;
+  }
+}
 
 describe('DOMBuildingHandler', () => {
   it.each(Object.entries(DOCUMENTS))('builds the root the source would: %s', (_name, xml) => {
@@ -204,18 +231,62 @@ describe('DOMBuildingHandler', () => {
     expect(handler.document.doctype).toBeNull();
   });
 
-  it('marks whitespace in declared element content that a source reports as characters', () => {
+  it('keeps the first of two entities of one name that a source declares (XML 1.0 §4.2)', () => {
     const handler = new DocumentBuilder().createSAXHandler();
     handler.startDocument();
     handler.startDTD('a', undefined, undefined);
-    handler.elementDecl('a', '(b*)');
+    handler.internalEntityDecl('e', 'first');
+    handler.internalEntityDecl('e', 'second');
     handler.endDTD();
     handler.startElement('', 'a', 'a', NONE);
+    handler.endElement('', 'a', 'a');
+    handler.endDocument();
+    expect([...(handler.document.doctype?.entities ?? [])].map((entity) => entity.textContent)).toEqual(['first']);
+  });
+
+  it('adds the declarations a locator says an included document has', () => {
+    const handler = new DocumentBuilder().createSAXHandler();
+    handler.setDocumentLocator(new IncludingLocator());
+    handler.startDocument();
+    handler.notationDecl('n', undefined, 'n');
+    handler.startElement('', 'a', 'a', NONE);
+    handler.endElement('', 'a', 'a');
+    handler.endDocument();
+    const { doctype } = handler.document;
+    expect([doctype?.name, [...(doctype?.notations ?? [])].map((notation) => notation.nodeName)]).toEqual(['a', ['n']]);
+  });
+
+  it('types the attributes the DTD declares, enumerations as NMTOKEN, and brings their defaults back', () => {
+    const declarations = 'e (x|y) "x" t NOTATION (n) #IMPLIED k NMTOKENS #IMPLIED xmlns:p CDATA #IMPLIED';
+    const document = viaSAX(
+      `<!DOCTYPE r [<!NOTATION n SYSTEM "n"><!ATTLIST r ${declarations}>]><r e="y" t="n" k="a b" xmlns:p="urn:p" u="z"/>`
+    );
+    const root = document.documentElement as Element;
+    const typeOf = (name: string): string | null | undefined => root.getAttributeNode(name)?.schemaTypeInfo.typeName;
+    expect(['e', 't', 'k', 'xmlns:p', 'u'].map((name) => typeOf(name))).toEqual([
+      'NMTOKEN',
+      'NOTATION',
+      'NMTOKENS',
+      'CDATA',
+      null,
+    ]);
+    root.removeAttribute('e');
+    expect(root.getAttribute('e')).toBe('x');
+  });
+
+  it('marks the whitespace a source reports as ignorable', () => {
+    const handler = new DocumentBuilder().createSAXHandler();
+    handler.startDocument();
+    handler.startElement('', 'a', 'a', NONE);
+    handler.ignorableWhitespace('  ');
+    handler.startElement('', 'b', 'b', NONE);
+    handler.endElement('', 'b', 'b');
     handler.characters('  ');
     handler.endElement('', 'a', 'a');
     handler.endDocument();
-    const space = (handler.document.documentElement as Element).firstChild as Text;
-    expect(space.isElementContentWhitespace).toBe(true);
+    const { firstChild, lastChild } = handler.document.documentElement as Element;
+    const isIgnorable = [firstChild, lastChild].map((space) => (space as Text).isElementContentWhitespace);
+    expect(isIgnorable).toEqual([true, false]);
   });
 
   it('passes over whitespace and skipped entities outside the root', () => {

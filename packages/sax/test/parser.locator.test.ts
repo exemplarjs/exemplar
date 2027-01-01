@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { XMLInputFactory } from '@exemplarjs/xml';
+import { type Location, XMLInputFactory } from '@exemplarjs/xml';
+import { StreamReaderDelegate } from '@exemplarjs/xml/filters';
+import { type ParserLocator, REPORTED_URI, type SAXLocator } from '@exemplarjs/xml/internal';
 import { type Locator, type SAXHandler, SAXParser } from '@/index';
 
 /** A handler that notes, at each element start and end, the locator's line and column. */
@@ -164,6 +166,44 @@ describe('the SAX locator (Locator2)', () => {
     expect(identifiers(new TextEncoder().encode('<a/>')).encoding?.toUpperCase()).toBe('UTF-8');
     const utf16 = new Uint8Array([0xfe, 0xff, 0, 0x3c, 0, 0x61, 0, 0x2f, 0, 0x3e]);
     expect(identifiers(utf16).encoding?.toUpperCase()).toBe('UTF-16BE');
+  });
+});
+
+describe('the URI the SAX locator gives a file', () => {
+  /** What the parser's locator says it, and a filter's locator made from it, give a file the event is not in. */
+  function reportedURIs(source: Parameters<SAXParser['parse']>[0]): (string | undefined)[] {
+    const given: (string | undefined)[] = [];
+    new SAXParser().parse(source, {
+      setDocumentLocator: (locator: SAXLocator) => {
+        const moved = {
+          lineNumber: 1,
+          columnNumber: 1,
+          xmlVersion: '1.0',
+          get systemId() {
+            return locator.systemId?.replace('file:', 'https:');
+          },
+        };
+        for (const other of [locator, moved])
+          given.push((locator as ParserLocator)[REPORTED_URI]('file:///e.xml', other));
+        given.push(locator.systemId);
+      },
+    });
+    return given;
+  }
+
+  it('is the file’s own, or what a filter’s locator makes of it, and leaves its systemId alone', () => {
+    expect(reportedURIs('<a/>')).toEqual(['file:///e.xml', 'https:///e.xml', undefined]);
+  });
+
+  it('is what a delegate makes of it', () => {
+    class RelocatingDelegate extends StreamReaderDelegate {
+      override location(): Location {
+        const location = super.location();
+        return { ...location, systemId: location.systemId?.replace('e.xml', 'moved.xml') } as Location;
+      }
+    }
+    const reader = new RelocatingDelegate(new XMLInputFactory().createStreamReader('<a/>'));
+    expect(reportedURIs(reader)).toEqual(['file:///moved.xml', 'https:///moved.xml', undefined]);
   });
 });
 

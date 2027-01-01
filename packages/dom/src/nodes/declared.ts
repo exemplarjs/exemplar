@@ -23,4 +23,11 @@ export abstract class Declared extends Node {
   override get baseURI(): string | null {
     return this._baseURI ?? this._owner?.baseURI ?? null;
   }
+
+  /** A copy with the base URI, which importing the node leaves out. @internal */
+  override _clone(owner: Document, deep: boolean): Node {
+    const copy = super._clone(owner, deep) as Declared;
+    copy._baseURI = this._baseURI;
+    return copy;
+  }
 }

@@ -1,4 +1,13 @@
-import { attributeIndex, ErrorFactory } from '@exemplarjs/xml/internal';
+import {
+  attributeIndex,
+  ErrorFactory,
+  EXTERNAL_ENTITY,
+  type ExternalEntity,
+  PARSER_LINK,
+  type ParserLink,
+  type SAXAttributes,
+  START_TAG_SERIAL,
+} from '@exemplarjs/xml/internal';
 import type { Attributes } from './handler.ts';
 
 /** One attribute an `AttributesImpl` holds. */
@@ -30,6 +39,12 @@ export class AttributesImpl implements Attributes {
   /** The attributes held, in the first `#count` places; the array keeps its size when attributes go. */
   readonly #held: Held[] = [];
   #count = 0;
+  /** The external entity the copied attributes' start tag is in, as they gave it. @internal */
+  [EXTERNAL_ENTITY]: ExternalEntity | null | undefined;
+  /** The number of that start tag. @internal */
+  [START_TAG_SERIAL] = 0;
+  /** The link to the locator of the parser that read it. @internal */
+  [PARSER_LINK]: ParserLink | undefined;
 
   /** A list holding a copy of the attributes given, or an empty one. */
   constructor(attributes?: Attributes) {
@@ -88,6 +103,10 @@ export class AttributesImpl implements Attributes {
   /** Replaces every attribute with a copy of those given. */
   setAttributes(attributes: Attributes): void {
     this.clear();
+    const source: SAXAttributes = attributes;
+    this[EXTERNAL_ENTITY] = source[EXTERNAL_ENTITY];
+    this[START_TAG_SERIAL] = source[START_TAG_SERIAL] ?? 0;
+    this[PARSER_LINK] = source[PARSER_LINK];
     const length = attributes.length;
     for (let i = 0; i < length; i++) {
       this.#held[i] = {
@@ -112,6 +131,9 @@ export class AttributesImpl implements Attributes {
   /** Removes every attribute. */
   clear(): void {
     this.#count = 0;
+    this[EXTERNAL_ENTITY] = undefined;
+    this[START_TAG_SERIAL] = 0;
+    this[PARSER_LINK] = undefined;
   }
 
   setURI(index: number, uri: string): void {

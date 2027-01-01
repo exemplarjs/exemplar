@@ -139,6 +139,12 @@ describe('intra-document references (XInclude §4.2)', () => {
     );
   });
 
+  it('gives the text that replaces an inclusion it selects (§4.2)', () => {
+    const files: Files = { 'file:///doc/note.txt': 'Some text' };
+    const main = `<r ${XI}><xi:include href="note.txt" parse="text"/><m><xi:include xpointer="element(/1/1)"/></m></r>`;
+    expect(read(files, main)).toContain('<m>Some text</m>');
+  });
+
   it('processes the inclusions in what it selects (§4.2)', () => {
     const main = `<r ${XI}><s xml:id="s"><xi:include href="part.xml" xpointer="q"/></s><xi:include xpointer="s"/></r>`;
     expect(plain(main)).toBe(`<r ${XI}><s xml:id="s"><q xml:id="q">Q</q></s><s xml:id="s"><q xml:id="q">Q</q></s></r>`);

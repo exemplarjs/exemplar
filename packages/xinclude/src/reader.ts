@@ -7,21 +7,29 @@ import {
   ResolutionError,
   type ResolvedSource,
   type Source,
+  type SourceObject,
   type StreamFilter,
   XMLError,
 } from '@exemplarjs/xml';
 import {
   ignoreRejection,
   ADD_FILTER,
+  ANCESTOR_XML_ATTRIBUTES,
   ATTRIBUTE_DEFAULT,
   type AsyncInputSource,
   type DecoderRegistry,
+  ENCLOSING_BASE,
+  type EnclosingBase,
   type EntityListener,
   ErrorFactory,
+  EXTERNAL_ENTITY,
+  type ExternalEntity,
   HAS_FILTERS,
+  hasScheme,
   INCLUDED_DECLARATIONS,
   isAllWhitespace,
   isCharacterData,
+  NAMESPACES_IN_SCOPE,
   SET_ENTITY_LISTENER,
   type InputSource,
   openSource,
@@ -29,6 +37,7 @@ import {
   escapeAndResolveTargetURI,
 } from '@exemplarjs/xml/internal';
 import { Declarations } from './declarations.ts';
+import { createBoundaryListener, EntityFilter } from './entities.ts';
 import {
   attributeProblem,
   headersOf,
@@ -39,7 +48,7 @@ import {
   isIntraDocumentLoop,
 } from './include.ts';
 import { Inclusion } from './inclusion.ts';
-import { endTagOverlay, type NamespaceDeclaration, NO_FIXUPS, topOverlay } from './overlay.ts';
+import { endTagOverlay, type NamespaceDeclaration, topOverlay } from './overlay.ts';
 import { parsePointer, type PointerScheme, Selection } from './pointer.ts';
 import {
   contentOf,
@@ -51,21 +60,22 @@ import {
   ResourceError,
   type Resume,
 } from './resources.ts';
-import { type Parent, type Scope, ScopeStack } from './scopes.ts';
-import { SplicingReader } from './splice.ts';
+import { BaseURI, type Parent, type Scope, ScopeStack, xmlAttributeList } from './scopes.ts';
+import { type EntityBoundary, SplicingReader } from './splice.ts';
 import { includedText, TextInclusionError } from './text.ts';
 
 // Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const { START_ELEMENT, END_ELEMENT, CHARACTERS, SPACE, START_DOCUMENT, END_DOCUMENT, DTD, NEED_INPUT } = EventType;
+const { START_ELEMENT, END_ELEMENT, CHARACTERS, SPACE, START_DOCUMENT, END_DOCUMENT, DTD } = EventType;
+const { NEED_INPUT, START_ENTITY, END_ENTITY } = EventType;
 
 /** The XInclude namespace. */
 export const XINCLUDE_NAMESPACE = 'http://www.w3.org/2001/XInclude';
 
-/** What `xincludeProcessor()` takes: whether included elements get `xml:base` and `xml:lang`. */
+/** What `xincludeProcessor()` takes: whether the elements that replace an xi:include get `xml:base` and `xml:lang`. */
 export interface XIncludeOptions {
-  /** Whether an included element gets an `xml:base` saying where it came from; true by default. */
+  /** Whether an included element, or one of a fallback, gets an `xml:base` keeping its base URI; true by default. */
   readonly fixupBaseURIs?: boolean;
-  /** Whether an included element gets an `xml:lang` keeping the language it had; true by default. */
+  /** Whether an included element, or one of a fallback, gets an `xml:lang` keeping its language; true by default. */
   readonly fixupLanguage?: boolean;
 }
 
@@ -98,10 +108,8 @@ interface OpenInclude {
   fallbackCount: number;
   /** The depth of the xi:fallback being read, or NO_DEPTH. */
   fallbackDepth: number;
-  /** The namespace declarations added to the fallback element at the top, for its end tag. */
+  /** The namespace declarations added to the last start tag at the top of what replaces it, for its end tag. */
   declarations: readonly NamespaceDeclaration[];
-  /** For a root xi:include, the elements it has been replaced with so far. */
-  rootElementCount: number;
 }
 
 /**
@@ -122,24 +130,31 @@ export class XIncludeReader extends SplicingReader {
   readonly #registry: DecoderRegistry;
   readonly #context: InclusionContext;
   readonly #documentURI: string;
+  /** What the document's relative references resolve against. */
+  readonly #baseURI: BaseURI;
   /** The document being included, if any. */
   #inclusion: Inclusion | undefined;
   /** The xi:include elements open around the current event, innermost last. */
   readonly #openIncludes: OpenInclude[] = [];
   #filters: StreamFilter[] | undefined;
-  #listener: EntityListener | undefined;
+  /** Tells the listener, if any, of the entities in the document's own content that is given. */
+  #entityFilter: EntityFilter | undefined;
+  /** What to report before reading on: entity starts and ends, and the step for the start tag that follows them. */
+  readonly #eventQueue: (EntityBoundary | (() => number))[] = [];
+  /** Accepts the events for the starts and ends of those entities, and queues those that were deferred. */
+  readonly #boundaryFilter = this.#createEntityFilter(createBoundaryListener(this, this.#eventQueue));
   /** The resolver's answer the reader waits for, if any. */
   readonly #pending = new Pending();
   /** The unparsed entities and notations the document declares, and those included content has brought in. */
   readonly #declarations = new Declarations(this, (declaration) => this.#declaredDifferently(declaration));
-  /** For an isIntraDocument-document reference: what the pointer selects from this document's source, before its inclusions. */
+  /** For a reference into its own document: what the pointer selects from the source, before its inclusions. */
   readonly #selection: Selection | undefined;
   /** What is in scope above the selected element, once it is found. */
   #origin: Scope | undefined;
   /** Whether the selected element has ended, which ends what this reader gives. */
   #selectionEnded = false;
-  /** The error that ended the document, thrown again by every later call. */
-  #endedBy: XMLError | undefined;
+  /** The error that ended the document, thrown again by every later call; read as the cursor is made, before any `#` field. @internal */
+  _endedBy: XMLError | undefined;
   /** What is in scope at each of the document's own open elements. */
   readonly #scopes: ScopeStack;
 
@@ -159,8 +174,9 @@ export class XIncludeReader extends SplicingReader {
     this.#options = options;
     this.#registry = registry;
     this.#documentURI = inputSource.systemId ?? inputSource.baseURI ?? '';
+    this.#baseURI = new BaseURI(inputSource.baseURI, inputSource.systemId ?? '');
     this.#context = context;
-    this.#scopes = new ScopeStack(this.#documentURI);
+    this.#scopes = new ScopeStack(this.#baseURI);
     if (pointer.length > 0) this.#selection = new Selection(pointer);
   }
 
@@ -183,7 +199,7 @@ export class XIncludeReader extends SplicingReader {
   // Reading
 
   override next(): EventType {
-    if (this.#endedBy !== undefined) throw this.#endedBy;
+    if (this._endedBy !== undefined) throw this._endedBy;
     try {
       for (;;) {
         const event = this.#readStep();
@@ -193,33 +209,50 @@ export class XIncludeReader extends SplicingReader {
       }
     } catch (error) {
       // An XMLError thrown here ends the document (§1.2); anything else, such as misuse, does not.
-      if (error instanceof XMLError) this.#endedBy = error;
+      if (error instanceof XMLError) this._endedBy = error;
       throw error;
     }
   }
 
+  /** Whether there are more events; none after an error that ended the document. */
+  override hasNext(): boolean {
+    return this._endedBy === undefined && this.eventType() !== END_DOCUMENT;
+  }
+
   /** Whether every filter accepts the current event. */
   #filtersAccept(): boolean {
-    for (const filter of this.#filters ?? []) if (!filter(this)) return false;
-    return true;
+    return this.#filters === undefined || this.#filters.every((filter) => filter(this));
   }
 
   /** The next event from a resolver's answer, an included document or the document's own; SKIP when there is none. */
   #readStep(): number {
     this.clearChanges();
-    if (this.#pending.waiting) return this.#tryInclusionStep(() => this.#pending.resume());
+    if (this.#eventQueue.length > 0) return this.#takeQueued();
+    if (this.#pending.waiting) return this.#resumeInclusion();
     const inclusion = this.#inclusion;
-    if (inclusion !== undefined && !inclusion.done) return this.#includedEvent(inclusion);
-    if (inclusion !== undefined) this.#endInclusion(inclusion);
-    this.setView(undefined);
+    if (inclusion !== undefined) return inclusion.done ? this.#endInclusion(inclusion) : this.#includedEvent(inclusion);
     if (this.#selectionEnded) return END_DOCUMENT;
     const event = super.next();
     // Accessors answer for the event read while it is looked at.
     this.setEvent(event);
     if (event === NEED_INPUT) return event;
-    const selection = this.#selection;
-    if (selection !== undefined && selection.depth === undefined) return this.#seekSelection(selection, event);
+    if (event === START_ENTITY || event === END_ENTITY) return this.#boundaryFilter.accept(this, event) ? event : SKIP;
+    if (this.#isSeeking()) return this.#seekSelection(this.#selection as Selection, event);
     return this.#ownEvent(event);
+  }
+
+  /** Takes the next event from the queue, or runs the step there. */
+  #takeQueued(): number {
+    const queued = this.#eventQueue.shift() as EntityBoundary | (() => number);
+    if (typeof queued === 'function') return queued();
+    this.setBoundary(queued);
+    return queued.type;
+  }
+
+  /** Queues the step that reports a selected start tag, after the starts of the entities around it. */
+  #enqueueStep(step: () => number): number {
+    this.#eventQueue.push(step);
+    return this.#takeQueued();
   }
 
   /** Waits for a resolver's answer, or for an included document to read on. */
@@ -244,7 +277,8 @@ export class XIncludeReader extends SplicingReader {
     const depth = this.#scopes.depth;
     if (!selection.select(this, depth)) return SKIP;
     this.#origin = this.#scopes.scopeAt(depth - 1);
-    return this.#ownStartTag();
+    this.#flushEntities();
+    return this.#enqueueStep(() => this.#ownStartTag());
   }
 
   /** An event of the document's own. */
@@ -285,8 +319,7 @@ export class XIncludeReader extends SplicingReader {
     const openInclude = this.#openIncludes.at(-1);
     if (openInclude?.fallbackDepth === NO_DEPTH) return this.#startInsideInclude(openInclude);
     if (this.ownNamespaceURI() === XINCLUDE_NAMESPACE) return this.#xincludeElement();
-    if (openInclude !== undefined && this.#scopes.depth === openInclude.fallbackDepth + 1)
-      this.#fixUpFallbackTop(openInclude);
+    if (openInclude !== undefined && this.#scopes.depth === openInclude.fallbackDepth + 1) this.#fixUpTop(openInclude);
     return START_ELEMENT;
   }
 
@@ -309,7 +342,8 @@ export class XIncludeReader extends SplicingReader {
     this.#openIncludes.pop();
     if (openInclude.failure !== undefined && openInclude.fallbackCount === 0)
       this.#fatal(openInclude.failure.code, openInclude.failure.message);
-    if (openInclude.parent.isRoot && openInclude.rootElementCount !== 1) this.#failNotOneRoot();
+    const { isRoot, rootElementCount } = openInclude.parent;
+    if (isRoot && this.#openIncludes.length === 0 && rootElementCount !== 1) this.#failNotOneRoot();
     return SKIP;
   }
 
@@ -320,7 +354,10 @@ export class XIncludeReader extends SplicingReader {
     if (local !== 'fallback') this.#fatal(ErrorCode.XINCLUDE_STRUCTURE, `xi:${local} cannot be inside xi:include`);
     if (++openInclude.fallbackCount > 1)
       this.#fatal(ErrorCode.XINCLUDE_STRUCTURE, 'xi:include holds more than one xi:fallback');
-    if (openInclude.failure !== undefined) openInclude.fallbackDepth = this.#scopes.depth;
+    if (openInclude.failure !== undefined) {
+      openInclude.fallbackDepth = this.#scopes.depth;
+      this.#flushEntities();
+    }
     return SKIP;
   }
 
@@ -334,34 +371,31 @@ export class XIncludeReader extends SplicingReader {
 
   // Own elements
 
-  /** The include parent of an xi:include at the current depth. */
+  /** The include parent of an xi:include at the current depth; at the top of a fallback, that of the xi:include around it. */
   #includeParent(): Parent {
     const parentDepth = this.#scopes.depth - 1;
-    return { ...this.#scopes.scopeAt(parentDepth), isRoot: parentDepth === 0 && this.#selection === undefined };
+    const outer = this.#openIncludes.at(-1);
+    if (outer?.fallbackDepth === parentDepth) return outer.parent;
+    const isRoot = parentDepth === 0 && this.#selection === undefined;
+    return { ...this.#scopes.scopeAt(parentDepth), isRoot, rootElementCount: 0 };
   }
 
-  /** A start tag at the top of a fallback in use: it keeps the namespaces the xi: elements around it declared. */
-  #fixUpFallbackTop(openInclude: OpenInclude): void {
-    openInclude.declarations = this.#setTopOverlay(
-      openInclude,
-      this,
-      this.#scopes.scopeAt(this.#scopes.depth),
-      NO_FIXUPS
-    );
-  }
-
-  /** Sets the overlay for a start tag at the top of what replaces an xi:include; returns its declarations, for its end tag. */
-  #setTopOverlay(
-    openInclude: OpenInclude,
-    tag: XIncludeReader,
-    scope: Scope,
-    fixups: Fixups
-  ): readonly NamespaceDeclaration[] {
+  /**
+   * Fixes up a start tag at the top of what replaces an xi:include, included or in its fallback, with the
+   * xml:base, xml:lang and namespaces it needs.
+   */
+  #fixUpTop(openInclude: OpenInclude): void {
+    const { parent } = openInclude;
+    const scopes = this.#currentScopes;
     // Only one element may replace an xi:include at the root.
-    if (openInclude.parent.isRoot && ++openInclude.rootElementCount > 1) this.#failNotOneRoot();
-    const overlay = topOverlay(tag, scope, openInclude.parent, fixups, this.#options.namespacePrefixes);
+    if (parent.isRoot && ++parent.rootElementCount > 1) this.#failNotOneRoot();
+    const { enclosingBaseURI } = scopes;
+    const scope = { ...scopes.scopeAt(scopes.depth), enclosingBaseURI, entity: this[EXTERNAL_ENTITY] };
+    const overlay = topOverlay(this, scope, parent, this.#context.settings, this.#options.namespacePrefixes);
     this.setOverlay(overlay);
-    return overlay?.declarations ?? [];
+    openInclude.declarations = overlay?.declarations ?? [];
+    // From here on, the scopes are those of the result.
+    scopes.reparent(parent, this);
   }
 
   // xi:include
@@ -374,7 +408,7 @@ export class XIncludeReader extends SplicingReader {
     const parent = this.#includeParent();
     const depth = this.#scopes.depth;
     this.#openIncludes.push(newOpenInclude(depth, parent));
-    const base = this.#scopes.baseAt(depth);
+    const base = this.#scopes.scopeAt(depth).sourceBase.uri;
     return this.#tryInclusionStep(() =>
       include.parse === 'text' ? this.#acquireText(include, base, parent) : this.#acquireXml(include, base, parent)
     );
@@ -413,6 +447,11 @@ export class XIncludeReader extends SplicingReader {
       this.#inclusion = this.#openInclusion(source, uri, schemes, parent, inclusionKey(uri, xpointer), isIntraDocument);
       return SKIP;
     });
+  }
+
+  /** Goes on with an inclusion that waited for a resolver's answer. */
+  #resumeInclusion(): number {
+    return this.#tryInclusionStep(() => this.#pending.resume());
   }
 
   /** Runs a step of an inclusion; a resource error leaves the xi:include to its fallback. */
@@ -460,20 +499,20 @@ export class XIncludeReader extends SplicingReader {
     isIntraDocument: boolean
   ): Inclusion {
     // A pointer into another document reads it after its inclusions; one into this document, its source.
-    const reader = this.#includedReader(source, uri, key, isIntraDocument ? schemes : []);
-    return new Inclusion(reader, uri, schemes, parent, key, isIntraDocument);
+    const [pointer, baseURI] = isIntraDocument ? [schemes, this.#baseURI.uri] : [[], uri];
+    const reader = this.#includedReader({ ...source, systemId: uri, baseURI }, key, pointer);
+    const inclusion = new Inclusion(reader, uri, schemes, parent, key, isIntraDocument, this.#eventQueue);
+    inclusion.setEntityListener(this.#entityFilter?.listener);
+    return inclusion;
   }
 
-  /** A reader for an included document, which carries on the chain of inclusions and the listener for entities. */
-  #includedReader(source: ResolvedSource, uri: string, key: string, pointer: readonly PointerScheme[]): XIncludeReader {
-    const object = { ...source, systemId: uri };
-    const inputSource = openSource(object, this.#registry);
+  /** A reader for an included document, which carries on the chain of inclusions. */
+  #includedReader(source: SourceObject, key: string, pointer: readonly PointerScheme[]): XIncludeReader {
+    const inputSource = openSource(source, this.#registry);
     const context = { ...this.#context, chain: [...this.#context.chain, key] };
     // An asynchronous reader reads included documents with asynchronous readers, which wait for resolvers too.
     const input = this.#context.async ? { inputSource, queue: undefined, pump: undefined } : undefined;
-    const reader = new XIncludeReader(object, inputSource, this.#options, this.#registry, input, context, pointer);
-    if (this.#listener !== undefined) reader[SET_ENTITY_LISTENER](this.#listener);
-    return reader;
+    return new XIncludeReader(source, inputSource, this.#options, this.#registry, input, context, pointer);
   }
 
   /** Gets a resource, the current document for an empty href, and goes on with it at once or once a resolver answers. */
@@ -505,23 +544,30 @@ export class XIncludeReader extends SplicingReader {
 
   // Included documents
 
+  /** Ends a finished inclusion, which queues the ends of the entities around what it gave. */
+  #endInclusion(inclusion: Inclusion): number {
+    inclusion.close();
+    this.#inclusion = undefined;
+    this.setView(undefined);
+    return SKIP;
+  }
+
   /** The next event of the included document, as this reader gives it; SKIP for one it passes over. */
   #includedEvent(inclusion: Inclusion): number {
     const reader = inclusion.reader;
-    const event = reader.next();
     this.setView(reader);
+    const event = reader.next();
     this.setEvent(event);
     switch (event) {
       case START_ELEMENT: {
         const given = inclusion.enter();
         if (given === 'skipped') return SKIP;
-        if (given === 'top') this.#fixUpIncludedTop(inclusion);
-        return this.#emitIncludedStartTag(reader);
+        return given === 'top' ? this.#includedTop(reader) : this.#emitIncludedStartTag(reader);
       }
       case END_ELEMENT: {
         const given = inclusion.leave();
         if (given === 'skipped') return SKIP;
-        if (given === 'top') this.setOverlay(endTagOverlay(inclusion.declarations));
+        if (given === 'top') this.setOverlay(endTagOverlay((this.#openIncludes.at(-1) as OpenInclude).declarations));
         return END_ELEMENT;
       }
       case END_DOCUMENT: {
@@ -534,18 +580,31 @@ export class XIncludeReader extends SplicingReader {
       case NEED_INPUT: {
         return event;
       }
+      case START_ENTITY:
+      case END_ENTITY: {
+        return inclusion.boundaryFilter.accept(reader, event) ? event : SKIP;
+      }
       default: {
         return this.#includedContent(inclusion, event);
       }
     }
   }
 
+  /** The top start tag an inclusion gives, after the starts of the entities around it. */
+  #includedTop(reader: XIncludeReader): number {
+    return this.#enqueueStep(() => {
+      this.#fixUpTop(this.#openIncludes.at(-1) as OpenInclude);
+      return this.#emitIncludedStartTag(reader);
+    });
+  }
+
   /** Text, comments and PIs: given inside the selected element, and for a whole document at its top level too. */
   #includedContent(inclusion: Inclusion, event: EventType): number {
     if (!inclusion.includesContent()) return SKIP;
-    // An included document's top-level white space is dropped, unless it now lies outside the document element.
     if (inclusion.scopes.depth > 0 || !isCharacterData(event)) return event;
-    return inclusion.parent.isRoot ? this.#textOutsideRoot(inclusion.reader.text()) : SKIP;
+    if (inclusion.parent.isRoot) return this.#textOutsideRoot(inclusion.reader.text());
+    // Another document's top-level text is white space, which is dropped; this one's is what a selected xi:include gives.
+    return inclusion.isIntraDocument ? event : SKIP;
   }
 
   /** An included start tag about to be given: the unparsed entities and notations it names join this document's. */
@@ -575,7 +634,7 @@ export class XIncludeReader extends SplicingReader {
 
   /** Reads an included document again, to give the element at the child sequence the winning part identified. */
   #rereadForLaterScheme(inclusion: Inclusion, steps: readonly number[]): number {
-    inclusion.reader.close();
+    inclusion.close();
     const scheme: PointerScheme = { kind: 'element', id: undefined, steps };
     const { uri, parent, key, isIntraDocument } = inclusion;
     return this.#tryInclusionStep(() =>
@@ -583,24 +642,6 @@ export class XIncludeReader extends SplicingReader {
         this.#inclusion = this.#openInclusion(source, uri, [scheme], parent, key, isIntraDocument);
         return SKIP;
       })
-    );
-  }
-
-  /** Closes a finished inclusion's reader. */
-  #endInclusion(inclusion: Inclusion): void {
-    inclusion.reader.close();
-    this.#inclusion = undefined;
-  }
-
-  /** A start tag at the top of what an inclusion gives: fixed up with xml:base, xml:lang and the namespaces it needs. */
-  #fixUpIncludedTop(inclusion: Inclusion): void {
-    const { reader, scopes } = inclusion;
-    const openInclude = this.#openIncludes.at(-1) as OpenInclude;
-    inclusion.declarations = this.#setTopOverlay(
-      openInclude,
-      reader,
-      scopes.scopeAt(scopes.depth),
-      this.#context.settings
     );
   }
 
@@ -637,24 +678,80 @@ export class XIncludeReader extends SplicingReader {
     return this.#filters !== undefined;
   }
 
+  /** The listener hears of the document's own entities, and of those of a document being included. */
   override [SET_ENTITY_LISTENER](listener: EntityListener | undefined): void {
-    this.#listener = listener;
-    super[SET_ENTITY_LISTENER](listener === undefined ? undefined : this.#ownEntities(listener));
+    this.#entityFilter = listener && this.#createEntityFilter(listener);
+    super[SET_ENTITY_LISTENER](this.#entityFilter);
+    this.#inclusion?.setEntityListener(this.#entityFilter?.listener);
   }
 
-  /** Passes on the entities expanded in the document's own content, not those in content an xi:include ignores (§3.1). */
-  #ownEntities(listener: EntityListener): EntityListener {
-    const ignored = (): boolean => this.#openIncludes.at(-1)?.fallbackDepth === NO_DEPTH;
-    return {
-      startEntity: (name) => {
-        if (!ignored()) listener.startEntity(name);
-      },
-      endEntity: (name) => {
-        if (!ignored()) listener.endEntity(name);
-      },
-      externalEntity: (name, inputEncoding, xmlEncoding, xmlVersion) =>
-        listener.externalEntity?.(name, inputEncoding, xmlEncoding, xmlVersion),
-    };
+  /** Creates a filter that passes on to a listener the entities in the document's own content that is reported. */
+  #createEntityFilter(listener: EntityListener): EntityFilter {
+    return new EntityFilter(
+      listener,
+      () => this.#reportsOwnContent(),
+      () => this.#isSeeking()
+    );
+  }
+
+  /** Reports the deferred starts of the entities open in the document's own content. */
+  #flushEntities(): void {
+    this.#entityFilter?.flush();
+    this.#boundaryFilter.flush();
+  }
+
+  /** Whether a source selection's element is still to come; the pointer selects only a part of an entity open around it. */
+  #isSeeking(): boolean {
+    return this.#selection !== undefined && this.#selection.depth === undefined;
+  }
+
+  /** Whether the document's own content is given: what a pointer selects, if any, but nothing an xi:include ignores (§3.1). */
+  #reportsOwnContent(): boolean {
+    return !this.#isSeeking() && this.#openIncludes.at(-1)?.fallbackDepth !== NO_DEPTH;
+  }
+
+  /** Included content is in the external entity the xi:include is in, unless it comes from another one. */
+  override get [EXTERNAL_ENTITY](): ExternalEntity | undefined {
+    const own = this.ownExternalEntity();
+    const inclusion = this.#inclusion;
+    const included = inclusion?.reader[EXTERNAL_ENTITY];
+    // A pointer into this document reads the entity the xi:include is in again.
+    const isOwn = included === undefined || (inclusion?.isIntraDocument === true && included.uri === own?.uri);
+    return isOwn ? own : included;
+  }
+
+  /** An included element has the bindings around the xi:include in scope too. */
+  override [NAMESPACES_IN_SCOPE](): ReadonlyMap<string, string> {
+    return this.#inclusion === undefined ? super[NAMESPACES_IN_SCOPE]() : this.#resultScope(0).namespaces;
+  }
+
+  /** Those of an xi:include and its fallback are left out, as the result has neither. */
+  override [ANCESTOR_XML_ATTRIBUTES](): readonly [string, string][] {
+    if (this.#openIncludes.length === 0) return super[ANCESTOR_XML_ATTRIBUTES]();
+    return xmlAttributeList(this.#resultScope(1).xmlAttributes);
+  }
+
+  /** What replaces an xi:include has the base URI around it in the result: an absolute one alone, else with the URI it starts from. */
+  override get [ENCLOSING_BASE](): EnclosingBase {
+    if (this.#openIncludes.length === 0) return super[ENCLOSING_BASE];
+    const { enclosingBaseURI } = this.#currentScopes;
+    const startURI = hasScheme(enclosingBaseURI)
+      ? enclosingBaseURI
+      : (this[EXTERNAL_ENTITY]?.uri ?? this.#baseURI.enclosingURI);
+    return { startURI: startURI || undefined, references: enclosingBaseURI === startURI ? [] : [enclosingBaseURI] };
+  }
+
+  /** What is in scope in the document the current event is from, this one or one being included. */
+  get #currentScopes(): ScopeStack {
+    return this.#inclusion?.scopes ?? this.#scopes;
+  }
+
+  /** What the result has in scope `levels` above the element whose tag the reader is at. */
+  #resultScope(levels: number): Scope {
+    const scopes = this.#currentScopes;
+    // An end tag has left its element.
+    const depth = this.eventType() === END_ELEMENT ? scopes.depth + 1 : scopes.depth;
+    return scopes.scopeAt(depth - levels);
   }
 
   override [INCLUDED_DECLARATIONS](): readonly DtdItem[] {
@@ -664,13 +761,5 @@ export class XIncludeReader extends SplicingReader {
 
 /** The record of an xi:include at a depth, before anything is known of what replaces it. */
 function newOpenInclude(depth: number, parent: Parent): OpenInclude {
-  return {
-    depth,
-    parent,
-    failure: undefined,
-    fallbackCount: 0,
-    fallbackDepth: NO_DEPTH,
-    declarations: [],
-    rootElementCount: 0,
-  };
+  return { depth, parent, failure: undefined, fallbackCount: 0, fallbackDepth: NO_DEPTH, declarations: [] };
 }

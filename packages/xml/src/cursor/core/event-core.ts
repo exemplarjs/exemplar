@@ -150,7 +150,7 @@ export class EventCore {
     return true;
   }
 
-  /** Reads tokens until one makes an event, and returns it; first finishes what the last event left to do. */
+  /** The next event, or entity start or end to report, once what the last event left to do is done. */
   advance(): EventType {
     if (this.event === EventCode.END_DOCUMENT || this.literalText !== undefined || this.#resumeToken !== 0) {
       return this.resume();
@@ -172,7 +172,7 @@ export class EventCore {
       const event = this.resumeOrStart();
       if (event !== undefined) return event;
     }
-    return this.nextEvent();
+    return this.processing.queuedBoundaryType ?? this.nextEvent();
   }
 
   /** As in StAX, a call that fails leaves the reader at its last event, so an element whose end it was comes back. */
@@ -196,20 +196,18 @@ export class EventCore {
     releaseMatchedText();
   }
 
-  /** Points the location at the token the last call failed on, where the events reported before its error are. */
-  pointAtFailedToken(): void {
-    this.tokenizer = this.entities.current;
-    this.offset = this.tokenizer.bufferOffset + this.tokenizer.tokenStart;
-  }
-
-  /** Reads tokens until one makes an event; counts the event toward the entity limits when an entity produced it. */
+  /** Reads tokens until one makes an event or a boundary; counts an event toward the entity limits when an entity produced it. */
   private nextEvent(): EventType {
     for (;;) {
       const tokenizer = this.tokenizer;
       const kind = tokenizer.next();
       this.offset = tokenizer.bufferOffset + tokenizer.tokenStart;
       const event = this.toEvent(kind);
-      if (event === undefined) continue;
+      if (event === undefined) {
+        const boundaryType = this.processing.queuedBoundaryType;
+        if (boundaryType !== undefined) return boundaryType;
+        continue;
+      }
       if (this.entities.depth > 0 && event !== EventCode.NEED_INPUT) this.expander.countNode();
       return event;
     }

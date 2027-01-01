@@ -97,7 +97,10 @@ export class AttributeCollector {
     if (this.listed) this.#listAll(tokenizer, declared);
     const count = this.listed ? this.list.count : tokenizer.attributeCount;
     const present = this.#classify(tokenizer, count);
-    if (!namespaceAware) return;
+    if (!namespaceAware) {
+      if ((present & AttributeKind.PREFIXED) !== 0) this.#recordXmlAttributes(count, elementDepth);
+      return;
+    }
     if ((present & AttributeKind.XMLNS) !== 0) this.#declareNamespaces(tokenizer, count);
     if (tokenizer.nameFirstColon >= 0) this.#scopes.bindElement(tokenizer, elementDepth);
     if ((present & AttributeKind.PREFIXED) !== 0) {
@@ -228,6 +231,14 @@ export class AttributeCollector {
     return this.#scopes.resolvePrefix(tokenizer, name, 0, name.indexOf(':'), errorIndex);
   }
 
+  /** Records the `xml:` attributes of a start tag read without namespaces, which binds no prefix. */
+  #recordXmlAttributes(count: number, elementDepth: number): void {
+    for (let i = 0; i < count; i++) {
+      const isPrefixed = ((this.#kinds[i] as number) & AttributeKind.PREFIXED) !== 0;
+      if (isPrefixed && this.name(i).startsWith('xml:')) this.#recordXmlAttribute(i, elementDepth);
+    }
+  }
+
   /** Records an `xml:` attribute of the element at `elementDepth`; `xml:id` is recorded once checked. */
   #recordXmlAttribute(tagIndex: number, elementDepth: number): void {
     const name = this.name(tagIndex);
@@ -281,9 +292,9 @@ export class AttributeCollector {
     this.#core.errors.warn(code, message, this.#core.locationAt(this.#core.tokenizer.nameStart));
   }
 
-  /** The `xml:` attributes of the elements above `elementDepth`, outermost first, as qualified name and value. */
-  ancestorXmlAttributes(elementDepth: number): [string, string][] {
-    return this.#xmlAttributeScopes.ancestorAttributes(elementDepth);
+  /** The `xml:` attributes of the elements from `startDepth` to above `elementDepth`, outermost first, as qualified name and value. */
+  ancestorXmlAttributes(elementDepth: number, startDepth?: number): [string, string][] {
+    return this.#xmlAttributeScopes.ancestorAttributes(elementDepth, startDepth);
   }
 
   /** The value the DTD gives by default to the attribute with a qualified name, when the start tag leaves it out. */

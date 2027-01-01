@@ -1,12 +1,17 @@
-import type { AttributeDeclaration, EntityDeclaration, EventType, NotationDeclaration } from '@exemplarjs/xml';
+import type { EntityDeclaration, EventType, NotationDeclaration } from '@exemplarjs/xml';
 import {
+  computeIfAbsent,
   cursorOf,
   xmlnsAttributeName,
   declaredPrefixOf,
   DTD_ITEMS,
   type EntityListener,
+  EntityScope,
   ErrorFactory,
+  EXTERNAL_ENTITY,
   INCLUDED_DECLARATIONS,
+  isUnfilteredCursor,
+  reportedEntityURI,
   SET_ENTITY_LISTENER,
   type StreamReader,
   XMLNS_NAMESPACE,
@@ -25,25 +30,60 @@ import {
   type Node,
   Notation,
   ProcessingInstruction,
+  removeEntityBase,
   setEntityBase,
   Text,
   TypeInfo,
 } from '@/nodes';
 
-/** The map a key holds in a map of maps, added when missing. */
-function entry<K, V>(maps: Map<string, Map<K, V>>, key: string): Map<K, V> {
-  let map = maps.get(key);
-  if (map === undefined) {
-    map = new Map();
-    maps.set(key, map);
+/** The attributes the DTD declares: their types, and in the document, the defaults that removing one brings back. */
+export class DeclaredAttributes {
+  readonly #document: Document;
+  /** Whether every default is recorded, or only those of namespace declarations. */
+  readonly #recordsDefaults: boolean;
+  /** The declared types, by element name and attribute name. */
+  readonly #types = new Map<string, Map<string, string>>();
+  /** One TypeInfo for each type the tree's attributes have. */
+  readonly #typeInfos = new Map<string, TypeInfo>();
+
+  constructor(document: Document, recordsDefaults: boolean) {
+    this.#document = document;
+    this.#recordsDefaults = recordsDefaults;
   }
-  return map;
+
+  /** Records an attribute's declaration, its type with an enumeration as NMTOKEN, and its default if it has one. */
+  add(element: string, name: string, type: string, value: string | undefined): void {
+    computeIfAbsent(this.#types, element, () => new Map<string, string>()).set(name, type);
+    if (value === undefined) return;
+    if (!this.#recordsDefaults && declaredPrefixOf(name) === undefined) return;
+    const defaults = computeIfAbsent(this.#document._defaults, element, () => new Map());
+    defaults.set(name, { value, id: type === 'ID', type });
+  }
+
+  /** The declared types of an element's attributes, by name; undefined when it has none. */
+  typesOf(element: string): ReadonlyMap<string, string> | undefined {
+    return this.#types.size === 0 ? undefined : this.#types.get(element);
+  }
+
+  /** Types an attribute that is among its element's `types`: with the type reported or, for want of one, the declared type. */
+  setType(attr: Attr, types: ReadonlyMap<string, string>, reportedType?: string): void {
+    const declaredType = types.get(attr._name);
+    if (declaredType !== undefined) attr._type = this.#typeInfo(reportedType ?? declaredType);
+  }
+
+  /** The tree's TypeInfo for an attribute type. */
+  #typeInfo(type: string): TypeInfo {
+    return computeIfAbsent(this.#typeInfos, type, () => new TypeInfo(type));
+  }
 }
-/** What the builder's own options and the reader's `coalescing` decide of any tree it builds. */
+
+/** What the builder's own options and the reader's decide of any tree it builds. */
 export interface ContentOptions {
   readonly ignoringComments: boolean;
   readonly ignoringElementContentWhitespace: boolean;
   readonly coalescing: boolean;
+  /** Keep the DTD's attribute defaults, which removing an attribute brings back; its namespace declarations are kept anyway. */
+  readonly attributeDefaults: boolean;
 }
 
 /** The settings of a tree built from a cursor, resolved. */
@@ -51,8 +91,6 @@ export interface TreeOptions extends ContentOptions {
   readonly namespaceAware: boolean;
   /** Keep entity references as nodes holding their expansion, rather than putting the expansion in their place. */
   readonly entityReferences: boolean;
-  /** Keep the DTD's attribute defaults, which removing an attribute brings back; its namespace declarations are kept anyway. */
-  readonly attributeDefaults: boolean;
   /** Add `xmlns` attributes for the namespaces each element declares, as the reader does not report them as attributes. */
   readonly declaresNamespaces: boolean;
 }
@@ -65,23 +103,30 @@ export interface TreeOptions extends ContentOptions {
 export class TreeBuilder implements EntityListener {
   readonly reader: StreamReader;
   readonly document: Document;
+  /** Merged text is split at entities, except through a filter or delegate, which sees each text whole. */
+  readonly splitsText: boolean;
+  /** The cursor the reader reads with, which says what entity an event is in. */
+  readonly #cursor: StreamReader;
   readonly #options: TreeOptions;
   /** The node being filled: the document, an open element, or an entity reference. */
   #current: Node;
-  /** The declared attributes, by element name and attribute name. */
-  readonly #declared = new Map<string, Map<string, AttributeDeclaration>>();
-  /** One TypeInfo for each attribute type the tree's attributes have. */
-  readonly #types = new Map<string, TypeInfo>();
-  /** The DTD's entity declarations by name. */
-  readonly #entities = new Map<string, EntityDeclaration>();
-  #doctype: DocumentType | null = null;
+  readonly #declaredAttributes: DeclaredAttributes;
+  /** The DTD's entities by name. */
+  readonly #entities = new Map<string, Entity>();
+  /** The external entities the open elements are in. */
+  readonly #entityScope: EntityScope<Node>;
 
   constructor(reader: StreamReader, document: Document, options: TreeOptions) {
     this.reader = reader;
     this.document = document;
     this.#options = options;
     this.#current = document;
-    cursorOf(reader)[SET_ENTITY_LISTENER](this);
+    this.#declaredAttributes = new DeclaredAttributes(document, options.attributeDefaults);
+    const cursor = cursorOf(reader);
+    this.#cursor = cursor;
+    this.#entityScope = new EntityScope(cursor[EXTERNAL_ENTITY]);
+    this.splitsText = isUnfilteredCursor(reader, cursor);
+    cursor[SET_ENTITY_LISTENER](this);
   }
 
   /** Adds what one event reports; returns true at the end of the document. */
@@ -92,6 +137,7 @@ export class TreeBuilder implements EntityListener {
         break;
       }
       case EventCode.END_ELEMENT: {
+        this.#entityScope.leave(this.#current);
         this.#current = this.#current._parent as Node;
         break;
       }
@@ -141,7 +187,7 @@ export class TreeBuilder implements EntityListener {
         break;
       }
       case EventCode.END_DOCUMENT: {
-        this.#addIncluded();
+        this.#addIncludedDeclarations();
         this.document._changed();
         return true;
       }
@@ -159,9 +205,8 @@ export class TreeBuilder implements EntityListener {
     const document = this.document;
     document._xmlVersion = reader.version() ?? '1.0';
     document._xmlStandalone = reader.standalone() ?? false;
-    const cursor = cursorOf(reader);
-    document._xmlEncoding = cursor.declaredEncoding() ?? null;
-    document._inputEncoding = cursor.encoding()?.toUpperCase() ?? null;
+    document._xmlEncoding = this.#cursor.declaredEncoding() ?? null;
+    document._inputEncoding = this.#cursor.encoding()?.toUpperCase() ?? null;
   }
 
   /** Builds the document type from the DTD's declarations. */
@@ -176,51 +221,29 @@ export class TreeBuilder implements EntityListener {
       doctype.systemId ?? null,
       doctype.internalSubset || null
     );
-    for (const entity of doctype.entities) {
-      this.#entities.set(entity.name, entity);
-      node._entities.push(dtdEntity(document, entity));
+    for (const declaration of doctype.entities) {
+      const entity = dtdEntity(document, declaration);
+      this.#entities.set(entity.nodeName, entity);
+      node._entities.push(entity);
     }
     for (const notation of doctype.notations) node._notations.push(notationNode(document, notation));
-    for (const item of cursorOf(reader)[DTD_ITEMS]()) {
-      if (item.kind === 'attribute') this.#attributeDeclaration(item.declaration);
+    for (const item of this.#cursor[DTD_ITEMS]()) {
+      if (item.kind !== 'attribute') continue;
+      const { element, name, type, value } = item.declaration;
+      this.#declaredAttributes.add(element, name, type === 'ENUMERATION' ? 'NMTOKEN' : type, value);
     }
     sealDoctype(node);
-    this.#doctype = node;
     document._append(node);
   }
 
-  /** Adds the unparsed entities and notations XInclude brought in to the document type, making one if need be. */
-  #addIncluded(): void {
-    const items = cursorOf(this.reader)[INCLUDED_DECLARATIONS]();
-    if (items.length === 0) return;
-    const doctype = this.#doctype ?? this.#impliedDoctype();
-    for (const item of items) {
-      if (item.kind === 'entity') addDeclared(doctype._entities, entityNode(this.document, item.declaration));
-      else if (item.kind === 'notation') addDeclared(doctype._notations, notationNode(this.document, item.declaration));
+  /** Adds the unparsed entities and notations XInclude brought in to the document type. */
+  #addIncludedDeclarations(): void {
+    const declarations: (Entity | Notation)[] = [];
+    for (const item of this.#cursor[INCLUDED_DECLARATIONS]()) {
+      if (item.kind === 'entity') declarations.push(entityNode(this.document, item.declaration));
+      else if (item.kind === 'notation') declarations.push(notationNode(this.document, item.declaration));
     }
-    // The maps' index properties are copies, brought up to date after the arrays change.
-    doctype.entities._sync();
-    doctype.notations._sync();
-  }
-
-  /** A document type for a document that has none, named after its element and put before it. */
-  #impliedDoctype(): DocumentType {
-    const document = this.document;
-    const doctype = new DocumentType(document, (document.documentElement as Element).nodeName, null, null, null);
-    document._insert(doctype, document.documentElement);
-    this.#doctype = doctype;
-    return doctype;
-  }
-
-  /** Records an attribute's first declaration (§3.3), and its default for removed attributes to fall back on. */
-  #attributeDeclaration(declaration: AttributeDeclaration): void {
-    const declared = entry(this.#declared, declaration.element);
-    declared.set(declaration.name, declaration);
-    if (declaration.value === undefined) return;
-    if (!this.#options.attributeDefaults && declaredPrefixOf(declaration.name) === undefined) return;
-    const defaults = entry(this.document._defaults, declaration.element);
-    const type = declaration.type === 'ENUMERATION' ? 'NMTOKEN' : declaration.type;
-    defaults.set(declaration.name, { value: declaration.value, id: declaration.type === 'ID', type });
+    addIncludedDeclarations(this.document, declarations);
   }
 
   /** Adds an element with its attributes, and opens it. */
@@ -241,16 +264,17 @@ export class TreeBuilder implements EntityListener {
           attributes
         )
       : new Element(document, name, null, null, attributes);
-    const declared = this.#declared.size === 0 ? undefined : this.#declared.get(name);
-    for (let i = 0; i < declarations; i++) attributes[i] = this.#declaration(element, i);
-    for (let i = declarations; i < count; i++) attributes[i] = this.#attribute(element, i - declarations, declared);
-    if (this.#current.nodeType === NodeCode.ENTITY_REFERENCE_NODE) this.#entityBase(element);
+    const types = this.#declaredAttributes.typesOf(name);
+    for (let i = 0; i < declarations; i++) attributes[i] = this.#declaration(element, i, types);
+    for (let i = declarations; i < count; i++) attributes[i] = this.#attribute(element, i - declarations, types);
+    const entityURI = this.#entityScope.enter(element, this.#cursor[EXTERNAL_ENTITY]);
+    setEntityBase(element, reportedEntityURI(reader, entityURI));
     this.#current._append(element);
     this.#current = element;
   }
 
   /** The cursor's attribute at an index, owned by its element; typed when the DTD declares it. */
-  #attribute(element: Element, index: number, declared: Map<string, AttributeDeclaration> | undefined): Attr {
+  #attribute(element: Element, index: number, types: ReadonlyMap<string, string> | undefined): Attr {
     const reader = this.reader;
     const name = reader.attributeName(index);
     const attr = this.#options.namespaceAware
@@ -263,26 +287,17 @@ export class TreeBuilder implements EntityListener {
       : new Attr(this.document, name, null, null);
     attr._setParsed(reader.attributeValue(index), reader.isAttributeSpecified(index));
     const type = reader.attributeType(index);
-    if (declared?.has(name) === true) attr._type = this.#typeInfo(type);
+    if (types !== undefined) this.#declaredAttributes.setType(attr, types, type);
     // Declared IDs and xml:id attributes alike.
     attr._isId = type === 'ID';
     attr._ownerElement = element;
     return attr;
   }
 
-  /** The tree's TypeInfo for an attribute type. */
-  #typeInfo(type: string): TypeInfo {
-    let info = this.#types.get(type);
-    if (info === undefined) {
-      info = new TypeInfo(type);
-      this.#types.set(type, info);
-    }
-    return info;
-  }
-
   /** The `xmlns` attribute for the cursor's namespace declaration at an index, owned by its element. */
-  #declaration(element: Element, index: number): Attr {
+  #declaration(element: Element, index: number, types: ReadonlyMap<string, string> | undefined): Attr {
     const attr = xmlnsAttribute(this.document, this.reader.namespacePrefix(index), this.reader.namespaceURI(index));
+    if (types !== undefined) this.#declaredAttributes.setType(attr, types);
     attr._ownerElement = element;
     return attr;
   }
@@ -291,20 +306,6 @@ export class TreeBuilder implements EntityListener {
   inheritNamespaces(bindings: ReadonlyMap<string, string>): void {
     const element = this.#current as Element;
     for (const [prefix, uri] of bindings) element.setAttributeNodeNS(xmlnsAttribute(this.document, prefix, uri));
-  }
-
-  /** Gives an element at the top of an external entity, directly or through internal ones, the URI the cursor read it from. */
-  #entityBase(element: Element): void {
-    for (
-      let ancestor: Node | null = this.#current;
-      ancestor?.nodeType === NodeCode.ENTITY_REFERENCE_NODE;
-      ancestor = ancestor._parent
-    ) {
-      if (this.#entities.get(ancestor.nodeName)?.systemId === undefined) continue;
-      const uri = this.reader.location().systemId;
-      if (uri !== undefined) setEntityBase(element, uri);
-      return;
-    }
   }
 
   /** A namespace URI as the tree keeps it: null for none. */
@@ -342,7 +343,7 @@ export class TreeBuilder implements EntityListener {
 
   /** Records the encodings and version an external entity was first read with. */
   externalEntity(name: string, inputEncoding?: string, xmlEncoding?: string, xmlVersion?: string): void {
-    const entity = this.#entityNode(name);
+    const entity = this.#entities.get(name);
     if (entity?._inputEncoding !== null) return;
     entity._inputEncoding = inputEncoding?.toUpperCase() ?? null;
     entity._xmlEncoding = xmlEncoding ?? null;
@@ -350,9 +351,10 @@ export class TreeBuilder implements EntityListener {
   }
 
   /** Opens an entity reference node as the cursor starts an entity's expansion. */
-  startEntity(name: string): void {
+  startEntity(name: string, isIncluded = false): void {
     if (this.#current === this.document) return;
     const node = new EntityReference(this.document, name);
+    node._isIncluded = isIncluded;
     this.#current._append(node);
     this.#current = node;
   }
@@ -361,25 +363,25 @@ export class TreeBuilder implements EntityListener {
   endEntity(name: string): void {
     const node = this.#current;
     if (node.nodeType !== NodeCode.ENTITY_REFERENCE_NODE || node.nodeName !== name) return;
-    this.#fillEntity(name, node);
+    this.#fillEntity(node as EntityReference);
     const parent = node._parent as Node;
     this.#current = parent;
     if (this.#options.entityReferences) node._setReadonly(true);
     else replaceWithChildren(parent, node);
   }
 
-  /** Gives the entity node a read-only copy of a reference's children, if it has no children yet. */
-  #fillEntity(name: string, reference: Node): void {
-    const entity = this.#entityNode(name);
-    if (entity?._first !== null) return;
+  /** Gives an entity of the document without children a read-only copy of a reference's. */
+  #fillEntity(reference: EntityReference): void {
+    const entity = this.#entities.get(reference.nodeName);
+    if (entity?._first !== null || reference._isIncluded) return;
+    // Merged text that is not split comes after the ends of the entities in it, so the reference lacks the entity's own.
+    if (this.#options.coalescing && !this.splitsText) return;
     for (let child = reference._first; child !== null; child = child._next)
       entity._append(child._clone(this.document, true));
+    // An internal entity's content is not from the external entity it is referred to in.
+    const outerURI = reportedEntityURI(this.reader, this.#cursor[EXTERNAL_ENTITY]?.uri);
+    if (entity.systemId === null && outerURI !== undefined) removeEntityBases(entity, outerURI);
     entity._setReadonly(true);
-  }
-
-  /** The document type's entity node of a name. */
-  #entityNode(name: string): Entity | undefined {
-    return this.#doctype?._entities.find((entity) => entity.nodeName === name) as Entity | undefined;
   }
 }
 
@@ -433,11 +435,31 @@ function notationNode(document: Document, declaration: NotationDeclaration): Not
   return notation;
 }
 
-/** Adds an entity or notation to a document type's list, read-only, unless the list has one of its name. */
-export function addDeclared(list: Node[], node: Entity | Notation): void {
-  if (list.some((existing) => existing.nodeName === node.nodeName)) return;
-  node._readonly = true;
-  list.push(node);
+/** Adds an entity or notation to a document type, unless it has one of the name. */
+export function addDeclared(doctype: DocumentType, node: Entity | Notation): void {
+  const list = node.nodeType === NodeCode.ENTITY_NODE ? doctype._entities : doctype._notations;
+  if (!list.some((existing) => existing.nodeName === node.nodeName)) list.push(node);
+}
+
+/** Adds what XInclude brought in to a finished document's type, making one named after its element if there is none. */
+export function addIncludedDeclarations(document: Document, declarations: readonly (Entity | Notation)[]): void {
+  if (declarations.length === 0) return;
+  let doctype = document.doctype;
+  if (doctype === null) {
+    const element = document.documentElement as Element;
+    doctype = new DocumentType(document, element.nodeName, null, null, null);
+    document._insert(doctype, element);
+  }
+  for (const node of declarations) addDeclared(doctype, node);
+  sealDoctype(doctype);
+}
+
+/** Removes an external entity's URI from the elements at the top of an entity or reference, or of a reference in it. */
+function removeEntityBases(parent: Node, uri: string): void {
+  for (let child = parent._first; child !== null; child = child._next) {
+    if (child.nodeType === NodeCode.ELEMENT_NODE) removeEntityBase(child as Element, uri);
+    else if (child.nodeType === NodeCode.ENTITY_REFERENCE_NODE) removeEntityBases(child, uri);
+  }
 }
 
 /** Puts an entity reference's children in its place at the end of its parent, joining text to the text before it. */

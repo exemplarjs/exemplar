@@ -1,10 +1,20 @@
 import * as EventCode from '@/cursor/event-codes';
+import {
+  ENCLOSING_BASE,
+  type EnclosingBase,
+  EXTERNAL_ENTITY,
+  INSTRUCTION_ENTITY,
+  PARSER_LINK,
+  REPORTED_URI,
+  START_TAG_SERIAL,
+} from '@/cursor/internal';
 import type { Doctype } from '@/cursor/stream-reader';
 import type { EntityDeclaration } from '@/dtd/declarations';
-import type { SAXAttributes, SAXLocator } from '@/util/structure-check';
+import type { ExternalEntity } from '@/entities/entity-stack';
+import { type ParserLink, ParserLocator, type SAXAttributes, type SAXLocator } from '@/util/structure-check';
 import { resolveTargetURI } from '@/util/uri';
 import { AsyncEventReader, consumeEvents } from './event-reader.ts';
-import type { Attribute, EndElementEvent, StartElementEvent, XMLEvent } from './events.ts';
+import { type Attribute, type EndElementEvent, Event, type StartElementEvent, type XMLEvent } from './events.ts';
 
 /** The events other than an element's start or end tag. */
 type OtherEvent = Exclude<XMLEvent, StartElementEvent | EndElementEvent>;
@@ -36,11 +46,12 @@ export interface EventHandler {
 }
 
 /** Where the event being passed on is, as a SAX locator reads it. */
-class EventLocator implements SAXLocator {
+class EventLocator extends ParserLocator {
   /** The event being passed on. */
   event: XMLEvent | undefined;
   /** The version the document's start gave. */
   xmlVersion = '1.0';
+  readonly [PARSER_LINK]: ParserLink = { locator: this };
 
   get lineNumber(): number {
     return this.event?.location.line ?? 0;
@@ -53,12 +64,37 @@ class EventLocator implements SAXLocator {
   get systemId(): string | undefined {
     return this.event?.location.systemId;
   }
+
+  get [EXTERNAL_ENTITY](): ExternalEntity | null | undefined {
+    return Event.isEvent(this.event) ? this.event[EXTERNAL_ENTITY] : undefined;
+  }
+
+  override get [INSTRUCTION_ENTITY](): ExternalEntity | null | undefined {
+    return this[EXTERNAL_ENTITY];
+  }
+
+  get [ENCLOSING_BASE](): EnclosingBase | undefined {
+    return Event.isEvent(this.event) ? this.event[ENCLOSING_BASE] : undefined;
+  }
+
+  /** The URI itself, but an event a program made is where its own location says. */
+  [REPORTED_URI](uri: string | undefined): string | undefined {
+    const isRead = this[EXTERNAL_ENTITY] !== undefined || this[ENCLOSING_BASE] !== undefined;
+    return isRead ? uri : (this.systemId ?? uri);
+  }
 }
 
 /** A start tag event's attributes, read as SAX's `Attributes`. */
 class EventAttributes implements SAXAttributes {
   /** The start tag's attributes. */
   list: readonly Attribute[] = [];
+  [EXTERNAL_ENTITY]: ExternalEntity | null | undefined;
+  [START_TAG_SERIAL] = 0;
+  readonly [PARSER_LINK]: ParserLink;
+
+  constructor(locator: ParserLocator) {
+    this[PARSER_LINK] = locator[PARSER_LINK];
+  }
 
   get length(): number {
     return this.list.length;
@@ -98,7 +134,7 @@ class EventAttributes implements SAXAttributes {
 export class EventDispatcher {
   readonly #handler: EventHandler;
   readonly #locator = new EventLocator();
-  readonly #attributes = new EventAttributes();
+  readonly #attributes = new EventAttributes(this.#locator);
   #started = false;
   #ended = false;
 
@@ -131,6 +167,8 @@ export class EventDispatcher {
     if (event.type === EventCode.START_ELEMENT) {
       for (const { prefix, namespaceURI } of event.namespaces) handler.startPrefixMapping?.(prefix, namespaceURI);
       this.#attributes.list = event.attributes;
+      this.#attributes[EXTERNAL_ENTITY] = this.#locator[EXTERNAL_ENTITY];
+      this.#attributes[START_TAG_SERIAL]++;
       const { name } = event;
       handler.startElement?.(name.namespaceURI, name.localName, name.toString(), this.#attributes);
     } else if (event.type === EventCode.END_ELEMENT) {

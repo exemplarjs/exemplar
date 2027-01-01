@@ -36,6 +36,23 @@ describe('validating through SAX', () => {
     expect(codes).toEqual(validity(xml));
   });
 
+  it.each([{}, { coalescing: true }, { reportEntityBoundaries: true }])(
+    'reports an error that an entity’s reference makes once it has told of the entity’s start, with %o',
+    (options) => {
+      const calls: string[] = [];
+      const errorHandler = { error: ({ code }: XMLError) => calls.push(code) };
+      const factory = new XMLInputFactory({ ...options, errorHandler, validator: dtdValidator() });
+      const xml = withSubset('r', '<!ELEMENT r EMPTY><!ENTITY e "x">', '<r>&e;</r>');
+      for (const source of [xml, factory.createStreamReader(xml)]) {
+        new SAXParser(factory).parse(source, {
+          startElement: (_uri, _localName, qName) => calls.push(`<${qName}>`),
+          startEntity: (name) => calls.push(`start ${name}`),
+        });
+        expect(calls.splice(0)).toEqual(['<r>', 'start e', ErrorCode.VC_ELEMENT_VALID]);
+      }
+    }
+  );
+
   it('throws the first validity error when no handler has an error method', () => {
     const parser = new SAXParser(new XMLInputFactory({ validator: dtdValidator() }));
     expect(() => parser.parse(DOCUMENTS[1] as string, {})).toThrow(XMLError);

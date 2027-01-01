@@ -1,7 +1,8 @@
 import { HANDLER_METHODS, recorder } from '@test/helpers/recorder';
 import { describe, expect, it, vi } from 'vitest';
 import { XMLError } from '@exemplarjs/xml';
-import { type Attributes, type SAXHandler, SAXParser, XMLFilterImpl } from '@/index';
+import { SAXTreeHandler } from '@exemplarjs/xml/internal';
+import { type Attributes, type Locator, type SAXHandler, SAXParser, XMLFilterImpl } from '@/index';
 
 /** An error to pass through the error methods. */
 const ERROR = new XMLError('WF_TAG', 'test', { line: 1, column: 1, offset: 0 });
@@ -87,6 +88,27 @@ describe('XMLFilterImpl (SAX2 XMLFilterImpl)', () => {
     };
     new XMLFilterImpl({ setDocumentLocator: (l) => locators.push(l) }).setDocumentLocator(locator);
     expect(locators).toEqual([locator]);
+  });
+
+  it('passes on the parser’s own locator after each one a filter sets', () => {
+    const own = { lineNumber: 7 } as Locator;
+    class ReplaceLocator extends XMLFilterImpl {
+      override setDocumentLocator(): void {
+        super.setDocumentLocator(own);
+      }
+    }
+    const given: [string, unknown][] = [];
+    const handler: SAXHandler = { setDocumentLocator: (locator) => given.push(['filter', locator.lineNumber]) };
+    const setParserLocator = vi.spyOn(SAXTreeHandler, 'setParserLocator');
+    setParserLocator.mockImplementation((target, locator) => {
+      if (target === handler) given.push(['parser', locator.lineNumber]);
+    });
+    new SAXParser().parse('<a/>', new XMLFilterImpl(new ReplaceLocator(handler)));
+    setParserLocator.mockRestore();
+    expect(given).toEqual([
+      ['filter', 7],
+      ['parser', 1],
+    ]);
   });
 
   it.each(HANDLER_METHODS.filter((name) => name !== 'error'))('ignores %s when the handler lacks it', (name) => {

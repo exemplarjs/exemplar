@@ -1,6 +1,13 @@
-import { copyString, copyStringsInGroups, ErrorFactory, GROWTH_FACTOR } from '@exemplarjs/xml/internal';
+import {
+  copyString,
+  copyStringsInGroups,
+  type EnclosingBase,
+  ErrorFactory,
+  GROWTH_FACTOR,
+} from '@exemplarjs/xml/internal';
 import { NameTable, NO_NAME } from '@/names/name-table';
 import { NodeKind } from '@/node-kind';
+import { resolveURIReferences } from './base-uri.ts';
 import { Columns } from './columns.ts';
 import {
   DOCUMENT_SKELETON,
@@ -11,7 +18,7 @@ import {
   sharedTextOffsets,
   TEXT_SKELETON,
 } from './skeletons.ts';
-import { NO_ENTRIES, NO_INT32S, NO_NODE, NO_STRINGS, Tree, type UnparsedEntity } from './tree.ts';
+import { NO_ENTRIES, NO_INT32S, NO_NODE, NO_STRINGS, ROOT_NODE, Tree, type UnparsedEntity } from './tree.ts';
 
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
 const { COMMENT, DOCUMENT, ELEMENT, PROCESSING_INSTRUCTION, TEXT } = NodeKind;
@@ -106,7 +113,7 @@ export class TreeBuilder {
   /** The namespace declarations: each one's element, prefix and URI, made with the first. */
   #namespaces: { readonly owners: number[]; readonly prefixes: string[]; readonly uris: string[] } | undefined;
   #documentURI: string | null = null;
-  #baseURIs: Map<number, string> | undefined;
+  #baseURIs: Map<number, string | null> | undefined;
   #unparsedEntities: Map<string, UnparsedEntity> | undefined;
 
   constructor(options: TreeBuilderOptions = {}) {
@@ -129,9 +136,11 @@ export class TreeBuilder {
     this.#current = this.#addNode(DOCUMENT, NO_NAME);
   }
 
-  /** Gives the document the URI it was read from, after it has started. */
-  setDocumentURI(documentURI: string | null): void {
-    this.#documentURI = documentURI;
+  /** Gives the document the URI it was read from, if known, and the base URI around it, after it has started. */
+  setDocumentURIs(documentURI: string | undefined, enclosingBase: EnclosingBase): void {
+    this.#documentURI = documentURI ?? null;
+    const baseURI = resolveURIReferences(enclosingBase);
+    if (baseURI !== this.#documentURI) this.setBaseURI(ROOT_NODE, baseURI === null ? null : copyString(baseURI));
   }
 
   /** Ends the document node. */
@@ -233,8 +242,9 @@ export class TreeBuilder {
     return node;
   }
 
-  /** Gives a node a base URI of its own: an element or instruction read from an external entity, or a document read from elsewhere. */
-  setBaseURI(node: number, uri: string): void {
+  /** Gives a document, or a node at the top of an external entity, a base URI of its own: null for none, undefined to leave it as it is. */
+  setBaseURI(node: number, uri: string | null | undefined): void {
+    if (uri === undefined) return;
     this.#baseURIs ??= new Map();
     this.#baseURIs.set(node, uri);
   }

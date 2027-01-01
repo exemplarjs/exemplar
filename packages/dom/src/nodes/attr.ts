@@ -138,16 +138,18 @@ export class Attr extends NamedNode {
     if (this._value === null) super.normalize();
   }
 
+  /** A copy with the value, unless that is in children. @internal */
   _shallow(owner: Document): Node {
     const copy = new Attr(owner, this._name, this._namespaceURI, this._localName);
     copy._type = this._type;
+    copy._value = this._value;
     return copy;
   }
 
   /** A copy with the value and children; specified, as a copy of an attribute alone is (DOM Level 3 cloneNode). */
   override _clone(owner: Document, _deep: boolean): Node {
     const copy = this._shallow(owner) as Attr;
-    copy._value = this._value;
+    copy._isId = this._isId;
     if (this._value === null) {
       for (let child = super.firstChild; child !== null; child = child._next) copy._append(child._clone(owner, true));
     }

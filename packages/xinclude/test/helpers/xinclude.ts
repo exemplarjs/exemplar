@@ -44,7 +44,7 @@ export function lookup(files: Files, uri: string): ResolvedSource | undefined {
 export function memoryResolver(files: Files, async = false): EntityResolver {
   return {
     resolveEntity: ({ systemId, baseURI, access }) => {
-      const uri = new URL(systemId ?? '', baseURI).href;
+      const uri = URL.parse(systemId ?? '')?.href ?? new URL(systemId ?? '', baseURI).href;
       if (access !== undefined && !accessAllows(access, uri)) throw accessRefusedError(uri);
       const found = lookup(files, uri);
       return async ? Promise.resolve(found) : found;

@@ -1,18 +1,41 @@
-import { attributeIndex, type StreamReader, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import {
+  attributeIndex,
+  EXTERNAL_ENTITY,
+  type ExternalEntity,
+  PARSER_LINK,
+  type ParserLink,
+  type ParserLocator,
+  START_TAG_SERIAL,
+  type StreamReader,
+  XMLNS_NAMESPACE,
+} from '@exemplarjs/xml/internal';
 import type { Attributes } from './handler.ts';
 
 /** The cursor's current start tag's attributes, read through SAX's `Attributes`; each method asks the cursor, so nothing is copied. */
 export class ReaderAttributes implements Attributes {
   readonly #reader: StreamReader;
   readonly #namespaceAware: boolean;
+  /** The parser's locator, which says what entity the tag is in. */
+  readonly #locator: ParserLocator;
+  /** How many start tags the parser has told of, this one included. */
+  [START_TAG_SERIAL] = 0;
 
-  constructor(reader: StreamReader, namespaceAware: boolean) {
+  constructor(reader: StreamReader, namespaceAware: boolean, locator: ParserLocator) {
     this.#reader = reader;
     this.#namespaceAware = namespaceAware;
+    this.#locator = locator;
   }
 
   get length(): number {
     return this.#reader.attributeCount();
+  }
+
+  get [EXTERNAL_ENTITY](): ExternalEntity | null | undefined {
+    return this.#locator[EXTERNAL_ENTITY];
+  }
+
+  get [PARSER_LINK](): ParserLink {
+    return this.#locator[PARSER_LINK];
   }
 
   localName(index: number): string {

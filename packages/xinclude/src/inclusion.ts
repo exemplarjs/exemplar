@@ -1,7 +1,8 @@
-import type { NamespaceDeclaration } from './overlay.ts';
+import { type EntityListener, SET_ENTITY_LISTENER } from '@exemplarjs/xml/internal';
+import { createBoundaryListener, type BoundarySink, EntityFilter } from './entities.ts';
 import { type PointerScheme, Selection } from './pointer.ts';
 import type { XIncludeReader } from './reader.ts';
-import { type Parent, ScopeStack } from './scopes.ts';
+import { BaseURI, type Parent, ScopeStack } from './scopes.ts';
 
 /** What an included start or end tag is to the including document: passed over, given, or the top one given. */
 export type TagOutcome = 'skipped' | 'given' | 'top';
@@ -20,12 +21,14 @@ export class Inclusion {
   readonly key: string;
   /** Whether it refers into the including document, whose reader selects from its source. */
   readonly isIntraDocument: boolean;
-  /** What is in scope at each open element of the included document, and its depth. */
+  /** What is in scope at each open element of the included document; from the top one given, what is in the result. */
   readonly scopes: ScopeStack;
-  /** The namespace declarations added to the top start tag given, for its end tag. */
-  declarations: readonly NamespaceDeclaration[] = [];
   /** What a pointer into another document selects, after that document's own inclusions; undefined for all of it. */
   readonly #selection: Selection | undefined;
+  /** Tells the listener, if any, of the entities in what is given. */
+  #entityFilter: EntityFilter | undefined;
+  /** Accepts the events for the starts and ends of those entities, and queues those that were deferred. */
+  readonly boundaryFilter: EntityFilter;
   /** Whether it has given all it gives. */
   #done = false;
 
@@ -35,17 +38,19 @@ export class Inclusion {
     schemes: readonly PointerScheme[],
     parent: Parent,
     key: string,
-    isIntraDocument: boolean
+    isIntraDocument: boolean,
+    queue: BoundarySink
   ) {
     this.reader = reader;
     this.uri = uri;
     this.parent = parent;
     this.key = key;
     this.isIntraDocument = isIntraDocument;
-    this.scopes = new ScopeStack(uri);
+    this.scopes = new ScopeStack(new BaseURI(undefined, uri));
     // A pointer into this document has its reader select from the source, which gives only what it selects.
     const selectsFromSource = schemes.length > 0 && !isIntraDocument;
     this.#selection = selectsFromSource ? new Selection(schemes) : undefined;
+    this.boundaryFilter = this.#createEntityFilter(createBoundaryListener(reader, queue));
   }
 
   /** Whether the inclusion has given all it gives. */
@@ -63,7 +68,10 @@ export class Inclusion {
     if (selection === undefined) return scopes.depth === 1 ? 'top' : 'given';
     if (selection.depth !== undefined) return 'given';
     // A later part's match is noted, to read the document again if no earlier part matches.
-    return selection.select(reader, scopes.depth) ? 'top' : 'skipped';
+    if (!selection.select(reader, scopes.depth)) return 'skipped';
+    this.#entityFilter?.flush();
+    this.boundaryFilter.flush();
+    return 'top';
   }
 
   /** Leaves an included end tag: given inside what the pointer selects; the selected element's ends the inclusion. */
@@ -84,6 +92,28 @@ export class Inclusion {
   includesContent(): boolean {
     const selected = this.#selection === undefined ? 0 : this.#selection.depth;
     return selected !== undefined && this.scopes.depth >= selected;
+  }
+
+  /** Has the including document's listener, if any, told of the entities in what is given. */
+  setEntityListener(listener: EntityListener | undefined): void {
+    this.#entityFilter = listener && this.#createEntityFilter(listener);
+    this.reader[SET_ENTITY_LISTENER](this.#entityFilter);
+  }
+
+  /** Creates a filter that passes on to a listener the entities in what is given. */
+  #createEntityFilter(listener: EntityListener): EntityFilter {
+    return new EntityFilter(
+      listener,
+      () => this.includesContent(),
+      () => !this.isIntraDocument
+    );
+  }
+
+  /** Closes the reader, and then ends the entities around what was given, as the listener may throw. */
+  close(): void {
+    this.reader.close();
+    this.boundaryFilter.endAll();
+    this.#entityFilter?.endAll();
   }
 
   /** Ends the inclusion at the document's end: 'selected' if it gave what was asked for, else what a later part found. */

@@ -2,7 +2,7 @@ import { cursor, eventsAllModes } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import type { DocumentValidator, Validator } from '@/cursor/validation';
 import { ErrorCode, EventType, type InputOptions, type Location, type XMLError } from '@/index';
-import { SET_ENTITY_LISTENER, type StreamReader } from '@/internal';
+import { EXTERNAL_ENTITY, SET_ENTITY_LISTENER, type StreamReader } from '@/internal';
 
 const DOCTYPE = '<!DOCTYPE r [<!ENTITY e "x"><!ENTITY m "<a/>"><!ENTITY bad "<b">]>';
 
@@ -120,6 +120,30 @@ describe('entity boundary locations', () => {
   });
 });
 
+describe('a listener that has merged text split (coalescing)', () => {
+  /** Text events and what a listener is told, in order, of a document read with coalescing. */
+  function callsWith(splitsText: boolean): string[] {
+    const calls: string[] = [];
+    const reader = cursor(`${DOCTYPE}<r>1&e;2<![CDATA[3]]>&m;4</r>`, { coalescing: true });
+    reader[SET_ENTITY_LISTENER]({
+      splitsText,
+      startEntity: (name) => calls.push(`+${name}`),
+      endEntity: (name) => calls.push(`-${name}`),
+    });
+    for (let type = reader.next(); type !== EventType.END_DOCUMENT; type = reader.next())
+      if (type === EventType.CHARACTERS) calls.push(reader.text());
+    return calls;
+  }
+
+  it('is told of each entity between the text before it and the text in it', () => {
+    expect(callsWith(true)).toEqual(['1', '+e', 'x', '-e', '23', '+m', '-m', '4']);
+  });
+
+  it('leaves text whole when it does not ask for that', () => {
+    expect(callsWith(false).filter((call) => /\d/.test(call))).toEqual(['1x23', '4']);
+  });
+});
+
 describe('reading on after a callback throws', () => {
   /** More calls than any document here needs, so that an error thrown for ever fails the test. */
   const MAX_NEXT_CALLS = 30;
@@ -215,5 +239,56 @@ describe('reading on after a callback throws', () => {
       outcome = `threw ${String(error)}`;
     }
     expect(outcome).toBe('threw undefined');
+  });
+});
+
+describe('the external entity an event is in', () => {
+  const DECLARATIONS = '<!ENTITY x SYSTEM "x"><!ENTITY y SYSTEM "y"><!ENTITY i "t">';
+  const entityResolver = {
+    resolveEntity: ({ systemId }: { systemId?: string }) =>
+      systemId === 'x' ? { systemId: 'urn:x', text: 'x<b/>&y;' } : { systemId: 'urn:y', text: 'y' },
+  };
+
+  /** What `tell` is called with at each event, and what external entity the reader says it is in. */
+  function entitiesOf(options: InputOptions, listens: boolean): string[] {
+    const xml = `<!DOCTYPE r [${DECLARATIONS}]><r>1&x;2&i;<c/></r>`;
+    const reader = cursor(xml, { entityResolver, accessExternalEntities: 'all', ...options });
+    const events: string[] = [];
+    const tell = (what: string) => events.push(`${what} ${reader[EXTERNAL_ENTITY]?.uri}`);
+    if (listens)
+      reader[SET_ENTITY_LISTENER]({
+        startEntity: (name) => tell(`(${name}`),
+        endEntity: (name) => tell(`${name})`),
+        splitsText: true,
+      });
+    for (let type = reader.next(); type !== EventType.END_DOCUMENT; type = reader.next()) {
+      if (type === EventType.START_ELEMENT) tell(`<${reader.name()}>`);
+      else if (type === EventType.CHARACTERS) tell(reader.text());
+    }
+    return events;
+  }
+
+  it('is that of its text, though the reader has read past it to merge text', () => {
+    const before = ['<r> undefined', '1x undefined', '<b> urn:x'];
+    expect(entitiesOf({ coalescing: true }, false)).toEqual([...before, 'y2t urn:y', '<c> undefined']);
+  });
+
+  it.each([true, false])('is that of its text for a listener, coalescing %s', (coalescing) => {
+    expect(entitiesOf({ coalescing }, true)).toEqual([
+      '<r> undefined',
+      '1 undefined',
+      '(x urn:x',
+      'x urn:x',
+      '<b> urn:x',
+      '(y urn:y',
+      'y urn:y',
+      'y) urn:y',
+      'x) urn:x',
+      '2 undefined',
+      '(i undefined',
+      't undefined',
+      'i) undefined',
+      '<c> undefined',
+    ]);
   });
 });

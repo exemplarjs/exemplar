@@ -63,14 +63,19 @@ export class AsyncInput {
     return input.queue;
   }
 
-  /** Returns NEED_INPUT; if asked again before any input has come, throws instead, as returning NEED_INPUT again would loop for ever. */
-  needInput(): EventType {
+  /** Throws if the last event was NEED_INPUT and no input has come since, as returning it again would loop for ever. */
+  requireInput(): void {
     if (this.#needsInput) {
       throw ErrorFactory.create(
         IllegalStateError,
         'The reader needs more input: await fill(), or feed it, before calling next() again'
       );
     }
+  }
+
+  /** Returns NEED_INPUT, or throws if asked again before any input has come. */
+  needInput(): EventType {
+    this.requireInput();
     this.#needsInput = true;
     this.#currentFill = undefined;
     return EventCode.NEED_INPUT;

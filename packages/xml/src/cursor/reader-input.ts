@@ -1,12 +1,18 @@
 import type { ResolvedOptions } from '@/config/options';
 import type { Location } from '@/errors/xml-error';
-import { cursorOf, isUnfilteredCursor, overridesNames } from '@/filters/delegate';
+import { cursorOf, enclosingBaseOf, isUnfilteredCursor, overridesNames } from '@/filters/delegate';
 import { ErrorFactory, IllegalStateError, InvalidArgumentError } from '@/util/errors';
 import { NameCheck } from '@/util/names/name-check';
 import { StructureCheck } from '@/util/structure-check';
 import * as EventCode from './event-codes.ts';
 import { EventType, isCharacterData } from './event-type.ts';
-import { ELEMENT_SERIAL, SET_ENTITY_LISTENER, NAMESPACES_IN_SCOPE, READER_OPTIONS } from './internal.ts';
+import {
+  ELEMENT_SERIAL,
+  type EnclosingBase,
+  SET_ENTITY_LISTENER,
+  NAMESPACES_IN_SCOPE,
+  READER_OPTIONS,
+} from './internal.ts';
 import { NO_BINDINGS, type StreamReader } from './stream-reader.ts';
 
 /** What `#queued` holds when no event waits to be returned. */
@@ -71,6 +77,10 @@ export class ReaderInput {
   isElement = false;
   /** For an element read on its own, the namespaces its ancestors bind, which its consumer declares on it; else none. */
   inheritedNamespaces: ReadonlyMap<string, string> = NO_BINDINGS;
+  /** The document's URI, if known; undefined for an element read on its own. */
+  documentURI: string | undefined;
+  /** The base URI around the document, or around an element read on its own. */
+  enclosingBase: EnclosingBase = { startURI: undefined, references: [] };
 
   /** Input from a reader for a consumer; throws a TypeError if the reader lacks an option the consumer needs. */
   constructor(reader: StreamReader, options: ReaderInputOptions) {
@@ -177,7 +187,11 @@ export class ReaderInput {
    */
   #startFrom(type: EventType): EventType {
     this.#queued = NO_EVENT;
-    if (type === EventCode.START_DOCUMENT) return type;
+    this.enclosingBase = enclosingBaseOf(this.reader);
+    if (type === EventCode.START_DOCUMENT) {
+      this.documentURI = this.reader.location().systemId;
+      return type;
+    }
     if (type !== EventCode.START_ELEMENT) {
       const name = Object.keys(EventType).find((key) => EventType[key as keyof typeof EventType] === type);
       throw ErrorFactory.create(

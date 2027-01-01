@@ -20,6 +20,12 @@ type Targets = Record<keyof SAXHandler, SAXHandler>;
  * Filters chain, each one's `handler` being the next. An event goes straight to the next handler
  * that does something with it, in one call, however many filters only pass it on. `handler` can
  * be set at any time, also while parsing.
+ *
+ * A filter can pass on a locator of its own, such as one that gives files other URIs, and a tree
+ * built from the events then has base URIs to match. Copy a start tag's attributes with
+ * `AttributesImpl` to change or keep them, as a copy still tells a tree which file the tag was in. For
+ * attributes a filter makes itself, a tree goes by where entities are said to start and end, which
+ * gives wrong base URIs when a start tag is held back past the start of an entity.
  */
 export class XMLFilterImpl implements SAXHandler {
   #handler: SAXHandler;
