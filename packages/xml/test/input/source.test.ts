@@ -292,6 +292,16 @@ describe('ChunkQueue', () => {
     expect(() => queue.push(bytes(1))).toThrow('Input has already ended');
   });
 
+  it('calls `onInputArrival` as each chunk arrives, and once for the end', () => {
+    const queue = new ChunkQueue();
+    const arrivals: unknown[] = [];
+    queue.onInputArrival = () => arrivals.push(queue.next());
+    for (const chunk of [bytes(1), bytes(2)]) queue.push(chunk);
+    queue.end();
+    queue.end();
+    expect(arrivals).toEqual([bytes(1), bytes(2), undefined]);
+  });
+
   it('resolves the `ready()` promise at once when a chunk or the end is there, else when one arrives', async () => {
     const queue = new ChunkQueue();
     let resolved = 0;

@@ -1,8 +1,6 @@
 import {
   type CatalogProcessor,
   ErrorCode,
-  EventType,
-  IllegalStateError,
   type Resolution,
   ResolutionError,
   type ResolvedSource,
@@ -11,6 +9,7 @@ import {
 import {
   accessAllows,
   accessRefusedError,
+  type AsyncInput,
   type ByteStream,
   ErrorFactory,
   escapeURI,
@@ -22,9 +21,6 @@ import {
   asSourceObject,
   handleCatalogMiss,
 } from '@exemplarjs/xml/internal';
-
-// Module-level constants, so V8 can inline them; imported bindings are read again on every use.
-const { NEED_INPUT } = EventType;
 
 /** A resource that cannot be included, which a fallback may stand in for. */
 export class ResourceError extends Error {
@@ -49,19 +45,6 @@ export type FoundResource = { uri: string; source: ResolvedSource | Promise<Reso
 
 /** Goes on with a resource once it is found, given its source and URI. */
 export type Resume = (source: ResolvedSource, uri: string) => number;
-
-/** A resolver's answer the reader waits for, and what it does once the answer comes. */
-export interface Waiting {
-  readonly uri: string;
-  /** Settles once the answer has come, or the resolver has failed. */
-  readonly promise: Promise<void>;
-  isSettled: boolean;
-  answer: ResolvedSource | undefined;
-  /** What a resolver that rejected failed with. */
-  failure: unknown;
-  hasFailed: boolean;
-  readonly resume: Resume;
-}
 
 /** The text or bytes a document was read from, to include it again; undefined when its source holds neither. */
 export function contentOf(source: Source | undefined): ResolvedSource | undefined {
@@ -138,79 +121,53 @@ export function isStreamOnly(source: ResolvedSource): boolean {
   return source.stream !== undefined && source.text === undefined && source.bytes === undefined;
 }
 
-/** Waits for a resolver's answer, reading a stream whole, as the cursor reads one a resolver answers with. */
-export function waitFor(uri: string, source: FoundResource['source'], resume: Resume): Waiting {
-  const waiting: Waiting = {
-    uri,
-    isSettled: false,
-    answer: undefined,
-    failure: undefined,
-    hasFailed: false,
-    resume,
-    promise: Promise.resolve(source)
-      .then(readStreamWhole)
-      .then(
-        (answer) => {
-          waiting.answer = answer;
-          waiting.isSettled = true;
-        },
-        (error: unknown) => {
-          waiting.failure = error;
-          waiting.hasFailed = true;
-          waiting.isSettled = true;
-        }
-      ),
-  };
-  return waiting;
-}
-
 /**
- * A resolver's answer a reader waits for, if any. While it waits, `next()` returns NEED_INPUT and the
- * caller awaits `fill()`, which settles once the answer has come; the reader then goes on with it.
+ * The inclusion that needs a resolver's answer before it can go on, if any. Until the answer comes, `next()`
+ * returns NEED_INPUT and the caller awaits `fill()`; the reader then resumes the inclusion.
  */
-export class Pending {
-  #waiting: Waiting | undefined;
-  /** Whether NEED_INPUT was returned for the answer and nothing has been filled since. */
-  #returnedNeedInput = false;
+export class PendingInclusion {
+  readonly #input: AsyncInput;
+  #resume: (() => number) | undefined;
 
-  /** Whether the reader waits for an answer. */
-  get waiting(): boolean {
-    return this.#waiting !== undefined;
+  constructor(input: AsyncInput) {
+    this.#input = input;
   }
 
-  /** Starts waiting for a resolver's answer, to go on with `resume` once it comes; returns NEED_INPUT. */
-  wait(uri: string, source: FoundResource['source'], resume: Resume): number {
-    this.#waiting = waitFor(uri, source, resume);
-    return this.#needInput();
+  /** Whether an inclusion is suspended, which it is until resumed, even once its answer has come. */
+  get isSuspended(): boolean {
+    return this.#resume !== undefined;
+  }
+
+  /** Suspends an inclusion until a resolver answers, to go on with `resume`; returns NEED_INPUT. */
+  suspend(uri: string, source: FoundResource['source'], resume: Resume): number {
+    const getAnswer = this.#input.awaitAnswer(Promise.resolve(source).then(readStreamWhole));
+    this.#resume = () => {
+      const found = requireSource(uri, getAnswer);
+      return resume(found, found.systemId ?? uri);
+    };
+    return this.#input.needInput();
   }
 
   /** Goes on with the answer once it has come, or returns NEED_INPUT until then; a failed answer is a resource error. */
   resume(): number {
-    const waiting = this.#waiting;
-    if (waiting === undefined) throw ErrorFactory.create(Error, 'No resolver answer is awaited');
-    if (!waiting.isSettled) return this.#needInput();
-    this.#waiting = undefined;
-    if (waiting.hasFailed) throw resolverError(waiting.uri, waiting.failure);
-    if (waiting.answer === undefined) throw ErrorFactory.create(ResourceError, `No resolver supplies ${waiting.uri}`);
-    return waiting.resume(waiting.answer, waiting.answer.systemId ?? waiting.uri);
+    const resume = this.#resume;
+    if (resume === undefined) throw ErrorFactory.create(Error, 'No resolver answer is awaited');
+    if (this.#input.isAwaitingAnswer) return this.#input.needInput();
+    this.#resume = undefined;
+    return resume();
   }
+}
 
-  /** Starts a fill: what it waits for, while an answer is awaited. */
-  fill(): Promise<void> | undefined {
-    this.#returnedNeedInput = false;
-    return this.#waiting?.promise;
+/** The source a resolver answered with; no answer, or a failed one, is a resource error. */
+function requireSource(uri: string, getAnswer: () => ResolvedSource | undefined): ResolvedSource {
+  let source;
+  try {
+    source = getAnswer();
+  } catch (error) {
+    throw resolverError(uri, error);
   }
-
-  /** NEED_INPUT; asked again before `fill()`, it throws rather than return it for ever. */
-  #needInput(): number {
-    if (this.#returnedNeedInput)
-      throw ErrorFactory.create(
-        IllegalStateError,
-        'The reader needs more input: await fill() before calling next() again'
-      );
-    this.#returnedNeedInput = true;
-    return NEED_INPUT;
-  }
+  if (source === undefined) throw ErrorFactory.create(ResourceError, `No resolver supplies ${uri}`);
+  return source;
 }
 
 /** A resolver's answer with its stream read into bytes. */

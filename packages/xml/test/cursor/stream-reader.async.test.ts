@@ -1,8 +1,19 @@
+import { recording } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { utf8, withTimeout } from '@exemplarjs/test-support';
 import { createFilteredReader } from '@/filters/index';
 import { IllegalStateError } from '@/index';
-import { type AsyncStreamReader, EventType, type InputOptions, type Source, XMLError, XMLInputFactory } from '@/index';
+import {
+  type AsyncStreamReader,
+  type EntityResolver,
+  EventType,
+  type InputOptions,
+  ResolutionError,
+  type ResolvedSource,
+  type Source,
+  XMLError,
+  XMLInputFactory,
+} from '@/index';
 
 const encoder = new TextEncoder();
 
@@ -507,5 +518,111 @@ describe('resolvers in the asynchronous cursor', () => {
     const result = await readEvents(asyncReader('<!DOCTYPE a SYSTEM "a.dtd" [%u;]><a/>', options));
     expect(calls).toEqual(['error VC_ENTITY_DECLARED', 'fatal WF_DECLARATION']);
     expect(result.at(-1)).toMatch(/^error WF_DECLARATION/);
+  });
+});
+
+describe('a resolver the asynchronous cursor waits for', () => {
+  const REFERENCE = '<!DOCTYPE a [<!ENTITY e SYSTEM "e.xml">]><a>&e;';
+
+  /** A cursor to feed, and the answers one method of its resolver was asked for, to settle later. */
+  function readerWithPendingAnswers(method: keyof EntityResolver = 'resolveEntity') {
+    const answers: PromiseWithResolvers<ResolvedSource>[] = [];
+    const answer = () => {
+      const pending = Promise.withResolvers<ResolvedSource>();
+      answers.push(pending);
+      return pending.promise;
+    };
+    const reader = new XMLInputFactory({
+      accessExternalDTD: 'all',
+      accessExternalEntities: 'all',
+      entityResolver: { resolveEntity: () => undefined, [method]: answer },
+    }).createAsyncStreamReader();
+    return { reader, answers };
+  }
+
+  /** Reads events until the cursor needs input or ends; returns the type of each. */
+  function drain(reader: AsyncStreamReader): EventType[] {
+    const types: EventType[] = [];
+    while (reader.hasNext()) {
+      const type = reader.next();
+      if (type === EventType.NEED_INPUT) break;
+      types.push(type);
+    }
+    return types;
+  }
+
+  it.each<[string, string, string, keyof EntityResolver]>([
+    ['a general entity', REFERENCE, '<b/>', 'resolveEntity'],
+    ['a parameter entity', '<!DOCTYPE a [<!ENTITY % p SYSTEM "p">%p;]><a>&e;', '<!ENTITY e "<b/>">', 'resolveEntity'],
+    ['the external subset', '<!DOCTYPE a SYSTEM "a.dtd"><a>&e;', '<!ENTITY e "<b/>">', 'resolveEntity'],
+    ['the external subset it may offer', '<!DOCTYPE a><a>&e;', '<!ENTITY e "<b/>">', 'getExternalSubset'],
+  ])('is asked for %s once, however often the cursor is fed meanwhile', async (_what, start, text, method) => {
+    const { reader, answers } = readerWithPendingAnswers(method);
+    reader.feed(encoder.encode(start));
+    drain(reader);
+    for (const chunk of ['x', 'y', '</a>']) {
+      reader.feed(encoder.encode(chunk));
+      expect(drain(reader)).toEqual([]);
+    }
+    reader.endOfInput();
+    expect(drain(reader)).toEqual([]);
+    expect(answers).toHaveLength(1);
+    answers[0]?.resolve({ text });
+    await reader.fill();
+    const events = await readEvents(reader);
+    expect(events.slice(-4)).toEqual(['1 b', '2 b', '4 xy', '2 a']);
+    expect(answers).toHaveLength(1);
+  });
+
+  it('is not asked again for a parameter entity it refused, whose refusal is reported once', async () => {
+    const refusals: string[] = [];
+    const slow = Promise.withResolvers<ResolvedSource>();
+    const { requests, resolver } = recording(({ name }) => {
+      if (name === '%refused') throw new ResolutionError('ACCESS_REFUSED', 'refused');
+      return slow.promise;
+    });
+    const reader = new XMLInputFactory({
+      entityResolver: resolver,
+      errorHandler: { error: ({ code }) => refusals.push(code) },
+    }).createAsyncStreamReader();
+    const entities = '<!ENTITY % refused SYSTEM "r"><!ENTITY % slow SYSTEM "s">';
+    reader.feed(encoder.encode(`<!DOCTYPE a [${entities}%refused;%slow;]><a>`));
+    drain(reader);
+    reader.feed(encoder.encode('</a>'));
+    drain(reader);
+    slow.resolve({ text: '' });
+    await reader.fill();
+    expect(drain(reader)).toEqual([EventType.DTD, EventType.START_ELEMENT, EventType.END_ELEMENT]);
+    expect(requests.map(({ name }) => name)).toEqual(['%refused', '%slow']);
+    expect(refusals).toEqual(['ACCESS_REFUSED']);
+  });
+
+  it('counts as input when it answers, though the cursor was read while a fill() waited', async () => {
+    const { reader, answers } = readerWithPendingAnswers();
+    reader.feed(encoder.encode(REFERENCE));
+    drain(reader);
+    const filled = reader.fill();
+    reader.feed(encoder.encode('<c/>'));
+    expect(drain(reader)).toEqual([]);
+    answers[0]?.resolve({ text: '<b/>' });
+    await filled;
+    expect(drain(reader)).toHaveLength(4);
+    reader.feed(encoder.encode('</a>'));
+    expect(drain(reader)).toEqual([EventType.END_ELEMENT]);
+  });
+
+  it('fails the cursor once when it rejects, however many calls of fill() waited', async () => {
+    const { reader, answers } = readerWithPendingAnswers();
+    reader.feed(encoder.encode(REFERENCE));
+    drain(reader);
+    const fills = [reader.fill(), reader.fill()];
+    reader.feed(encoder.encode('</a>'));
+    reader.endOfInput();
+    drain(reader);
+    answers[0]?.reject(new RangeError('refused'));
+    await Promise.all(fills);
+    expect(() => reader.next()).toThrow(new RangeError('refused'));
+    expect(await readEvents(reader)).toEqual(['2 a']);
+    expect(answers).toHaveLength(1);
   });
 });

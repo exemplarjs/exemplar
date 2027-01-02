@@ -45,6 +45,7 @@ export {
 export { EntityScope } from './util/entity-scope.ts';
 export { SAXTreeHandler } from './util/sax-tree-handler.ts';
 export { EventDispatcher, reportEntity } from './events/event-dispatch.ts';
+export { AsyncInput } from './cursor/core/async-input.ts';
 export { consumeEvents } from './events/event-reader.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';
@@ -59,14 +60,7 @@ export { SINGLE_BYTE_TABLES } from './input/encodings/tables.ts';
 export { handleCatalogMiss } from './entities/external.ts';
 export { canonicalEncoding, DecoderRegistry } from './input/encodings/decoder-registry.ts';
 export { decoderNameForText, detectEncoding } from './input/encodings/detect.ts';
-export {
-  type AsyncInputSource,
-  type ByteStream,
-  type InputSource,
-  openSource,
-  readStream,
-  asSourceObject,
-} from './input/source.ts';
+export { type ByteStream, type InputSource, openSource, readStream, asSourceObject } from './input/source.ts';
 export { accessAllows, accessRefusedError, orElse, resolverMissingError } from './resolvers/resolver.ts';
 export type { LineSegment } from './tokenizer/lines.ts';
 

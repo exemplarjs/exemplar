@@ -1,4 +1,5 @@
 import type { ResolvedOptions } from '@/config/options';
+import type { AsyncInput } from '@/cursor/core/async-input';
 import { EventCore } from '@/cursor/core/event-core';
 import type { EventProcessing } from '@/cursor/core/event-processing';
 import { doctypeOf, normalizedValue, tokenText } from '@/cursor/core/token-values';
@@ -11,7 +12,7 @@ import type { ExternalEntity } from '@/entities/entity-stack';
 import type { Location } from '@/errors/xml-error';
 import type { StreamReaderDelegate } from '@/filters/delegate';
 import type { DecoderRegistry } from '@/input/encodings/decoder-registry';
-import type { AsyncInputSource, InputSource } from '@/input/source';
+import type { InputSource } from '@/input/source';
 import type { LineSegment } from '@/tokenizer/lines';
 import * as ScanFlag from '@/tokenizer/scan-flags';
 import * as Token from '@/tokenizer/token';
@@ -106,7 +107,7 @@ export class StreamReader extends NavigableReader {
   readonly #attributes: AttributeCollector;
   readonly #processing: EventProcessing;
 
-  constructor(inputSource: InputSource, options: ResolvedOptions, registry: DecoderRegistry, input?: AsyncInputSource) {
+  constructor(inputSource: InputSource, options: ResolvedOptions, registry: DecoderRegistry, input: AsyncInput) {
     super();
     this.#options = options;
     this.#copyStrings = options.copyStrings;
@@ -117,7 +118,7 @@ export class StreamReader extends NavigableReader {
     this.#attributes = core.attributes;
     this.#processing = core.processing;
     this.#processing.startValidation();
-    if (core.isAsync) return;
+    if (input.isAsync) return;
     try {
       core.readDeclaration();
     } catch (error) {
@@ -130,7 +131,7 @@ export class StreamReader extends NavigableReader {
    * Called again before `next()` returns NEED_INPUT again, it reads no further chunk. A sync reader never waits.
    */
   fill(): Promise<void> {
-    return this.#core.input.fill(this.#core.expander.takePending());
+    return this.#core.input.fill();
   }
 
   /** Gives an asynchronous reader created without a source its next chunk of bytes. */

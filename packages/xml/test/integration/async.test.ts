@@ -1,11 +1,14 @@
 import { canonical } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
-import { canonicalOfAsync } from '@exemplarjs/test-support';
+import { canonicalOfAsync, flushPromises, isSettled } from '@exemplarjs/test-support';
+import { createFilteredReader, StreamReaderDelegate } from '@/filters/index';
 import { IllegalStateError } from '@/index';
 import {
   AsyncReaderRequiredError,
+  type AsyncStreamReader,
   EventType,
   type InputOptions,
+  type ResolvedSource,
   type ResolveRequest,
   type Source,
   XMLInputFactory,
@@ -46,7 +49,7 @@ async function readAsync(xml: string, options: InputOptions = {}): Promise<strin
 }
 
 /** The events a fed reader gives until it needs input, by type. */
-function drain(reader: ReturnType<XMLInputFactory['createAsyncStreamReader']>): number[] {
+function drain(reader: AsyncStreamReader | StreamReaderDelegate): number[] {
   const events: number[] = [];
   for (let e = reader.next(); e !== EventType.NEED_INPUT && e !== EventType.END_DOCUMENT; e = reader.next()) {
     events.push(e);
@@ -394,5 +397,86 @@ describe('the async cursor over streams', () => {
       'UTF-8',
       true,
     ]);
+  });
+});
+
+describe('an asynchronous cursor that has returned NEED_INPUT', () => {
+  const { START_DOCUMENT, DTD, START_ELEMENT, END_ELEMENT, NEED_INPUT, END_DOCUMENT } = EventType;
+
+  /** How a consumer holds the cursor: the factory's options, and what it wraps the cursor in. */
+  const ROUTES: [string, InputOptions, (reader: AsyncStreamReader) => AsyncStreamReader | StreamReaderDelegate][] = [
+    ['a cursor', {}, (reader) => reader],
+    ['a coalescing cursor', { coalescing: true }, (reader) => reader],
+    ['a delegate', {}, (reader) => new StreamReaderDelegate(reader)],
+    ['a filtered cursor', {}, (reader) => createFilteredReader(reader, () => true)],
+  ];
+
+  it.each(ROUTES)('awaits the next chunk when an earlier fill() settles late: %s', async (_what, options, wrap) => {
+    const reader = wrap(new XMLInputFactory(options).createAsyncStreamReader());
+    expect(reader.next()).toBe(NEED_INPUT);
+    const earlierFill = reader.fill();
+    reader.feed(encoder.encode('<a>'));
+    expect(drain(reader)).toEqual([START_DOCUMENT, START_ELEMENT]);
+    await earlierFill;
+    expect(() => reader.next()).toThrow(IllegalStateError);
+    const filled = reader.fill();
+    expect(await isSettled(filled)).toBe(false);
+    reader.feed(encoder.encode('</a>'));
+    expect(await isSettled(filled)).toBe(true);
+    expect(drain(reader)).toEqual([END_ELEMENT]);
+  });
+
+  // The chunk reaches the cursor a few microtasks after the stream gives it, and the fill() settles a few later.
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8])(
+    'awaits the next chunk of a stream when the last is read %i microtasks after it came',
+    async (ticks) => {
+      const first = Promise.withResolvers<IteratorResult<Uint8Array>>();
+      const steps = [first.promise, new Promise<never>(() => undefined)];
+      const next = () => steps.shift() as Promise<IteratorResult<Uint8Array>>;
+      const reader = new XMLInputFactory().createAsyncStreamReader({ [Symbol.asyncIterator]: () => ({ next }) });
+      expect(reader.next()).toBe(NEED_INPUT);
+      const earlierFill = reader.fill();
+      first.resolve({ done: false, value: encoder.encode('<a>') });
+      // eslint-disable-next-line no-await-in-loop -- each microtask follows the last
+      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      const eventsBeforeFill = drain(reader);
+      await earlierFill;
+      const eventsAfterFill = eventsBeforeFill.length === 0 ? drain(reader) : [];
+      expect([...eventsBeforeFill, ...eventsAfterFill]).toEqual([START_DOCUMENT, START_ELEMENT]);
+      expect(() => reader.next()).toThrow(IllegalStateError);
+      expect(await isSettled(reader.fill())).toBe(false);
+    }
+  );
+
+  const AWAITED: [string, string, number[], number[]][] = [
+    ['a general entity', '<!DOCTYPE a [<!ENTITY e SYSTEM "e">]><a>&e;<b/>', [START_DOCUMENT, DTD, START_ELEMENT], []],
+    ['a parameter entity', '<!DOCTYPE a [<!ENTITY % p SYSTEM "p">%p;]><a><b/>', [START_DOCUMENT], [DTD, START_ELEMENT]],
+    ['the external subset', '<!DOCTYPE a SYSTEM "a.dtd"><a><b/>', [START_DOCUMENT], [DTD, START_ELEMENT]],
+  ];
+
+  describe.each(ROUTES)('%s', (_what, options, wrap) => {
+    it.each(AWAITED)('reads on after the answer for %s, without fill()', async (_entity, text, before, after) => {
+      const entityResolver = { resolveEntity: () => Promise.resolve<ResolvedSource>({ text: '' }) };
+      const factory = new XMLInputFactory({ ...options, entityResolver, accessExternalDTD: 'all' });
+      const reader = wrap(factory.createAsyncStreamReader());
+      reader.feed(encoder.encode(text));
+      expect(drain(reader)).toEqual(before);
+      await flushPromises();
+      expect(drain(reader)).toEqual([...after, START_ELEMENT, END_ELEMENT]);
+      expect(() => reader.next()).toThrow(IllegalStateError);
+      reader.feed(encoder.encode('</a>'));
+      reader.endOfInput();
+      expect([...drain(reader), reader.eventType()]).toEqual([END_ELEMENT, END_DOCUMENT]);
+    });
+
+    it('throws what a resolver fails with, without fill()', async () => {
+      const entityResolver = { resolveEntity: () => Promise.reject(new RangeError('offline')) };
+      const reader = wrap(new XMLInputFactory({ ...options, entityResolver }).createAsyncStreamReader());
+      reader.feed(encoder.encode('<!DOCTYPE a [<!ENTITY e SYSTEM "e">]><a>&e;<b/>'));
+      drain(reader);
+      await flushPromises();
+      expect(() => reader.next()).toThrow(new RangeError('offline'));
+      expect(drain(reader)).toEqual([START_ELEMENT, END_ELEMENT]);
+    });
   });
 });

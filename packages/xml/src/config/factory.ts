@@ -1,3 +1,4 @@
+import { AsyncInput } from '@/cursor/core/async-input';
 import { CREATE_READER } from '@/cursor/internal';
 import type { AsyncStreamReader, StreamReader as PublicStreamReader } from '@/cursor/readers';
 import { isReader, StreamReader } from '@/cursor/stream-reader';
@@ -60,11 +61,11 @@ export class XMLInputFactory {
 
   /** Opens a source and returns a cursor over it, or with XInclude on, the XInclude processor's reader. */
   #openReader(source: Source | undefined, options: ResolvedOptions, async: boolean): StreamReader {
-    const asyncInput = async ? openAsyncSource(source, this.#decoders) : undefined;
-    const inputSource = asyncInput?.inputSource ?? openSource(source as Source, this.#decoders);
-    if (options.xinclude)
-      return options.xinclude.createReader(source, inputSource, options, this.#decoders, asyncInput);
-    return new StreamReader(inputSource, options, this.#decoders, asyncInput);
+    const asyncSource = async ? openAsyncSource(source, this.#decoders) : undefined;
+    const inputSource = asyncSource?.inputSource ?? openSource(source as Source, this.#decoders);
+    const input = new AsyncInput(asyncSource);
+    if (options.xinclude) return options.xinclude.createReader(source, inputSource, options, this.#decoders, input);
+    return new StreamReader(inputSource, options, this.#decoders, input);
   }
 
   /** Creates a pull reader over a document. */

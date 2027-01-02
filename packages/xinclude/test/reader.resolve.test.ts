@@ -1,6 +1,7 @@
 import {
   events,
   eventsAsync,
+  eventsFed,
   factory,
   type Files,
   lookup,
@@ -10,11 +11,12 @@ import {
   XI,
 } from '@test/helpers/xinclude';
 import { describe, expect, it } from 'vitest';
-import { asyncErrorOf, errorOf, stalledStreamOf, withTimeout } from '@exemplarjs/test-support';
+import { asyncErrorOf, chunks, errorOf, stalledStreamOf, streamOf, utf8, withTimeout } from '@exemplarjs/test-support';
 import {
   AsyncReaderRequiredError,
   type CatalogProcessor,
   type CatalogResolution,
+  type EntityResolver,
   ErrorCode,
   EventType,
   type InputOptions,
@@ -326,7 +328,9 @@ describe('resolvers that answer with promises', () => {
     while (e !== EventType.START_ELEMENT)
       e = e === EventType.NEED_INPUT ? (await reader.fill(), reader.next()) : reader.next();
     expect(reader.next()).toBe(EventType.NEED_INPUT);
-    expect(() => reader.next()).toThrow('The reader needs more input: await fill() before calling next() again');
+    expect(() => reader.next()).toThrow(
+      'The reader needs more input: await fill(), or feed it, before calling next() again'
+    );
     await reader.fill();
     expect([reader.next(), reader.localName()]).toEqual([EventType.START_ELEMENT, 'part']);
   });
@@ -417,6 +421,78 @@ describe('resolvers that answer with promises', () => {
       `<r ${XI}>bonjour</r>`
     );
     expect(asked).toEqual([{ Accept: 'text/plain', 'Accept-Language': 'fr' }]);
+  });
+});
+
+describe('a fed reader whose resolvers answer with promises', () => {
+  const FILES: Files = {
+    'file:///doc/outer.xml': `<o ${XI}><xi:include href="entity.xml"/>-<xi:include href="note.txt" parse="text"/></o>`,
+    'file:///doc/entity.xml': '<!DOCTYPE e SYSTEM "e.dtd" [<!ENTITY x SYSTEM "x.ent">]><e>&x;</e>',
+    'file:///doc/e.dtd': '<!ATTLIST e a CDATA "default">',
+    'file:///doc/x.ent': '<x/>',
+    'file:///doc/bad.xml': '<!DOCTYPE b [<!ENTITY x SYSTEM "x.ent">]><b>&x;</c>',
+    'file:///doc/note.txt': 'note',
+  };
+
+  /** What a document gives, or the error it fails with, and what its resolver was asked for. */
+  async function outcome(run: (f: XMLInputFactory) => Promise<string>) {
+    const requests: string[] = [];
+    const { resolveEntity } = memoryResolver(FILES, true);
+    const entityResolver: EntityResolver = {
+      resolveEntity(request) {
+        requests.push(`${request.name} ${request.systemId ?? ''}`);
+        return resolveEntity(request);
+      },
+    };
+    const f = factory(FILES, { options: { entityResolver, accessExternalDTD: 'all' } });
+    try {
+      return { requests, events: await run(f) };
+    } catch (error) {
+      return { requests, error: String(error) };
+    }
+  }
+
+  it.each([
+    ['nested includes and external entities', '<xi:include href="file:///doc/outer.xml"/>t', 'default'],
+    [
+      'a fallback that includes',
+      '<xi:include href="file:///doc/none.xml"><xi:fallback>f<xi:include href="file:///doc/entity.xml"/></xi:fallback></xi:include>',
+      'f<e',
+    ],
+    ['an include that fails', '<b/><xi:include href="file:///doc/none.xml"/>', 'XINCLUDE_RESOURCE'],
+    ['an included document that fails', '<b/><xi:include href="file:///doc/bad.xml"/>', 'WF_END_TAG_MISMATCH'],
+  ])('reads %s as one that awaits fill() each time, wherever it is split', async (_what, content, expected) => {
+    const bytes = utf8(`<r ${XI}>${content}</r>`);
+    for (const size of [1, 7, bytes.length - '</r>'.length]) {
+      const awaited = await outcome((f) => eventsAsync(f.createAsyncStreamReader(streamOf(bytes, size))));
+      expect(awaited.events ?? awaited.error).toContain(expected);
+      expect(await outcome((f) => eventsFed(f.createAsyncStreamReader(), [...chunks(bytes, size)]))).toEqual(awaited);
+    }
+  });
+
+  it.each([
+    ['an include', 'file:///doc/part.xml', ''],
+    ['an entity of an included document', 'file:///doc/entity.xml', 'x.ent'],
+    ['an entity of a document included by another', 'file:///doc/outer.xml', 'x.ent'],
+  ])('counts a feed or the end as input while %s is awaited, but not the end again', (_what, href, unansweredId) => {
+    const { resolveEntity } = memoryResolver(FILES);
+    const entityResolver: EntityResolver = {
+      resolveEntity: (request) =>
+        unansweredId === '' || request.systemId === unansweredId
+          ? new Promise(() => undefined)
+          : resolveEntity(request),
+    };
+    const reader = factory(FILES, { options: { entityResolver, accessExternalDTD: 'all' } }).createAsyncStreamReader();
+    reader.feed(utf8(`<r ${XI}><xi:include href="${href}"/>`));
+    while (reader.next() !== EventType.NEED_INPUT);
+    expect(() => reader.next()).toThrow('await fill(), or feed it, before calling next() again');
+    reader.feed(utf8('</r>'));
+    expect(reader.next()).toBe(EventType.NEED_INPUT);
+    expect(() => reader.next()).toThrow('await fill(), or feed it');
+    reader.endOfInput();
+    expect(reader.next()).toBe(EventType.NEED_INPUT);
+    reader.endOfInput();
+    expect(() => reader.next()).toThrow('await fill(), or feed it');
   });
 });
 

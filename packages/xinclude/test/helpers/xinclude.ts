@@ -126,6 +126,29 @@ export async function eventsAsync(reader: AsyncStreamReader): Promise<string> {
   return out;
 }
 
+/** What an asynchronous cursor gives until it needs input or ends, written out by `written`. */
+export function eventsAvailable(reader: AsyncStreamReader): string {
+  let out = '';
+  for (
+    let event = reader.next();
+    event !== EventType.NEED_INPUT && event !== EventType.END_DOCUMENT;
+    event = reader.next()
+  )
+    out += written(reader);
+  return out;
+}
+
+/** Everything a fed asynchronous cursor reports when each chunk is fed without waiting for the resolvers asked meanwhile. */
+export async function eventsFed(reader: AsyncStreamReader, chunks: readonly Uint8Array[]): Promise<string> {
+  let out = '';
+  for (const chunk of chunks) {
+    reader.feed(chunk);
+    out += eventsAvailable(reader);
+  }
+  reader.endOfInput();
+  return out + (await eventsAsync(reader));
+}
+
 /** A document read from MAIN with XInclude through the cursor, written out by `written`. */
 export function read(files: Files, main: string, setup: Setup = {}): string {
   return events(factory(files, setup).createStreamReader({ text: main, systemId: MAIN }));

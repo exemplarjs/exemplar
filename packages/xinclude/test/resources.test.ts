@@ -9,8 +9,8 @@ import {
   type ResolveRequest,
   XMLInputFactory,
 } from '@exemplarjs/xml';
-import type { ResolvedOptions } from '@exemplarjs/xml/internal';
-import { contentOf, findResource, isStreamOnly, Pending, ResourceError, waitFor } from '@/resources';
+import { AsyncInput, type ResolvedOptions } from '@exemplarjs/xml/internal';
+import { contentOf, findResource, isStreamOnly, PendingInclusion, ResourceError } from '@/resources';
 
 const BASE = 'file:///doc/main.xml';
 
@@ -153,66 +153,43 @@ describe('isStreamOnly', () => {
   });
 });
 
-describe('waitFor', () => {
-  const resume = () => 0;
-
-  it('settles with a promised answer', async () => {
-    const answer: ResolvedSource = { text: '<a/>' };
-    const waiting = waitFor(BASE, Promise.resolve(answer), resume);
-    expect(waiting.isSettled).toBe(false);
-    await waiting.promise;
-    expect(waiting).toMatchObject({ isSettled: true, hasFailed: false, answer });
-  });
-
-  it('reads a stream whole into bytes, as the cursor reads one a resolver answers with', async () => {
-    const waiting = waitFor(BASE, { stream: streamOf('<a/>'), systemId: BASE }, resume);
-    await waiting.promise;
-    expect(waiting.answer).toEqual({ systemId: BASE, bytes: new TextEncoder().encode('<a/>') });
-  });
-
-  it('records what a rejected answer failed with', async () => {
-    const failure = new Error('offline');
-    const waiting = waitFor(BASE, Promise.reject(failure), resume);
-    await waiting.promise;
-    expect(waiting).toMatchObject({ isSettled: true, hasFailed: true, failure, answer: undefined });
-  });
-});
-
-describe('Pending', () => {
-  /** A pending answer that has settled, from a resolver that answered with `found`. */
-  async function settled(found: Promise<ResolvedSource | undefined>): Promise<Pending> {
-    const pending = new Pending();
-    pending.wait(BASE, found, () => 0);
-    await pending.fill();
-    return pending;
+describe('PendingInclusion', () => {
+  /** A suspended inclusion whose resolver has answered with `found`. */
+  async function settled(found: Promise<ResolvedSource | undefined>): Promise<PendingInclusion> {
+    const input = new AsyncInput();
+    const pendingInclusion = new PendingInclusion(input);
+    pendingInclusion.suspend(BASE, found, () => 0);
+    await input.fill();
+    return pendingInclusion;
   }
 
   it('gives NEED_INPUT until the answer comes, then goes on with it', async () => {
-    const pending = new Pending();
+    const input = new AsyncInput();
+    const pendingInclusion = new PendingInclusion(input);
     const answer: ResolvedSource = { text: '<a/>', systemId: 'file:///doc/answer.xml' };
     const resumed: [ResolvedSource, string][] = [];
     const resume = (source: ResolvedSource, uri: string) => resumed.push([source, uri]) + 6;
-    expect(pending.wait(BASE, Promise.resolve(answer), resume)).toBe(EventType.NEED_INPUT);
-    expect(pending.waiting).toBe(true);
-    await pending.fill();
-    expect(pending.resume()).toBe(7);
+    expect(pendingInclusion.suspend(BASE, Promise.resolve(answer), resume)).toBe(EventType.NEED_INPUT);
+    expect(pendingInclusion.isSuspended).toBe(true);
+    await input.fill();
+    expect(pendingInclusion.resume()).toBe(7);
     expect(resumed).toEqual([[answer, 'file:///doc/answer.xml']]);
-    expect(pending.waiting).toBe(false);
-    expect(pending.fill()).toBeUndefined();
+    expect(pendingInclusion.isSuspended).toBe(false);
   });
 
   it('throws when asked for input again before a fill', () => {
-    const pending = new Pending();
-    pending.wait(BASE, new Promise(() => {}), () => 0);
-    expect(() => pending.resume()).toThrow('await fill() before calling next() again');
-    expect(pending.fill()).toBeInstanceOf(Promise);
-    expect(pending.resume()).toBe(EventType.NEED_INPUT);
+    const input = new AsyncInput();
+    const pendingInclusion = new PendingInclusion(input);
+    pendingInclusion.suspend(BASE, new Promise(() => {}), () => 0);
+    expect(() => pendingInclusion.resume()).toThrow('await fill(), or feed it, before calling next() again');
+    void input.fill();
+    expect(pendingInclusion.resume()).toBe(EventType.NEED_INPUT);
   });
 
   it('rethrows a ResolutionError the resolver rejects with', async () => {
     const refused = new ResolutionError(ErrorCode.ACCESS_REFUSED, 'Reading is refused');
-    const pending = await settled(Promise.reject(refused));
-    expect(() => pending.resume()).toThrow(refused);
+    const pendingInclusion = await settled(Promise.reject(refused));
+    expect(() => pendingInclusion.resume()).toThrow(refused);
   });
 
   it('makes any other failure, or no answer, a resource error', async () => {
@@ -223,6 +200,6 @@ describe('Pending', () => {
   });
 
   it('refuses to go on when no answer is awaited', () => {
-    expect(() => new Pending().resume()).toThrow('No resolver answer is awaited');
+    expect(() => new PendingInclusion(new AsyncInput()).resume()).toThrow('No resolver answer is awaited');
   });
 });

@@ -2,10 +2,11 @@ import { recording } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
 import { utf16, utf32 } from '@exemplarjs/test-support';
 import { type CatalogProcessor, type InputOptions, resolveOptions } from '@/config/options';
-import { ExternalEntityReader, lineLocator, ResolutionPendingError, handleCatalogMiss } from '@/entities/external';
+import { AsyncInput, ResolutionPendingError } from '@/cursor/core/async-input';
+import { ExternalEntityReader, lineLocator, handleCatalogMiss } from '@/entities/external';
 import { InvalidArgumentError } from '@/index';
 import { DecoderRegistry } from '@/input/encodings/decoder-registry';
-import { type InputSource, PENDING, UnsupportedEncodingError } from '@/input/source';
+import { type InputSource, openAsyncSource, PENDING, UnsupportedEncodingError } from '@/input/source';
 import { accessRefusedError, type ResolvedSource, type ResolveRequest } from '@/resolvers/resolver';
 
 /** Throws the refusal a resolver that keeps to the access list throws. */
@@ -16,9 +17,12 @@ function refuse(uri: string): never {
 const encoder = new TextEncoder();
 const BASE = 'http://example.org/doc.xml';
 
-/** An external reader with the given options, sync unless asked. */
-function readerOf(options: InputOptions, async = false): ExternalEntityReader {
-  return new ExternalEntityReader(resolveOptions(options), new DecoderRegistry(), async);
+/** The input of an asynchronous reader to feed. */
+const asyncInput = () => new AsyncInput(openAsyncSource(undefined, new DecoderRegistry()));
+
+/** An external reader with the given options: an asynchronous one waits for its answers with `input`. */
+function readerOf(options: InputOptions, input = new AsyncInput()): ExternalEntityReader {
+  return new ExternalEntityReader(resolveOptions(options), new DecoderRegistry(), input);
 }
 
 /** A catalog mapping system ids through a table, reading mapped URIs from another. */
@@ -93,6 +97,15 @@ describe('ExternalEntityReader.resolve', () => {
     );
   });
 
+  it('asks a resolver that refused again each time', () => {
+    const { requests, resolver } = recording(() => refuse('urn:e'));
+    const reader = readerOf({ entityResolver: resolver });
+    for (let tries = 0; tries < 2; tries++) {
+      expect(() => reader.resolve({ name: 'e' }, 'all')).toThrow(expect.objectContaining({ code: 'ACCESS_REFUSED' }));
+    }
+    expect(requests).toHaveLength(2);
+  });
+
   it('prefers the system id the resolver gives', () => {
     const { resolver } = recording(() => ({ systemId: 'urn:moved', text: 'x' }));
     const inputSource = readerOf({ entityResolver: resolver }).resolve(
@@ -165,7 +178,7 @@ describe('ExternalEntityReader.resolve', () => {
 describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
   it('asks each resolver once per request, keeping its answer', () => {
     const { requests, resolver } = recording(() => ({ text: 'x' }));
-    const reader = readerOf({ entityResolver: resolver }, true);
+    const reader = readerOf({ entityResolver: resolver }, asyncInput());
     const request = { name: 'e', systemId: 'urn:e' };
     reader.resolve(request, 'all');
     expect(contentOf(reader.resolve(request, 'all'))).toEqual({ text: 'x', systemId: 'urn:e' });
@@ -174,19 +187,35 @@ describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
 
   it('raises ResolutionPendingError for a promise, then gives its answer once it settles', async () => {
     const { requests, resolver } = recording(() => Promise.resolve({ text: 'later' }));
-    const reader = readerOf({ entityResolver: resolver }, true);
+    const input = asyncInput();
+    const reader = readerOf({ entityResolver: resolver }, input);
     const request = { name: 'e', systemId: 'urn:e' };
     expect(() => reader.resolve(request, 'all')).toThrow(ResolutionPendingError);
-    await reader.pending;
+    await input.fill();
     expect(contentOf(reader.resolve(request, 'all'))).toEqual({ text: 'later', systemId: 'urn:e' });
     expect(requests).toHaveLength(1);
   });
 
+  it('keeps every answer while it waits for one after another', async () => {
+    const { requests, resolver } = recording(({ name }) => Promise.resolve({ text: name }));
+    const input = asyncInput();
+    const reader = readerOf({ entityResolver: resolver }, input);
+    expect(() => reader.resolve({ name: 'first' }, 'all')).toThrow(ResolutionPendingError);
+    await input.fill();
+    expect(contentOf(reader.resolve({ name: 'first' }, 'all'))).toEqual({ text: 'first' });
+    expect(() => reader.resolve({ name: 'second' }, 'all')).toThrow(ResolutionPendingError);
+    await input.fill();
+    expect(contentOf(reader.resolve({ name: 'first' }, 'all'))).toEqual({ text: 'first' });
+    expect(contentOf(reader.resolve({ name: 'second' }, 'all'))).toEqual({ text: 'second' });
+    expect(requests).toHaveLength(2);
+  });
+
   it('keeps a promise that gives nothing as no answer', async () => {
     const { resolver } = recording(() => Promise.resolve(undefined));
-    const reader = readerOf({ entityResolver: resolver }, true);
+    const input = asyncInput();
+    const reader = readerOf({ entityResolver: resolver }, input);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
-    await reader.pending;
+    await input.fill();
     expect(reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toBeUndefined();
   });
 
@@ -198,9 +227,10 @@ describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
     }
 
     const { resolver } = recording(() => ({ systemId: 'urn:s', stream: chunks() }));
-    const reader = readerOf({ entityResolver: resolver }, true);
+    const input = asyncInput();
+    const reader = readerOf({ entityResolver: resolver }, input);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
-    await reader.pending;
+    await input.fill();
     const inputSource = reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all');
     expect(contentOf(inputSource)).toEqual({ text: '<b></b>', systemId: 'urn:s' });
   });
@@ -208,10 +238,20 @@ describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
   it('throws what a rejected promise failed with when asked again', async () => {
     const failure = new RangeError('refused');
     const { resolver } = recording(() => Promise.reject(failure));
-    const reader = readerOf({ entityResolver: resolver }, true);
+    const input = asyncInput();
+    const reader = readerOf({ entityResolver: resolver }, input);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
-    await reader.pending;
+    await input.fill();
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(failure);
+  });
+
+  it('throws what a resolver threw when asked again, without asking the resolver twice', () => {
+    const { requests, resolver } = recording(() => refuse('urn:e'));
+    const reader = readerOf({ entityResolver: resolver }, asyncInput());
+    for (let tries = 0; tries < 2; tries++) {
+      expect(() => reader.resolve({ name: 'e' }, 'all')).toThrow(expect.objectContaining({ code: 'ACCESS_REFUSED' }));
+    }
+    expect(requests).toHaveLength(1);
   });
 
   it('raises ResolutionPendingError for a catalog read through a promise, then gives its answer', async () => {
@@ -219,9 +259,10 @@ describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
       resolveEntity: (request: ResolveRequest) =>
         Promise.resolve(request.systemId === 'file:///l' ? { text: 'l' } : undefined),
     };
-    const reader = readerOf({ entityResolver: resolver, catalog: catalogOf({ 'urn:e': 'file:///l' }) }, true);
+    const input = asyncInput();
+    const reader = readerOf({ entityResolver: resolver, catalog: catalogOf({ 'urn:e': 'file:///l' }) }, input);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
-    await reader.pending;
+    await input.fill();
     const inputSource = reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all');
     expect(contentOf(inputSource)).toEqual({ text: 'l', systemId: 'urn:e' });
   });

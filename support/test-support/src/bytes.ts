@@ -62,3 +62,13 @@ const READ_TIMEOUT = 100;
 export function withTimeout<T>(promise: Promise<T>): Promise<T | undefined> {
   return Promise.race([promise, new Promise<undefined>((resolve) => setTimeout(resolve, READ_TIMEOUT, undefined))]);
 }
+
+/** Waits until every promise already resolved has told those that wait for it. */
+export function flushPromises(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Whether a promise has settled, once every promise already resolved has told those that wait for it. */
+export function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  return Promise.race([promise.then(() => true), flushPromises().then(() => false)]);
+}
