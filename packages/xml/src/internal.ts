@@ -10,6 +10,7 @@ export {
   ELEMENT_SERIAL,
   ENCLOSING_BASE,
   type EnclosingBase,
+  ERROR_REPORTER,
   EVENT_OFFSET,
   EVENT_POSITION,
   type EntityListener,
@@ -23,6 +24,7 @@ export {
   PARSER_LINK,
   START_TAG_SERIAL,
   NAMESPACES_IN_SCOPE,
+  READ_EVENT,
   READER_OPTIONS,
   isIndex,
   outOfRange,
@@ -47,6 +49,7 @@ export { SAXTreeHandler } from './util/sax-tree-handler.ts';
 export { EventDispatcher, reportEntity } from './events/event-dispatch.ts';
 export { AsyncInput } from './cursor/core/async-input.ts';
 export { consumeEvents } from './events/event-reader.ts';
+export type { ErrorState } from './cursor/core/error-reporter.ts';
 export type { DocumentValidator, ValidationContext, Validator } from './cursor/validation.ts';
 export type { ResolvedOptions } from './config/options.ts';
 export {

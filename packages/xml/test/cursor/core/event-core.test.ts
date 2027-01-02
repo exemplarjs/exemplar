@@ -149,6 +149,43 @@ describe('after a fatal error (§1.2)', () => {
     expect(fatal).toEqual(['WF_SECOND_ROOT']);
   });
 
+  /** A handler that throws an error of its own for every error it is told of. */
+  const throwing = {
+    warning: () => {
+      throw new Error('warned');
+    },
+    fatalError: () => {
+      throw new Error('stopped');
+    },
+  };
+
+  it('throws the error again after the error handler threw one of its own for it', () => {
+    const { error, r } = failed('<r><a></b><c/></r>', { errorHandler: throwing });
+    expect(error).toEqual(new Error('stopped'));
+    const again = thrownBy(() => r.next());
+    expect(again).toMatchObject({ code: 'WF_END_TAG_MISMATCH' });
+    expect(thrownBy(() => r.next())).toBe(again);
+    expect(r.hasNext()).toBe(false);
+  });
+
+  it('throws what the error handler threw for an error in the XML declaration, which leaves no reader', () => {
+    expect(() => reader('<?xml version="2"?><r/>', { errorHandler: throwing })).toThrow('stopped');
+    const source = { bytes: utf8('<?xml version="1.0" encoding="UTF-8"?><r/>'), encoding: 'latin1' };
+    expect(() => reader(source, { errorHandler: throwing })).toThrow('warned');
+  });
+
+  it('throws what the error handler threw first, then the fatal error behind it', async () => {
+    const xml = '<!DOCTYPE r [<!ENTITY e "1"><!ENTITY e "2"><!ELEMENT >]><r/>';
+    const factory = new XMLInputFactory({ errorHandler: throwing });
+    for (const r of [factory.createStreamReader(xml), factory.createAsyncStreamReader(xml)]) {
+      expect(() => {
+        while (r.next() !== EventType.START_ELEMENT);
+      }).toThrow('warned');
+      expect(thrownBy(() => r.next())).toBeInstanceOf(XMLError);
+      expect(r.hasNext()).toBe(false);
+    }
+  });
+
   /** A resolver that refuses every read, as one that keeps to the access list does. */
   const refusing = {
     resolveEntity: (request: { systemId?: string }) => {

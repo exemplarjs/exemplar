@@ -7,6 +7,7 @@ import type { ExternalEntity } from '@/entities/entity-stack';
 import type { Location } from '@/errors/xml-error';
 import * as ScanFlag from '@/tokenizer/scan-flags';
 import { createElementContentMarker } from './element-content.ts';
+import type { ErrorState } from './error-reporter.ts';
 import type { EventCore } from './event-core.ts';
 
 /** Where something the core has read past is. */
@@ -27,8 +28,10 @@ interface QueuedEvent {
   readonly referenceEnd?: Location;
   /** The text of an entity without markup, put back when it is reported, as merging text may reuse the core's field. */
   readonly text?: string | undefined;
-  /** The error met as an entity started, there only when one was, thrown in its turn. */
+  /** The error met in the entity's text, there only when one was, thrown in its turn. */
   readonly error?: unknown;
+  /** What a callback threw while the event was read. */
+  readonly callbackError?: ErrorState['callbackError'];
 }
 
 /**
@@ -66,11 +69,13 @@ export class EventProcessing {
   readonly #queue: QueuedEvent[] = [];
   /** The entry of the queue being reported as the current event. */
   #reported: QueuedEvent | undefined;
-  /** With coalescing, the event read past the merged text, reported next; 0 when none is held. */
+  /** With coalescing, the event read past the merged text, reported next; 0 when there is none. */
   #pendingEvent: EventType | 0 = 0;
+  /** What a callback threw while that event was read. */
+  #pendingCallbackError: ErrorState['callbackError'];
   /** Where the merged text that is the current event started, which the reader reports as its location. */
   textOrigin: EventOrigin | undefined;
-  /** With coalescing, while an asynchronous reader waits in the middle of a run of text, the text so far. */
+  /** With coalescing, the text merged so far, which outlasts a wait for input or an error in the middle of a run. */
   #pendingText: string | undefined;
   /** Where that text started. */
   #pendingOrigin: EventOrigin | undefined;
@@ -131,7 +136,7 @@ export class EventProcessing {
   }
 
   set listener(listener: EntityListener | undefined) {
-    this.#listener = listener;
+    this.#listener = listener && this.#core.errors.withErrorsDeferred(listener);
     this.#queuesBoundaries = this.#emitsBoundaryEvents || (this.#coalescing && listener?.splitsText === true);
   }
 
@@ -184,7 +189,7 @@ export class EventProcessing {
   #acceptBoundary(event: EventType): boolean {
     this.#core.event = event;
     if (event === EventCode.START_ENTITY) {
-      if (this.#listener !== undefined) this.#reportEntityStart(this.boundaryName);
+      this.#reportEntityStart(this.boundaryName);
     } else {
       this.#listener?.endEntity(this.boundaryName);
       // The caller's event is where the reference ends, in the text around the entity.
@@ -199,16 +204,16 @@ export class EventProcessing {
 
   /** Whether every filter accepts the event. */
   #accepts(event: EventType): boolean {
-    const reader = this.#reader;
-    this.#core.event = event;
-    for (const accept of this.#filters as StreamFilter[]) if (!accept(reader)) return false;
-    return true;
+    const core = this.#core;
+    core.event = event;
+    return core.errors.filtersAccept(this.#filters as StreamFilter[], this.#reader);
   }
 
-  /** The next event; an entity's start or end that is queued comes first, as an event of its own. */
+  /** The next event, once nothing a callback threw is deferred; an entity's start or end that is queued comes first. */
   #nextWithBoundaries(): EventType {
     const core = this.#core;
     const queue = this.#queue;
+    core.errors.throwCallbackError();
     this.#reported = undefined;
     if (queue.length === 0) {
       const event = this.#queuesBoundaries ? this.#advanceOrEnqueue(queue) : core.advance();
@@ -217,6 +222,7 @@ export class EventProcessing {
     const queued = queue.shift() as QueuedEvent;
     core.literalText = queued.text;
     if ('error' in queued) throw queued.error;
+    core.errors.errorState.callbackError ??= queued.callbackError;
     this.#reported = queued;
     return queued.type;
   }
@@ -227,7 +233,9 @@ export class EventProcessing {
     try {
       const type = core.advance();
       if (queue.length === 0) return type;
-      if (core.literalText !== undefined) queue.push({ type, text: core.literalText });
+      if (core.literalText !== undefined) {
+        queue.push({ type, text: core.literalText, callbackError: core.errors.takeCallbackError() });
+      }
     } catch (error) {
       if (queue.length === 0) throw error;
       queue.push({ type: core.event, text: core.literalText, error });
@@ -253,7 +261,6 @@ export class EventProcessing {
       if (core.entities.depth !== this.validatorOnlyDepth) this.validator?.entity(name);
     } else if (this.#queuesBoundaries) {
       this.#queue.push({ type: EventCode.START_ENTITY, name, origin: this.#originAt(core.tokenLocation()) });
-      if (this.#listener === undefined) this.validator?.entity(name);
     } else this.#reportEntityStart(name);
   }
 
@@ -291,23 +298,29 @@ export class EventProcessing {
     // A call before the input has come fails here, which keeps the text read so far.
     core.input.requireInput();
     let text = this.#pendingText;
-    // An error that ends the run drops its text.
     this.#pendingText = undefined;
-    let event = this.#nextForCaller();
-    while (event === EventCode.CHARACTERS || event === EventCode.CDATA) {
-      core.event = event;
-      if (text === undefined) {
-        this.#pendingOrigin = this.#originAt(reader.location());
-        this.#mergedTextHasReferences = false;
-      }
-      text = (text ?? '') + reader.text();
-      const hasReferences = core.literalText === undefined && this.#tokenHasReferences();
-      this.#mergedTextHasReferences ||= hasReferences || event === EventCode.CDATA;
+    let event: EventType;
+    try {
       event = this.#nextForCaller();
+      while (event === EventCode.CHARACTERS || event === EventCode.CDATA) {
+        core.event = event;
+        if (text === undefined) {
+          this.#pendingOrigin = this.#originAt(reader.location());
+          this.#mergedTextHasReferences = false;
+        }
+        text = (text ?? '') + reader.text();
+        const hasReferences = core.literalText === undefined && this.#tokenHasReferences();
+        this.#mergedTextHasReferences ||= hasReferences || event === EventCode.CDATA;
+        event = this.#nextForCaller();
+      }
+    } catch (error) {
+      this.#pendingText = text;
+      throw error;
     }
     if (event === EventCode.NEED_INPUT) this.#pendingText = text;
     if (text === undefined || event === EventCode.NEED_INPUT) return event;
     this.#pendingEvent = event;
+    this.#pendingCallbackError = core.errors.takeCallbackError();
     core.literalText = text;
     this.textOrigin = this.#pendingOrigin;
     return EventCode.CHARACTERS;
@@ -318,10 +331,14 @@ export class EventProcessing {
     return (this.#core.tokenizer.valueFlags & ScanFlag.REFERENCE) !== 0;
   }
 
-  /** Reports the event held back behind merged text. */
+  /** Reports the event held back behind merged text, and what a callback threw at it. */
   #releasePendingEvent(): EventType {
     const event = this.#pendingEvent as EventType;
     this.#pendingEvent = 0;
+    if (this.#pendingCallbackError !== undefined) {
+      this.#core.errors.errorState.callbackError = this.#pendingCallbackError;
+      this.#pendingCallbackError = undefined;
+    }
     this.#core.literalText = undefined;
     this.textOrigin = undefined;
     return event;

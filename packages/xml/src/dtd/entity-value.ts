@@ -42,7 +42,7 @@ function includeParameterEntity(input: DtdInput, name: string, literal: FramePos
   if (openEntities.includes(name)) {
     input.fail(ErrorCode.WF_RECURSIVE_ENTITY, `The entity %${name}; refers to itself`, literal);
   }
-  const replacement = input.resolveParameterEntity(name, literal);
+  const replacement = input.resolveParameterEntity(name, literal, 'value');
   if (replacement === undefined) return '';
   input.countExpansion(replacement, true, literal);
   openEntities.push(name);

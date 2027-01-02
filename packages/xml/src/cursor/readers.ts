@@ -5,6 +5,7 @@ import type {
   ELEMENT_DEPTH,
   ELEMENT_SERIAL,
   ENCLOSING_BASE,
+  ERROR_REPORTER,
   EVENT_OFFSET,
   EXTERNAL_ENTITY,
   HAS_FILTERS,
@@ -29,6 +30,7 @@ type InternalGetters =
   | typeof ELEMENT_DEPTH
   | typeof ELEMENT_SERIAL
   | typeof ENCLOSING_BASE
+  | typeof ERROR_REPORTER
   | typeof EVENT_OFFSET
   | typeof EXTERNAL_ENTITY
   | typeof HAS_FILTERS

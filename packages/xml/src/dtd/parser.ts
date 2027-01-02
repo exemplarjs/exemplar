@@ -1,12 +1,13 @@
 import { readContentModel } from '@/dtd/content-model';
 import type { AttributeDeclaration, AttributeType, DefaultMode, EntityDeclaration } from '@/dtd/declarations';
 import { expandEntityValue } from '@/dtd/entity-value';
-import { type DtdContext, DtdInput, type Frame, type Literal } from '@/dtd/input';
+import { type DtdContext, DtdInput, type Frame, IncompleteDeclarationError, type Literal } from '@/dtd/input';
 import type { DeclarationStore } from '@/dtd/store';
 import { expandAttributeValue, normalizeTokens } from '@/entities/attribute-value';
 import { ErrorCode } from '@/errors/codes';
 import { PI_CLOSE_LENGTH } from '@/tokenizer/syntax';
 import { Char, isPubidText, isQuote } from '@/util/chars';
+import { ErrorFactory } from '@/util/errors';
 import { omitUndefined } from '@/util/objects';
 import { PREDEFINED_ENTITIES } from '@/util/references';
 import { normalizePublicId } from '@/util/whitespace';
@@ -43,10 +44,15 @@ export class DtdParser {
     this.#input = new DtdInput(store, context);
   }
 
-  /** Reads a whole subset: the internal subset in place, or the external subset's text. */
+  /** Reads a whole subset, the internal one in place or the external one's text, up to any declaration left incomplete. */
   parse(frame: Frame): void {
     this.#input.push(frame);
-    this.#readDeclarations();
+    try {
+      this.#readDeclarations();
+    } catch (error) {
+      ErrorFactory.expect(error, IncompleteDeclarationError);
+      this.#input.popAll();
+    }
   }
 
   // Between declarations
@@ -184,7 +190,10 @@ export class DtdParser {
     const context = {
       ...this.#context,
       fail: (code: ErrorCode, message: string) => this.#input.fail(code, message, literal),
-      error: (code: ErrorCode, message: string) => this.#input.reportError(code, message, literal),
+      error: (code: ErrorCode, message: string) => {
+        // An entity may be undeclared only because a resolver threw.
+        if (!this.#input.hasResolverThrown) this.#input.reportError(code, message, literal);
+      },
     };
     return expandAttributeValue(literal.value, context, true);
   }
@@ -208,6 +217,7 @@ export class DtdParser {
       const notation = isParameterEntity ? undefined : this.#readNdata();
       declaration = { name, isParameterEntity, ...id, ...omitUndefined({ notation, baseURI }), declaredExternally };
     }
+    if (isParameterEntity) input.recordIfIncomplete(name);
     const isPredefined = !isParameterEntity && PREDEFINED_ENTITIES.has(name);
     if (!this.#store.ignoresDeclarations && !isPredefined && !this.#store.declareEntity(declaration)) {
       const message = `The entity ${name} is declared more than once; the first declaration is used`;

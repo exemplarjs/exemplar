@@ -9,6 +9,7 @@ import {
   DTD_ITEMS,
   ELEMENT_DEPTH,
   ELEMENT_SERIAL,
+  ERROR_REPORTER,
   EVENT_OFFSET,
   EVENT_POSITION,
   HAS_FILTERS,
@@ -17,6 +18,7 @@ import {
   SET_ENTITY_LISTENER,
   NAMESPACES_IN_SCOPE,
   outOfRange,
+  READ_EVENT,
   READER_OPTIONS,
 } from '@/cursor/internal';
 
@@ -45,12 +47,14 @@ describe('the cursor hooks', () => {
       DTD_ITEMS,
       ELEMENT_DEPTH,
       ELEMENT_SERIAL,
+      ERROR_REPORTER,
       EVENT_OFFSET,
       EVENT_POSITION,
       HAS_FILTERS,
       INCLUDED_DECLARATIONS,
       SET_ENTITY_LISTENER,
       NAMESPACES_IN_SCOPE,
+      READ_EVENT,
       READER_OPTIONS,
     ];
     for (const hook of hooks) expect(typeof hook).toBe('symbol');

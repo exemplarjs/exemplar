@@ -1,5 +1,6 @@
 import type { CatalogProcessor, ResolvedOptions } from '@/config/options';
-import type { AsyncInput } from '@/cursor/core/async-input';
+import { type AsyncInput, ResolutionPendingError } from '@/cursor/core/async-input';
+import type { ErrorReporter } from '@/cursor/core/error-reporter';
 import type { LocatedText } from '@/dtd/input';
 import { ErrorCode } from '@/errors/codes';
 import type { Location } from '@/errors/xml-error';
@@ -71,7 +72,7 @@ export function textDeclarationProblem(
  * Reads the external entities and external DTD subset of one document. It asks the caller's entity
  * resolver first, then the catalog, and reads only what the access lists allow. A resolver may answer
  * with a promise; an asynchronous reader then waits for it, keeping each answer so that a retry asks no
- * resolver twice, while a synchronous reader throws.
+ * resolver twice, while a synchronous reader throws. A resolver's own error is deferred, and the entity not read.
  *
  * External DTD text and parameter entities are read whole with `readText`, which checks the text
  * declaration and the characters, and normalizes the line ends. External general entities are read
@@ -80,6 +81,7 @@ export function textDeclarationProblem(
 export class ExternalEntityReader {
   readonly #options: ResolvedOptions;
   readonly #registry: DecoderRegistry;
+  readonly #errors: ErrorReporter;
   /**
    * The answers an asynchronous reader has had, by request, so that a retry asks no resolver twice; each
    * gives its source, or throws what the resolver failed with.
@@ -87,10 +89,13 @@ export class ExternalEntityReader {
   readonly #answers = new Map<string, () => ResolvedSource | undefined>();
   /** What an asynchronous reader waits for its answers with. */
   readonly #input: AsyncInput;
+  /** Whether the last entity asked for was not read because an error its resolver threw was deferred. */
+  hasDeferredError = false;
 
-  constructor(options: ResolvedOptions, registry: DecoderRegistry, input: AsyncInput) {
+  constructor(options: ResolvedOptions, registry: DecoderRegistry, errors: ErrorReporter, input: AsyncInput) {
     this.#options = options;
     this.#registry = registry;
+    this.#errors = errors;
     this.#input = input;
   }
 
@@ -141,9 +146,17 @@ export class ExternalEntityReader {
 
   /** Opens what `ask` gives, for the request `key` names; it came from `systemId` unless it says where. */
   #open(systemId: string | undefined, key: string, ask: () => Resolution): InputSource | undefined {
-    const source = this.#resolverAnswer(key, ask);
-    const inputSource = source && openSource(source, this.#registry);
-    return inputSource && { ...inputSource, systemId: inputSource.systemId ?? systemId };
+    this.hasDeferredError = false;
+    try {
+      const source = this.#resolverAnswer(key, ask);
+      const inputSource = source && openSource(source, this.#registry);
+      return inputSource && { ...inputSource, systemId: inputSource.systemId ?? systemId };
+    } catch (error) {
+      if (error instanceof ResolutionPendingError || this.#errors.isDocumentError(error)) throw error;
+      this.#errors.deferCallbackError(error);
+      this.hasDeferredError = true;
+      return undefined;
+    }
   }
 
   /** A resolver's answer, at once or from an earlier promise; an asynchronous reader waits for a promise or a stream. */

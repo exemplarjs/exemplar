@@ -9,7 +9,7 @@ import type { StreamReader } from '@/cursor/stream-reader';
 import { DeclarationStore } from '@/dtd/store';
 import { EntityStack } from '@/entities/entity-stack';
 import { ErrorCode } from '@/errors/codes';
-import type { Location, XMLError } from '@/errors/xml-error';
+import type { Location } from '@/errors/xml-error';
 import type { DecoderRegistry } from '@/input/encodings/decoder-registry';
 import { checkDeclaredEncoding } from '@/input/encodings/detect';
 import type { ChunkSource, InputSource } from '@/input/source';
@@ -23,7 +23,7 @@ import { isWhitespaceSpan } from '@/util/whitespace';
 import type { AsyncInput } from './async-input.ts';
 import { DtdLoader } from './dtd-loader.ts';
 import { EntityExpander } from './entity-expander.ts';
-import { ErrorReporter } from './error-reporter.ts';
+import { ErrorReporter, type ErrorState } from './error-reporter.ts';
 import { EventProcessing } from './event-processing.ts';
 import { tokenText } from './token-values.ts';
 
@@ -32,9 +32,6 @@ const NO_DTD = new DeclarationStore();
 
 /** The value `#resumeToken` holds when an asynchronous reader has yet to read the document's start. */
 const RESUME_START = -1;
-
-/** The value `#resumeToken` holds once an error has ended the document. */
-const RESUME_FAILED = -2;
 
 /**
  * Turns the tokenizer's tokens into the reader's events, and checks the structure of the document.
@@ -89,23 +86,27 @@ export class EventCore {
   #leavePending = false;
   /** Whether the not-fully-normalized warning has been given; it comes once per document. */
   #warnedNotNormalized = false;
-  /** RESUME_START, RESUME_FAILED, or a token to process again once a resolver has answered; 0 when reading as usual. */
+  /** RESUME_START, or a token to process again once a resolver has answered; 0 when reading as usual. */
   #resumeToken = 0;
 
-  /** The core of `reader`; `input` is what an asynchronous reader waits for. */
+  /**
+   * The core of `reader`; `input` is what an asynchronous reader waits for.
+   * The reader of an included document shares the `errorState` of the one that includes it.
+   */
   constructor(
     reader: StreamReader,
     options: ResolvedOptions,
     inputSource: InputSource,
     registry: DecoderRegistry,
-    input: AsyncInput
+    input: AsyncInput,
+    errorState: ErrorState | undefined
   ) {
     this.options = options;
     this.inputSource = inputSource;
     this.input = input;
     this.tokenizer = this.createTokenizer(inputSource.text, {});
     this.entities = new EntityStack(this.tokenizer, inputSource.systemId);
-    this.errors = new ErrorReporter(options.errorHandler, this.entities);
+    this.errors = new ErrorReporter(options.errorHandler, this.entities, errorState);
     this.attributes = new AttributeCollector(this);
     this.expander = new EntityExpander(this, registry);
     this.processing = new EventProcessing(reader, this);
@@ -157,9 +158,8 @@ export class EventCore {
     return this.nextEvent();
   }
 
-  /** Resumes reading after an entity's text or a token that waited for a resolver; throws once the document has ended. */
+  /** Resumes reading after an entity's text or a token that waited for a resolver; throws after END_DOCUMENT. */
   private resume(): EventType {
-    if (this.#resumeToken === RESUME_FAILED) throw this.errors.endedBy as XMLError;
     if (this.event === EventCode.END_DOCUMENT) throw ErrorFactory.create(IllegalStateError, 'There are no more events');
     if (this.literalText !== undefined) {
       this.literalText = undefined;
@@ -169,28 +169,15 @@ export class EventCore {
       const event = this.resumeOrStart();
       if (event !== undefined) return event;
     }
-    return this.processing.queuedBoundaryType ?? this.nextEvent();
+    return this.nextBoundaryType() ?? this.nextEvent();
   }
 
   /** As in StAX, a call that fails leaves the reader at its last event, so an element whose end it was comes back. */
   recover(): void {
-    // A callback that threw as an entity started or ended kept the core from moving to its text.
-    this.tokenizer = this.entities.current;
     if (this.event !== EventCode.END_ELEMENT || this.#leavePending || !this.elements.canReenter) return;
     this.elements.reenter();
     this.scopes.reenter();
     this.#leavePending = true;
-  }
-
-  /** Whether an error has ended the document. */
-  get failed(): boolean {
-    return this.#resumeToken === RESUME_FAILED;
-  }
-
-  /** Ends the document at the error in `errors.endedBy`: no more events, and every later call throws it again (§1.2). */
-  stop(): void {
-    this.#resumeToken = RESUME_FAILED;
-    releaseMatchedText();
   }
 
   /** Reads tokens until one makes an event or a boundary; counts an event toward the entity limits when an entity produced it. */
@@ -201,13 +188,20 @@ export class EventCore {
       this.offset = tokenizer.bufferOffset + tokenizer.tokenStart;
       const event = this.toEvent(kind);
       if (event === undefined) {
-        const boundaryType = this.processing.queuedBoundaryType;
+        const boundaryType = this.nextBoundaryType();
         if (boundaryType !== undefined) return boundaryType;
         continue;
       }
       if (this.entities.depth > 0 && event !== EventCode.NEED_INPUT) this.expander.countNode();
       return event;
     }
+  }
+
+  /** The entity start or end to report before reading on; without one, throws what a callback threw there. */
+  private nextBoundaryType(): EventType | undefined {
+    const boundaryType = this.processing.queuedBoundaryType;
+    if (boundaryType === undefined) this.errors.throwCallbackError();
+    return boundaryType;
   }
 
   /** Starts the document, or processes again the token that waited for a resolver; undefined to read on. */

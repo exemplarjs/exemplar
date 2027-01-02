@@ -98,6 +98,7 @@ export class DtdLoader {
         const parameterEntity = expander.external.resolve(createRequest(name, entity), options.accessExternalDTD);
         return parameterEntity && this.#readText(parameterEntity, [name]);
       },
+      hasDeferredError: () => expander.external.hasDeferredError,
     };
   }
 

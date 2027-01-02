@@ -1,5 +1,6 @@
 import { canonical, errorOf, parseAllModes, reader } from '@test/helpers/parse';
 import { describe, expect, it } from 'vitest';
+import { canonicalOf } from '@exemplarjs/test-support';
 import type {
   AttributeDeclaration,
   ElementDeclaration,
@@ -11,8 +12,16 @@ import { DtdParser } from '@/dtd/parser';
 import { DeclarationStore, type DtdItem } from '@/dtd/store';
 import { EntityCounter } from '@/entities/limits';
 import type { Location } from '@/errors/xml-error';
-import { DEFAULT_LIMITS, EventType, type InputOptions, ResolutionError, type Source, XMLError } from '@/index';
-import { accessRefusedError, DTD_ITEMS } from '@/internal';
+import {
+  DEFAULT_LIMITS,
+  EventType,
+  type InputOptions,
+  ResolutionError,
+  type Source,
+  XMLError,
+  XMLInputFactory,
+} from '@/index';
+import { accessRefusedError, DTD_COMPLETE, DTD_ITEMS, type StreamReader } from '@/internal';
 
 /** Reads to the DTD event and returns what it reports. */
 function doctype(xml: Source, options: InputOptions = {}) {
@@ -624,6 +633,159 @@ describe('the external subset (§2.8, §4.4.8)', () => {
     expect(readWithDtd(`${unread}<![%m;[<!ELEMENT a ANY>]]>`)).toMatch(/^WF_CONDITIONAL_SECTION /);
   });
 
+  it('rejects a declaration that uses a parameter entity declared after an unread one, which is not applied (§5.1)', () => {
+    const dtd = '<!ENTITY % m SYSTEM "m.ent">%m;<!ENTITY % c "(b)"><!ELEMENT a %c;>';
+    const errorHandler = { error: () => undefined };
+    expect(readWithDtd(dtd, {}, { errorHandler })).toMatch(/^WF_DECLARATION /);
+  });
+
+  describe('after a resolver throws for a parameter entity', () => {
+    const DECLARED = '<!ENTITY % m SYSTEM "m.ent"><!ELEMENT a (b)>';
+    const INCOMPLETE = [
+      ['a content model', '<!ELEMENT b (%m;)>'],
+      ['a default value', '<!ATTLIST a x CDATA %m;>'],
+      ['the keyword of a conditional section', '<![%m;[<!ELEMENT b ANY>]]>'],
+      ['a declaration in an INCLUDE section', '<![INCLUDE[<!ELEMENT b (%m;)>]]>'],
+    ] as const;
+
+    /** The errors a handler is told of, and options that read `dtd` and `p.ent`, and throw for `m.ent`. */
+    function createThrowingOptions(dtd: string, entityText = '') {
+      const files: Record<string, string> = { 'a.dtd': dtd, 'p.ent': entityText };
+      const codes: string[] = [];
+      const report = (error: XMLError) => void codes.push(error.code);
+      const resolveEntity = ({ systemId = '' }) => {
+        if (systemId === 'm.ent') throw new RangeError('refused');
+        return { systemId: `urn:${systemId}`, text: files[systemId] as string };
+      };
+      const errorHandler = { warning: report, error: report, fatalError: report };
+      return { codes, options: { accessExternalDTD: 'all', entityResolver: { resolveEntity }, errorHandler } as const };
+    }
+
+    /** Reads `<a> <b/></a>` from its DTD on; returns what was thrown there, and the events after it. */
+    function readOn(doctypeEnd: string, options: InputOptions, declaration = '') {
+      const r = reader(`${declaration}<!DOCTYPE a ${doctypeEnd}><a> <b/></a>`, options) as StreamReader;
+      expect(() => r.next()).toThrow(new RangeError('refused'));
+      const list = r[DTD_ITEMS]();
+      const events: number[] = [];
+      while (events.at(-1) !== EventType.END_DOCUMENT) events.push(r.next());
+      return { list, events, isComplete: r[DTD_COMPLETE] };
+    }
+
+    /** The document's events when the DTD declares that `a` has element content. */
+    const EVENTS = [1, 6, 1, 2, 2, 8];
+
+    it.each(INCOMPLETE)('reads the document when it leaves %s incomplete', (_, declaration) => {
+      const { codes, options } = createThrowingOptions(DECLARED + declaration);
+      const { list, events, isComplete } = readOn('SYSTEM "a.dtd"', options);
+      expect(events).toEqual(EVENTS);
+      expect(codes).toEqual([]);
+      expect(isComplete).toBe(false);
+      expect(list.slice(-2)).toEqual([
+        { kind: 'skippedEntity', name: '%m' },
+        { kind: 'endEntity', name: '[dtd]' },
+      ]);
+    });
+
+    it.each(INCOMPLETE)(
+      'reads the document when its promise fails and leaves %s incomplete',
+      async (_, declaration) => {
+        const { codes, options } = createThrowingOptions(DECLARED + declaration);
+        const entityResolver = {
+          resolveEntity: async (request: { systemId?: string }) => options.entityResolver.resolveEntity(request),
+        };
+        const r = new XMLInputFactory({ ...options, entityResolver }).createAsyncStreamReader(
+          '<!DOCTYPE a SYSTEM "a.dtd"><a> <b/></a>'
+        );
+        const events: unknown[] = [];
+        // Bounded, so that an error thrown for ever fails the test.
+        while (events.at(-1) !== EventType.END_DOCUMENT && events.length < 20) {
+          try {
+            const event = r.next();
+            // eslint-disable-next-line no-await-in-loop -- answers arrive in order
+            if (event === EventType.NEED_INPUT) await r.fill();
+            else events.push(event);
+          } catch (error) {
+            events.push((error as Error).message);
+          }
+        }
+        expect(events).toEqual([EventType.START_DOCUMENT, 'refused', ...EVENTS]);
+        expect(codes).toEqual([]);
+      }
+    );
+
+    it('reads the external subset when it leaves a declaration of the internal one incomplete', () => {
+      const { codes, options } = createThrowingOptions(
+        '<!ELEMENT a (b)>',
+        '<!ENTITY % m SYSTEM "m.ent"><!ELEMENT b (%m;)>'
+      );
+      const { list, events } = readOn('SYSTEM "a.dtd" [<!ENTITY % p SYSTEM "p.ent">%p;]', options);
+      expect(events).toEqual(EVENTS);
+      expect(codes).toEqual([]);
+      expect(list.flatMap((item) => ('name' in item ? [`${item.kind} ${item.name}`] : []))).toEqual([
+        'startEntity %p',
+        'skippedEntity %m',
+        'endEntity %p',
+        'startEntity [dtd]',
+        'endEntity [dtd]',
+      ]);
+    });
+
+    it('knows the declarations after one it leaves complete', () => {
+      const { options } = createThrowingOptions(
+        '<!ENTITY % m SYSTEM "m.ent"><!ATTLIST a x CDATA "1" %m;><!ELEMENT a (b)>'
+      );
+      expect(readOn('SYSTEM "a.dtd"', options).events).toEqual(EVENTS);
+    });
+
+    it.each([
+      ['is declared after it', '%m;<!ENTITY % c "(c)"><!ELEMENT b %c;>'],
+      ['may be declared in it', '%m;<!ELEMENT b %c;>'],
+      ['is declared after a declaration that refers to it', '<!ATTLIST b %m;><!ENTITY % c "(c)"><!ELEMENT b %c;>'],
+      ['has it in its value', '<!ENTITY % c "(%m;)"><!ELEMENT b %c;>'],
+      ['has it in its value and is declared again', '<!ENTITY % c "(%m;)"><!ENTITY % c "(c)"><!ELEMENT b %c;>'],
+      ['has it before its value', '<!ENTITY % c %m; "(c"><!ELEMENT b %c;>'],
+    ])('reads the document when a declaration needs a parameter entity that %s', (_, declarations) => {
+      for (const declaration of ['', '<?xml version="1.0" standalone="yes"?>']) {
+        const { codes, options } = createThrowingOptions(DECLARED + declarations);
+        expect(readOn('SYSTEM "a.dtd"', options, declaration).events).toEqual(EVENTS);
+        expect(codes).toEqual([]);
+      }
+    });
+
+    it.each([
+      ['a parameter entity', '%m;%c;'],
+      ['a general entity in a default value', '%m;<!ATTLIST a x CDATA "&e;">'],
+    ])('reads the document without an error handler when it may declare %s', (_, declarations) => {
+      const { entityResolver } = createThrowingOptions(DECLARED + declarations).options;
+      expect(readOn('SYSTEM "a.dtd"', { entityResolver }).events).toEqual(EVENTS);
+    });
+
+    it('applies the declarations of a parameter entity declared after it in a standalone document (§5.1)', () => {
+      const dtd = `${DECLARED}%m;<!ENTITY % p "<!ATTLIST a x CDATA '1'>">%p;`;
+      const xml = '<?xml version="1.0" standalone="yes"?><!DOCTYPE a SYSTEM "a.dtd"><a/>';
+      const r = reader(xml, createThrowingOptions(dtd).options);
+      expect(() => r.next()).toThrow(new RangeError('refused'));
+      expect(canonicalOf(r)).toBe('<a x="1"></a>');
+    });
+
+    it.each([
+      ['in a declaration after it', '<!ATTLIST a x CDATA "1" %m;><!ELEMENT b ()>'],
+      ['in one an undeclared parameter entity leaves incomplete', '<!ATTLIST a x CDATA "1" %m;><!ELEMENT b (%u;)>'],
+      ['after an entity value that refers to it', '<!ENTITY e "%m;" e>'],
+      ['in one that uses a parameter entity declared before it', '<!ENTITY % c "()">%m;<!ELEMENT b %c;>'],
+      [
+        'in one that uses a parameter entity declared before and after it',
+        '<!ENTITY % c "()"><!ENTITY % c "(%m;)"><!ELEMENT b %c;>',
+      ],
+    ])('rejects the document for an error %s', (_, declarations) => {
+      const { codes, options } = createThrowingOptions(DECLARED + declarations);
+      const r = reader('<!DOCTYPE a SYSTEM "a.dtd"><a> <b/></a>', options);
+      expect(() => r.next()).toThrow(new RangeError('refused'));
+      expect(() => r.next()).toThrow(expect.objectContaining({ code: 'WF_DECLARATION' }));
+      expect(codes).toEqual(['WF_DECLARATION']);
+    });
+  });
+
   it('reports an undeclared parameter entity in an entity value, and applies no entity declaration after it (§5.1)', () => {
     const errors: string[] = [];
     expect(readWithDtd('<!ENTITY e "[%u;]">', {}, { errorHandler: { error: (e) => errors.push(e.code) } })).toBe(
@@ -729,6 +891,7 @@ describe('locations', () => {
         const text = modules[systemId];
         return text === undefined ? undefined : { text, baseURI: `urn:${systemId}`, locate };
       },
+      hasDeferredError: () => false,
     };
     // A reference between declarations, one inside a declaration, one in an entity value, and a default to expand.
     const text = `<!ENTITY % a "x CDATA 'd'"><!ENTITY g "G"><!ENTITY % m SYSTEM "m.ent">%m;<!ATTLIST e %b; y CDATA "v&g;">`;

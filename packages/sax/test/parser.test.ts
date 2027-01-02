@@ -508,6 +508,26 @@ describe('SAXParser: reading a reader', () => {
     ]);
   });
 
+  it.each([
+    ['startEntity', '<b/>', ['b', 'b', 'c', 'c', 'a']],
+    ['endEntity', '<b/>', ['c', 'c', 'a']],
+    ['endEntity', 'text', ['c', 'c', 'a']],
+  ] as const)(
+    'leaves the reader able to read on, in the right text, after %s throws an error of any class, for an entity of %s',
+    (method, value, expected) => {
+      const xml = `<!DOCTYPE a [<!ENTITY e "${value}">]><a>&e;<c/></a>`;
+      const reader = new XMLInputFactory().createStreamReader(xml);
+      const refusal = accessRefusedError('file:///e');
+      const refuse = () => {
+        throw refusal;
+      };
+      expect(() => new SAXParser().parse(reader, { [method]: refuse })).toThrow(refusal);
+      const names: string[] = [];
+      while (reader.next() !== EventType.END_DOCUMENT) names.push(reader.name());
+      expect(names).toEqual(expected);
+    }
+  );
+
   it('makes no call for an event SAX has none for, such as an attribute a delegate reports on its own', () => {
     /** A delegate that reports each comment as an ATTRIBUTE event. */
     class CommentsAsAttributes extends StreamReaderDelegate {

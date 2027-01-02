@@ -63,9 +63,9 @@ describe('an asynchronous reader that merges text (coalescing) and needs input',
 
 describe('text merged around an entity that cannot be read', () => {
   const CONTENT = '<d>one<![CDATA[ ]]>two &x;three<c/></d>';
-  const AFTER = ['text three', '1 c', '2 c', '2 d', `${EventType.END_DOCUMENT}`];
+  const AFTER = ['text one two ', 'unreachable', 'text three', '1 c', '2 c', '2 d', `${EventType.END_DOCUMENT}`];
 
-  it('is dropped up to the entity, and not joined to the text after it, when its resolver throws', async () => {
+  it('is reported up to the entity, and not joined to the text after it, when its resolver throws', async () => {
     const entityResolver = {
       resolveEntity: () => {
         throw new Error('unreachable');
@@ -75,13 +75,13 @@ describe('text merged around an entity that cannot be read', () => {
     const bytes = utf8(DTD + CONTENT);
     for (const size of [1, bytes.length]) {
       const seen = await eventsOrErrors(factory.createAsyncStreamReader(streamOf(bytes, size)));
-      expect(seen.slice(-AFTER.length - 1), `in chunks of ${size}`).toEqual(['unreachable', ...AFTER]);
+      expect(seen.slice(-AFTER.length), `in chunks of ${size}`).toEqual(AFTER);
     }
     const reader = mergingReader({ entityResolver });
     reader.feed(utf8(`${DTD}<d>one<![CDATA[ ]]>`));
     expect(textUntilInputNeeded(reader)).toEqual([]);
     reader.feed(utf8('two &x;three<c/></d>'));
     reader.endOfInput();
-    expect(await eventsOrErrors(reader)).toEqual(['unreachable', ...AFTER]);
+    expect(await eventsOrErrors(reader)).toEqual(AFTER);
   });
 });

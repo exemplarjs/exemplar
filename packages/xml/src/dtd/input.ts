@@ -17,6 +17,11 @@ import type { DeclarationStore } from './store.ts';
 export const PE_IN_INTERNAL_SUBSET =
   'Parameter-entity references are not allowed inside declarations in the internal subset';
 
+/** Thrown at an error in a declaration that lacks an entity whose resolver threw; the rest of the subset can't be read. */
+export class IncompleteDeclarationError extends Error {
+  override name = 'IncompleteDeclarationError';
+}
+
 /** Text for the DTD parser to read: a subset, or a parameter entity's replacement text. */
 export interface DtdText {
   /** The text; an external entity's comes after its text declaration, with line ends normalized. */
@@ -62,6 +67,9 @@ export interface Literal extends FramePosition {
   readonly value: string;
 }
 
+/** Where a parameter entity is referred to: between declarations, inside one or a section's keyword, or in an entity value. */
+export type ReferenceContext = 'DTD' | 'declaration' | 'value';
+
 /** What the DTD parser needs from its reader. */
 export interface DtdContext extends Omit<ExpansionContext, 'fail' | 'error'> {
   readonly errors: Pick<ErrorReporter, 'warn' | 'error' | 'fatal'>;
@@ -70,6 +78,8 @@ export interface DtdContext extends Omit<ExpansionContext, 'fail' | 'error'> {
 
   /** Reads an external parameter entity, or returns undefined when it is not read. */
   readParameterEntity(entity: EntityDeclaration): DtdText | undefined;
+  /** Whether the last one asked for was not read because an error its resolver threw was deferred. */
+  hasDeferredError(): boolean;
 }
 
 /** The frame that reads a subset, from `pos` to `end` in a text: the internal one is read in place in the document's. */
@@ -95,6 +105,16 @@ export class DtdInput {
   #frame: Frame | undefined;
   /** Whether a declaration is being read, which a frame referenced between declarations cannot end inside. */
   inDeclaration = false;
+  /** Whether a resolver threw for a parameter entity of this DTD. */
+  hasResolverThrown = false;
+  /** Whether a resolver threw for a parameter entity referenced in the declaration or section being read. */
+  #hasFailedReference = false;
+  /** Whether a resolver threw for a parameter entity referenced in the value of the entity being declared. */
+  #hasIncompleteValue = false;
+  /** Whether declarations are missing because a resolver threw, so that an undeclared entity may be one of them. */
+  #hasMissingDeclarations = false;
+  /** The parameter entities whose declarations were ignored or lack text because a resolver threw. */
+  readonly #incompleteEntities = new Set<string>();
 
   constructor(store: DeclarationStore, context: DtdContext) {
     this.#store = store;
@@ -169,6 +189,8 @@ export class DtdInput {
 
   /** Throws a fatal error at a position, by default the current one, naming the parameter entities being read, outermost first. */
   fail(code: ErrorCode, message: string, at?: FramePosition): never {
+    // What is wrong here may be only that the entity is missing.
+    if (this.#hasFailedReference) throw ErrorFactory.create(IncompleteDeclarationError);
     const openEntities = this.#frames.flatMap((frame) => frame.entityName ?? []);
     return this.#context.errors.fatal(code, message, this.location(at), openEntities);
   }
@@ -204,6 +226,8 @@ export class DtdInput {
 
   /** Skips whitespace and parameter-entity references between declarations, leaving entities that end, but not the subset. */
   skipSeparators(): void {
+    this.#hasFailedReference = false;
+    this.#hasIncompleteValue = false;
     for (;;) {
       this.skipWhitespace();
       const char = this.currentChar();
@@ -221,6 +245,13 @@ export class DtdInput {
     this.#frames.pop();
     this.#frame = this.#frames.at(-1);
     if (entityName !== undefined) this.#store.items.push({ kind: 'endEntity', name: entityName });
+  }
+
+  /** Leaves every frame after a declaration left incomplete, with the rest of its text unread. */
+  popAll(): void {
+    this.inDeclaration = false;
+    this.#hasMissingDeclarations = true;
+    while (this.#frames.length > 0) this.pop();
   }
 
   /** Whether a frame reads the document's own text in place, whose line ends are not normalized yet, as elsewhere. */
@@ -262,7 +293,7 @@ export class DtdInput {
     const name = this.readName('a parameter entity name');
     this.expect(Char.SEMICOLON, ErrorCode.WF_REFERENCE, 'Expected ; after the parameter entity name');
     if (!this.isExternalMarkup()) this.#store.hasParameterReferences = true;
-    const replacement = this.resolveParameterEntity(name, reference);
+    const replacement = this.resolveParameterEntity(name, reference, betweenDeclarations ? 'DTD' : 'declaration');
     if (replacement === undefined) return false;
     // An entity inside a declaration does not count toward the total, as in the JDK.
     this.countExpansion(replacement, betweenDeclarations);
@@ -308,23 +339,44 @@ export class DtdInput {
   }
 
   /** The replacement text of the parameter entity referred to at `reference`; undefined, and noted as skipped, when not read. */
-  resolveParameterEntity(name: string, reference: FramePosition): DtdText | undefined {
+  resolveParameterEntity(name: string, reference: FramePosition, context: ReferenceContext): DtdText | undefined {
     const entityName = `%${name}`;
     if (this.#frames.some((open) => open.entityName === entityName))
       this.fail(ErrorCode.WF_RECURSIVE_ENTITY, `The entity %${name}; refers to itself`, reference);
     const declaration = this.#store.parameterEntities.get(name);
-    if (declaration === undefined) {
+    const mayBeMissing = declaration === undefined && this.#hasMissingDeclarations;
+    if (mayBeMissing || this.#incompleteEntities.has(name)) {
+      this.#recordFailedReference(context);
+    } else if (declaration === undefined) {
       const message = `The entity %${name}; is not declared`;
       if (this.#store.isStandalone) this.fail(ErrorCode.WF_UNDECLARED_ENTITY, message, reference);
       this.reportError(ErrorCode.VC_ENTITY_DECLARED, message, reference);
+    } else {
+      const replacement = this.#readReplacement(declaration);
+      if (replacement !== undefined) return replacement;
+      if (this.#context.hasDeferredError()) this.#recordFailedReference(context);
     }
-    const replacement = declaration && this.#readReplacement(declaration);
-    if (replacement !== undefined) return replacement;
     this.#store.items.push({ kind: 'skippedEntity', name: entityName });
     // Declarations after an entity that is not read are not applied, unless the document is standalone (§5.1).
     this.#store.hasUnreadDeclarations = true;
     if (!this.#store.isStandalone) this.#store.ignoresDeclarations = true;
     return undefined;
+  }
+
+  /** Records what is incomplete without a parameter entity that a resolver threw for, or that is itself incomplete. */
+  #recordFailedReference(context: ReferenceContext): void {
+    this.hasResolverThrown = true;
+    if (context === 'DTD') this.#hasMissingDeclarations = true;
+    else if (context === 'declaration') this.#hasFailedReference = true;
+    else this.#hasIncompleteValue = true;
+  }
+
+  /** Records the parameter entity being declared as incomplete if its declaration is, or is ignored, since a resolver threw. */
+  recordIfIncomplete(name: string): void {
+    if (!this.hasResolverThrown) return;
+    const isIncomplete = this.#store.ignoresDeclarations || this.#hasFailedReference || this.#hasIncompleteValue;
+    // The first declaration binds (§4.2).
+    if (isIncomplete && !this.#store.parameterEntities.has(name)) this.#incompleteEntities.add(name);
   }
 
   // Tokens inside declarations

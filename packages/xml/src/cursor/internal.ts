@@ -31,6 +31,10 @@ export const ELEMENT_SERIAL: unique symbol = Symbol('elementSerial');
 export const ELEMENT_DEPTH: unique symbol = Symbol('elementDepth');
 /** How long the document is, in characters or bytes, up to its root's start tag; undefined after that, or when it was not given whole. */
 export const DOCUMENT_LENGTH: unique symbol = Symbol('documentLength');
+/** Moves a cursor to its next event, leaving what a callback threw deferred. */
+export const READ_EVENT: unique symbol = Symbol('readEvent');
+/** What reports the cursor's errors and defers what callbacks throw. */
+export const ERROR_REPORTER: unique symbol = Symbol('errorReporter');
 /** The options the cursor reads with, which consumers given a reader check. */
 export const READER_OPTIONS: unique symbol = Symbol('readerOptions');
 /** The namespace bindings in scope at the current element. */
