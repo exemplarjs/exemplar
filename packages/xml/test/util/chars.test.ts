@@ -4,6 +4,7 @@ import {
   byCodePoint,
   byCodeUnit,
   Char,
+  codePointAt,
   codePointLabel,
   highSurrogateOf,
   containsNonChar,
@@ -90,6 +91,24 @@ describe('surrogates', () => {
 
   it('names the ends of the code point ranges', () => {
     expect([Unicode.SUPPLEMENTARY_FIRST, Unicode.LAST_CODE_POINT]).toEqual([0x1_00_00, 0x10_ff_ff]);
+  });
+});
+
+describe('codePointAt', () => {
+  it('gives a surrogate pair as one code point, and half of one as itself', () => {
+    const text = 'a\u4E00\u{1F600}\uD83Db\uD83D';
+    const codePoints = Array.from({ length: text.length }, (_, index) => codePointAt(text, index));
+    expect(codePoints).toEqual([0x61, 0x4e_00, 0x1_f6_00, 0xde_00, 0xd8_3d, 0x62, 0xd8_3d]);
+  });
+
+  it('never reads past the end of a slice that ends in a lone surrogate, in optimized code too', () => {
+    const whole = 'a long enough text\u{1F600}';
+    const slice = whole.slice(0, -1);
+    const last = slice.length - 1;
+    const codePoints = Array.from({ length: 20_000 }, () =>
+      [codePointAt(whole, last), codePointAt(slice, last)].join(' ')
+    );
+    expect([...new Set(codePoints)]).toEqual([`${0x1_f6_00} ${0xd8_3d}`]);
   });
 });
 
@@ -199,5 +218,12 @@ describe('byCodePoint', () => {
     expect(byCodePoint(beyond, privateUse)).toBe(1);
     expect(byCodePoint('a\u{10000}b', 'a\u{10000}c')).toBe(-1);
     expect(byCodePoint('ab', 'a')).toBe(1);
+  });
+
+  it('orders a slice that ends in a lone surrogate by that surrogate, in optimized code too', () => {
+    const start = 'a long enough text';
+    const slice = `${start}\u{1F600}`.slice(0, -1);
+    const orders = Array.from({ length: 20_000 }, () => byCodePoint(slice, `${start}\uE000`));
+    expect([...new Set(orders)]).toEqual([-1]);
   });
 });

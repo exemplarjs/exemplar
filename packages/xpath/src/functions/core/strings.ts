@@ -1,6 +1,7 @@
 import { EMPTY_SEQUENCE, XdmAtomicValue, type XdmValue } from '@exemplarjs/xdm';
 import { sequenceOf, SingletonSequence } from '@exemplarjs/xdm/internal';
 import {
+  codePointAt,
   collapseWhitespace,
   copyString,
   escapeURI,
@@ -83,7 +84,7 @@ function codepointsToString(value: XdmValue): string {
 function stringToCodepoints(text: string): XdmValue {
   const integers: XdmAtomicValue[] = [];
   for (let offset = 0; offset < text.length;) {
-    const codePoint = text.codePointAt(offset) as number;
+    const codePoint = codePointAt(text, offset);
     integers.push(XdmAtomicValue.integer(codePoint));
     offset += codePoint >= SUPPLEMENTARY_FIRST ? SURROGATE_PAIR_LENGTH : 1;
   }

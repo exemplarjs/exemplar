@@ -3,6 +3,7 @@ import {
   BYTE_VALUES,
   CODE_UNIT_HEX_DIGITS,
   canonicalEncoding,
+  codePointAt,
   codePointLabel,
   ErrorFactory,
   Radix,
@@ -87,11 +88,10 @@ function singleByte(canonical: string, table: string): Encoder {
         // eslint-disable-next-line prefer-code-point -- single-byte encodings hold no surrogate pairs
         const byte = bytes.get(text.charCodeAt(i));
         if (byte === undefined) {
-          const code = text.codePointAt(i) as number;
           throw ErrorFactory.create(
             WriterError,
             ErrorCode.WRITE_ENCODING,
-            `${codePointLabel(code)} cannot be written in ${name}`
+            `${codePointLabel(codePointAt(text, i))} cannot be written in ${name}`
           );
         }
         encoded[i] = byte;

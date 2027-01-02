@@ -441,6 +441,14 @@ describe('attribute values', () => {
     expect(tokens(['<a b="\uDD1E"/>'])).toEqual(['WF_INVALID_CHARACTER @6']);
     expect(tokens(['<a b="\uD834', null, '\uDD1E"/>'])).toEqual(['need input', '<a b="\u{1D11E}"/>']);
   });
+
+  it('rejects a lone surrogate at the end of a slice unless more input completes it, in optimized code too', () => {
+    const slice = '<a b="long enough\u{1D11E}'.slice(0, -1);
+    const results = Array.from({ length: 5000 }, () => tokens([slice]).join(', '));
+    expect([...new Set(results)]).toEqual([`WF_INVALID_CHARACTER @${slice.length - 1}`]);
+    const continued = Array.from({ length: 5000 }, () => tokens([slice, null, '\uDD1E"/>']).join(', '));
+    expect([...new Set(continued)]).toEqual(['need input, <a b="long enough\u{1D11E}"/>']);
+  });
 });
 
 describe('the content of comments, PIs and CDATA sections', () => {

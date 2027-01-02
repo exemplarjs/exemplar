@@ -19,7 +19,7 @@ import {
 import { type Declaration, DeclarationParser, startsWithDeclaration } from '@/tokenizer/declaration';
 import { LineSegment } from '@/tokenizer/lines';
 import { ScanError } from '@/tokenizer/scanner';
-import { codePointLabel, indexOfForbidden } from '@/util/chars';
+import { codePointAt, codePointLabel, indexOfForbidden } from '@/util/chars';
 import { AsyncReaderRequiredError, ErrorFactory, InvalidArgumentError } from '@/util/errors';
 import { normalizeLineEnds, rawIndexMapper } from '@/util/normalize';
 import { omitUndefined } from '@/util/objects';
@@ -202,7 +202,7 @@ export class ExternalEntityReader {
     );
     const forbiddenIndex = indexOfForbidden(full, version11);
     if (forbiddenIndex !== -1) {
-      const label = codePointLabel(full.codePointAt(forbiddenIndex) as number);
+      const label = codePointLabel(codePointAt(full, forbiddenIndex));
       fail(ErrorCode.WF_INVALID_CHARACTER, `${label} is not allowed here`, locate(forbiddenIndex));
     }
     return { text: full.slice(start), baseURI: inputSource.systemId, locate: (index) => locate(start + index) };

@@ -1,5 +1,6 @@
 import {
   Char,
+  codePointAt,
   collapseWhitespace,
   isAsciiDigit,
   isNameChar,
@@ -64,7 +65,7 @@ const ASCII_NC_NAME_CHARS = Uint8Array.from({ length: NON_ASCII }, (_, code) => 
 function nonAsciiNameEnd(text: string, from: number): number {
   let offset = from;
   while (offset < text.length) {
-    const codePoint = text.codePointAt(offset) as number;
+    const codePoint = codePointAt(text, offset);
     if (codePoint === COLON || !isNameChar(codePoint)) break;
     offset += codePoint >= SUPPLEMENTARY_FIRST ? SURROGATE_PAIR_LENGTH : 1;
   }
@@ -73,8 +74,9 @@ function nonAsciiNameEnd(text: string, from: number): number {
 
 /** Whether the code point at an offset can start a name. */
 function startsName(text: string, offset: number): boolean {
-  const codePoint = text.codePointAt(offset);
-  return codePoint !== undefined && codePoint !== COLON && isNameStartChar(codePoint);
+  if (offset >= text.length) return false;
+  const codePoint = codePointAt(text, offset);
+  return codePoint !== COLON && isNameStartChar(codePoint);
 }
 
 /** Where the comment that starts at an index ends, comments inside it counted (XPath §2.6): the index of its last character, or -1. */
@@ -243,7 +245,7 @@ class Lexer {
     // eslint-disable-next-line prefer-code-point -- as above
     const symbol = TWO_CHARACTER_SYMBOLS[first]?.get(text.charCodeAt(start + 1)) ?? ONE_CHARACTER_SYMBOLS[first];
     if (symbol === undefined)
-      this.#failAtCharacter(`Unexpected character "${String.fromCodePoint(text.codePointAt(start) as number)}"`, start);
+      this.#failAtCharacter(`Unexpected character "${String.fromCodePoint(codePointAt(text, start))}"`, start);
     this.#offset += symbol.length;
     this.#push(TokenKind.SYMBOL, symbol, start);
   }
@@ -263,9 +265,9 @@ class Lexer {
 
   /** Raises XPST0003 for an error in the character at an offset, or at the end of the text. */
   #failAtCharacter(message: string, offset: number): never {
-    const codePoint = this.#text.codePointAt(offset);
-    const length = codePoint === undefined ? 0 : String.fromCodePoint(codePoint).length;
-    return xpathError(XPathErrorCode.SYNTAX_ERROR, message, { start: offset, end: offset + length }, this.#text);
+    const text = this.#text;
+    const length = offset < text.length ? String.fromCodePoint(codePointAt(text, offset)).length : 0;
+    return xpathError(XPathErrorCode.SYNTAX_ERROR, message, { start: offset, end: offset + length }, text);
   }
 
   /** Raises XPST0003 for something unclosed, from an offset to the end of the text. */

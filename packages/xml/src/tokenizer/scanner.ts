@@ -1,4 +1,4 @@
-import { Char, isHighSurrogate, SURROGATE_PAIR_LENGTH, Unicode } from '@/util/chars';
+import { Char, codePointAt, isHighSurrogate, SURROGATE_PAIR_LENGTH, Unicode } from '@/util/chars';
 import { ErrorFactory } from '@/util/errors';
 import { NAME_CLASSES } from '@/util/names/name-chars';
 import * as NameClass from '@/util/names/name-classes';
@@ -85,7 +85,7 @@ export function skipSpacesTabsAndLineFeeds(text: string, start: number): number 
  */
 function skipNonAsciiNameChar(state: ScanState, pos: number, first: boolean): number {
   const { buffer, final } = state;
-  const codePoint = buffer.codePointAt(pos) as number;
+  const codePoint = codePointAt(buffer, pos);
   if (isHighSurrogate(codePoint) && pos === buffer.length - 1 && !final) return MORE;
   const isAllowed = first ? isNameStartChar(codePoint) : isNameChar(codePoint);
   if (!isAllowed) return pos;

@@ -87,6 +87,12 @@ describe('encoderFor', () => {
     );
   });
 
+  it('names a lone surrogate at the end of a slice, in optimized code too', () => {
+    const encoder = encoderFor('ISO-8859-1');
+    const slice = 'a long enough text\u{1F600}'.slice(0, -1);
+    for (let call = 0; call < 5000; call++) expect(() => encoder.encode(slice)).toThrow(/^U\+D83D /);
+  });
+
   it.each(['ISO-8859-1', 'ISO-8859-7', 'windows-1251', 'KOI8-R', 'macintosh', 'IBM1047'])(
     'gives bytes the reader decodes back to the same text in %s',
     (name) => {

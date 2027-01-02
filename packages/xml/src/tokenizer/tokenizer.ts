@@ -4,6 +4,7 @@ import { grown } from '@/util/arrays';
 import {
   ABOVE_LATIN_1,
   Char,
+  codePointAt,
   codePointLabel,
   isChar,
   isHighSurrogate,
@@ -444,7 +445,7 @@ export class Tokenizer implements ScanState {
   private checkCharacter(pos: number): number {
     // Replacement text was checked, and its line ends normalized, when its entity was declared.
     if (this.isReplacementText) return pos + 1;
-    const codePoint = this.buffer.codePointAt(pos) as number;
+    const codePoint = codePointAt(this.buffer, pos);
     if (this.version11 && (codePoint === Char.NEXT_LINE || codePoint === Char.LINE_SEPARATOR)) {
       this.flags |= ScanFlag.NEL_OR_LS;
     } else if (!isChar(codePoint, false) || (this.version11 && isRestrictedChar(codePoint))) {

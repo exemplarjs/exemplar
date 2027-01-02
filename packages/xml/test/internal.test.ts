@@ -70,6 +70,7 @@ describe('@exemplarjs/xml/internal', () => {
       'byCodeUnit',
       'canonicalEncoding',
       'checkRegexFlags',
+      'codePointAt',
       'codePointLabel',
       'collapseWhitespace',
       'computeIfAbsent',

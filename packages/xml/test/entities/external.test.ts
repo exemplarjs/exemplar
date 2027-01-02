@@ -342,6 +342,15 @@ describe('ExternalEntityReader.open and readText', () => {
     );
   });
 
+  it('names a lone surrogate at the end of a slice, in optimized code too', () => {
+    const slice = 'a long enough text\u{1D11E}'.slice(0, -1);
+    for (let call = 0; call < 5000; call++) {
+      // V8 compiles the function only if some calls return.
+      expect(readText({ text: 'x' }).text).toBe('x');
+      expect(() => readText({ text: slice })).toThrow(/^U\+D834 is not allowed here/);
+    }
+  });
+
   it('accepts surrogate pairs, the C1 controls in XML 1.0 and NEL in XML 1.1', () => {
     expect(readText({ text: 'a𝄞b\u007F\u0090' }).text).toBe('a𝄞b\u007F\u0090');
     expect(readText({ text: 'a\u0085b' }, true).text).toBe('a\nb');
