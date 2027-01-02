@@ -5,7 +5,7 @@ import { FINISHED, isAsyncRun } from '@/runtime/core';
 import type { Output } from '@/runtime/output/output';
 import { BodyInstruction, errorAtInstruction, type Instruction, runInstruction } from '../instruction.ts';
 
-/** `xsl:if`: its body runs when the test holds, once the test has arrived where it can wait. */
+/** `xsl:if` whose test never waits: its body runs when the test holds. V8 inlines its short `run`, saving stack. */
 export class IfInstruction extends BodyInstruction {
   readonly test: Expression;
 
@@ -15,7 +15,20 @@ export class IfInstruction extends BodyInstruction {
   }
 
   run(context: DynamicContext, out: Output): Awaitable<void> {
-    if (this.test.isAsync && isAsyncRun(context)) {
+    if (!this.test.effectiveBooleanValue(context)) return FINISHED;
+    const { body } = this;
+    try {
+      return locateRejection(body.run(context, out), errorAtInstruction, body);
+    } catch (error) {
+      throw errorAtInstruction(error, body);
+    }
+  }
+}
+
+/** `xsl:if` whose test may wait: its body runs when the test holds, once the test has arrived. */
+export class AsyncIfInstruction extends IfInstruction {
+  override run(context: DynamicContext, out: Output): Awaitable<void> {
+    if (isAsyncRun(context)) {
       const value = this.test.evaluateAsync(context);
       if (value instanceof Promise) return this.runAfter(value, context, out);
       if (!this.test.effectiveBooleanValueOf(value)) return FINISHED;

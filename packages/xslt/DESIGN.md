@@ -200,9 +200,10 @@ under `src/instructions/`:
   `AttributeInstruction`. `xsl:value-of` is a `TextInstruction`, as text in a sequence constructor is; each holds
   constant text or a value template, which joins the items by the `separator` given. A name given as a value template is
   resolved by a `NodeNameReader` as the instruction runs.
-- **Control:** `VariableInstruction`, which writes a slot, `IfInstruction`, `ChooseInstruction`, `ForEachInstruction`,
-  `IterateInstruction` (with `BreakInstruction` and `NextIterationInstruction`), `TryInstruction` (with
-  `WithoutRollbackInstruction`), `MessageInstruction` and `AssertInstruction`, which share `MessageContent`.
+- **Control:** `VariableInstruction`, which writes a slot, `IfInstruction` (`AsyncIfInstruction` where its test may
+  wait), `ChooseInstruction`, `ForEachInstruction`, `IterateInstruction` (with `BreakInstruction` and
+  `NextIterationInstruction`), `TryInstruction` (with `WithoutRollbackInstruction`), `MessageInstruction` and
+  `AssertInstruction`, which share `MessageContent`.
 - **Templates:** `TemplateCallInstruction` is the base that evaluates the parameters: `ApplyTemplatesInstruction`,
   `CallTemplateInstruction`, and `NextMatchInstruction` with `ApplyImportsInstruction`, which looks only at imported
   rules. A template's body is its sequence constructor, wrapped where the template needs it: in a `SequenceInstruction`
