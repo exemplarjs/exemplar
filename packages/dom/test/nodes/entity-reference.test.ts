@@ -46,6 +46,30 @@ describe('EntityReference (DOM Level 1)', () => {
   });
 });
 
+describe('a reference to an included document’s entity (XInclude §4.5)', () => {
+  /** A reference to an entity `t` that is an included document's, in a document with one of that name. */
+  function included(): { document: Document; reference: EntityReference } {
+    const document = build({ systemId: 'http://example.com/d.xml', text: `${DTD}<r/>` });
+    const reference = new EntityReference(document, 't');
+    reference._isIncluded = true;
+    reference._append(new Text(document, 'included'));
+    return { document, reference };
+  }
+
+  it('has no base URI, though the document has an entity of its name', () => {
+    expect(included().reference.baseURI).toBeNull();
+  });
+
+  it('is copied with its content, and takes the document’s entity once another adopts it', () => {
+    const { document, reference } = included();
+    const copy = document.importNode(reference, true);
+    expect([children(copy), copy.baseURI]).toEqual([['3:#text:included'], null]);
+    const target = build({ systemId: 'http://example.org/t.xml', text: `${DTD}<r/>` });
+    target.adoptNode(reference);
+    expect([children(reference), reference.baseURI]).toEqual([['3:#text:text'], 'http://example.org/t.xml']);
+  });
+});
+
 describe('the read-only content of entity references (DOM Level 1 EntityReference)', () => {
   /** A kept reference to an entity holding an element with an attribute, text, a PI and a comment. */
   function reference(): { document: Document; ref: Node; b: Element; attr: Attr } {

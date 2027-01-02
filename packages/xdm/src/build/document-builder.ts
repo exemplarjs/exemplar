@@ -3,7 +3,6 @@ import {
   type AsyncStreamReader,
   InvalidArgumentError,
   type Source,
-  type SourceObject,
   type StreamReader as PublicStreamReader,
   type XMLEvent,
   XMLInputFactory,
@@ -13,6 +12,7 @@ import {
   CREATE_READER,
   cursorOf,
   DOCUMENT_LENGTH,
+  ENCLOSING_BASE,
   ErrorFactory,
   EventDispatcher,
   isReader,
@@ -70,7 +70,8 @@ export interface XdmBuilderOptions {
  *
  * It also builds from a reader, which can be filtered or a delegate that changes what it reports,
  * from where the reader stands: at the start of a document, the whole document; at a start tag,
- * that element as a document of its own, leaving the reader at its end tag.
+ * that element as a document of its own, with the namespaces and base URI it has where it stands,
+ * leaving the reader at its end tag.
  *
  * ```ts
  * const noComments = (reader: StreamReader) => reader.eventType() !== EventType.COMMENT;
@@ -170,9 +171,9 @@ export class XdmDocumentBuilder {
   /** Builds a tree from a reader, from where it stands. */
   #parseReader(reader: StreamReader): XdmNode {
     const input = new ReaderInput(reader, { method: 'XdmDocumentBuilder.parse', mode: 'sync', needs: READER_NEEDS });
-    const [builder, uri] = this.#startTreeBuilder(reader);
+    const builder = this.#startTreeBuilder(reader);
     input.read(new CursorLoader(reader, builder, this.#keepIgnorableWhitespace));
-    return readerDocument(builder, input, uri);
+    return readerDocument(builder, input);
   }
 
   /** Builds a tree from a reader, from where it stands, awaiting input as it arrives. */
@@ -182,25 +183,23 @@ export class XdmDocumentBuilder {
       mode: 'async',
       needs: READER_NEEDS,
     });
-    const [builder, uri] = this.#startTreeBuilder(reader);
+    const builder = this.#startTreeBuilder(reader);
     await input.readAsync(new CursorLoader(reader, builder, this.#keepIgnorableWhitespace));
-    return readerDocument(builder, input, uri);
+    return readerDocument(builder, input);
   }
 
-  /** A tree builder for a reader's input, its document started, and the URI the reader reads from. */
-  #startTreeBuilder(reader: StreamReader): [TreeBuilder, string | null] {
+  /** A tree builder for what a reader reads, its document started. */
+  #startTreeBuilder(reader: StreamReader): TreeBuilder {
     const builder = this.#treeBuilder(expectedNodes(reader));
     builder.startDocument(null);
-    return [builder, reader.location().systemId ?? null];
+    return builder;
   }
 
   /** A loader over a new tree and a cursor for the source. */
   #loader(source: Source, mode: 'sync' | 'async'): CursorLoader {
     const reader = this.factory[CREATE_READER](source, READER_OVERRIDES, mode === 'async');
-    const builder = this.#treeBuilder(expectedNodes(reader));
-    builder.startDocument(sourceField(source, 'systemId'));
-    const baseURI = sourceField(source, 'baseURI');
-    if (baseURI !== null) builder.setBaseURI(ROOT_NODE, baseURI);
+    const builder = this.#startTreeBuilder(reader);
+    builder.setDocumentURIs(reader.location().systemId, reader[ENCLOSING_BASE]);
     return new CursorLoader(reader, builder, this.#keepIgnorableWhitespace);
   }
 
@@ -213,10 +212,9 @@ export class XdmDocumentBuilder {
   }
 }
 
-/** The document node of a tree read from a reader: a whole document takes the reader's URI, an element only its base URI. */
-function readerDocument(builder: TreeBuilder, input: ReaderInput, uri: string | null): XdmNode {
-  if (input.isElement && uri !== null) builder.setBaseURI(ROOT_NODE, uri);
-  else if (!input.isElement) builder.setDocumentURI(uri);
+/** The document node of a tree read from a reader. */
+function readerDocument(builder: TreeBuilder, input: ReaderInput): XdmNode {
+  builder.setDocumentURIs(input.documentURI, input.enclosingBase);
   return documentNode(builder.finish());
 }
 
@@ -231,10 +229,4 @@ function expectedNodes(reader: StreamReader): number | undefined {
   // Bytes count as characters, which is too many beyond ASCII; the finished tree is trimmed.
   if (length !== undefined) return Math.ceil(length / CHARACTERS_PER_NODE);
   return reader.eventType() === START_ELEMENT ? 0 : undefined;
-}
-
-/** The system id a source names, which becomes the document's URI, or the base URI it gives, if any. */
-function sourceField(source: Source, field: 'systemId' | 'baseURI'): string | null {
-  if (typeof source !== 'object' || !(field in source)) return null;
-  return (source as SourceObject)[field] ?? null;
 }

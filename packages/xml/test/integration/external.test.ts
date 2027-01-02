@@ -69,6 +69,18 @@ describe('external DTDs and entities through resolvers (§4.2.2, §5.1)', () => 
     expect(asked).toEqual([{ name: '[dtd]', systemId: 'a.dtd', baseURI: DOC, access: [] }]);
   });
 
+  it.each(['doc.xml', 'a/doc.xml', 'http://'])(
+    'names what it reads by its absolute system id in a document whose URI is %s, which resolves nothing',
+    (systemId) => {
+      const entity = 'http://example.org/e.ent';
+      const text = `<!DOCTYPE a [<!ENTITY e SYSTEM "${entity}">]><a>&e;</a>`;
+      const entityResolver: EntityResolver = { resolveEntity: () => ({ text: '<b/>' }) };
+      const read = cursor({ text, systemId }, { entityResolver });
+      while (read.next() !== EventType.START_ELEMENT || read.name() !== 'b');
+      expect(read.location().systemId).toBe(entity);
+    }
+  );
+
   it('reads the external subset, with relative system ids resolved against the document', () => {
     const options = { accessExternalDTD: ['http'], entityResolver: memory(FILES) } as const;
     const xml = { text: '<!DOCTYPE a SYSTEM "a.dtd"><a>&e;</a>', systemId: DOC };

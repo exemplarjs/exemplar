@@ -81,11 +81,13 @@ export function findResource(options: ResolvedOptions, href: string, base: strin
   if (uri === undefined)
     throw ErrorFactory.create(ResourceError, `${href} cannot be resolved against ${base || 'no base URI'}`);
   const catalog = options.catalog;
-  const fromResolvers = askResolvers(options, escaped, base, headers);
-  const source =
-    catalog === undefined
-      ? fromResolvers
-      : orElse(fromResolvers, () => askCatalog(options, catalog, escaped, base, headers));
+  let source: Resolution;
+  try {
+    source = askResolvers(options, escaped, base, headers);
+    if (catalog !== undefined) source = orElse(source, () => askCatalog(options, catalog, escaped, base, headers));
+  } catch (error) {
+    throw resolverError(uri, error);
+  }
   if (source === undefined) {
     // With nothing to read it, an include the access list allows is a mistake in the setup, not in the document.
     const hasNoResolver = options.uriResolver === undefined && options.entityResolver === undefined;
@@ -94,6 +96,12 @@ export function findResource(options: ResolvedOptions, href: string, base: strin
     throw ErrorFactory.create(ResourceError, `No resolver supplies ${uri}`);
   }
   return { uri, source };
+}
+
+/** What a resolver failed with: a ResolutionError as it is, anything else as a resource error, which a fallback answers. */
+function resolverError(uri: string, error: unknown): Error {
+  if (error instanceof ResolutionError) return error;
+  return ErrorFactory.create(ResourceError, `Reading ${uri} failed: ${String(error)}`);
 }
 
 /** Asks the URI resolver, then the entity resolver, for a resource, passing on the access list. */
@@ -182,8 +190,7 @@ export class Pending {
     if (waiting === undefined) throw ErrorFactory.create(Error, 'No resolver answer is awaited');
     if (!waiting.isSettled) return this.#needInput();
     this.#waiting = undefined;
-    if (waiting.failure instanceof ResolutionError) throw waiting.failure;
-    if (waiting.hasFailed) throw ErrorFactory.create(ResourceError, `Reading ${waiting.uri} failed`);
+    if (waiting.hasFailed) throw resolverError(waiting.uri, waiting.failure);
     if (waiting.answer === undefined) throw ErrorFactory.create(ResourceError, `No resolver supplies ${waiting.uri}`);
     return waiting.resume(waiting.answer, waiting.answer.systemId ?? waiting.uri);
   }

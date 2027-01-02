@@ -89,7 +89,11 @@ export interface LexicalHandler {
 
   endDTD?(): void;
 
-  /** An expanded entity starts: `%name` for a parameter entity, `[dtd]` for the external subset. */
+  /**
+   * An expanded entity starts: `%name` for a parameter entity, `[dtd]` for the external subset. With `coalescing`, a
+   * handler with this method or `endEntity` gets the text before, inside and after an entity in separate calls; text
+   * read through a delegate or a filtered reader comes whole.
+   */
   startEntity?(name: string): void;
 
   /** An expanded entity ends. */

@@ -3,21 +3,31 @@ import { EventType } from '@/cursor/event-type';
 import type { EntityListener } from '@/cursor/internal';
 import type { StreamFilter, StreamReader } from '@/cursor/stream-reader';
 import type { DocumentValidator, ValidationContext } from '@/cursor/validation';
+import type { ExternalEntity } from '@/entities/entity-stack';
 import type { Location } from '@/errors/xml-error';
 import * as ScanFlag from '@/tokenizer/scan-flags';
 import { createElementContentMarker } from './element-content.ts';
 import type { EventCore } from './event-core.ts';
 
-/** With `reportEntityBoundaries`, what waits to be reported: entity starts and ends, and then what was read after them. */
+/** Where something the core has read past is. */
+interface EventOrigin {
+  readonly location: Location;
+  /** The innermost external entity around it. */
+  readonly entity: ExternalEntity | undefined;
+}
+
+/** What waits to be reported: an entity's start or end, and then what was read with it. */
 interface QueuedEvent {
   readonly type: EventType;
   /** The entity's name, for its start or end. */
   readonly name?: string;
-  /** For a start, where the entity starts; for an end, where its reference ends in the text that referred to it. */
-  readonly location?: Location;
-  /** The text of an event read after them, put back when it is reported, as merging text may reuse the core's field. */
+  /** Where the entity starts or ends, in its own text. */
+  readonly origin?: EventOrigin;
+  /** For an end, where the entity's reference ends in the text that referred to it. */
+  readonly referenceEnd?: Location;
+  /** The text of an entity without markup, put back when it is reported, as merging text may reuse the core's field. */
   readonly text?: string | undefined;
-  /** The error met after them, there only when one was, thrown in its turn. */
+  /** The error met as an entity started, there only when one was, thrown in its turn. */
   readonly error?: unknown;
 }
 
@@ -27,7 +37,8 @@ interface QueuedEvent {
  * - entity boundaries (`reportEntityBoundaries`): START_ENTITY and END_ENTITY events around an
  *   entity's content;
  * - coalescing (`coalescing`): a run of text, CDATA and entity text becomes one CHARACTERS event,
- *   which means reading one event past it and holding that back;
+ *   which means reading one event past it and holding that back. An entity boundary ends the run, if it
+ *   is reported or a listener splits text there;
  * - validation: the validator, or without one a marker of element content, sees every event, and may
  *   turn whitespace in element content into SPACE;
  * - filters: events a filter rejects are skipped.
@@ -44,21 +55,25 @@ export class EventProcessing {
   readonly #coalescing: boolean;
   #filters: StreamFilter[] | undefined;
   /** Hears where expanded entities start and end. */
-  listener: EntityListener | undefined;
+  #listener: EntityListener | undefined;
+  /** Whether entity starts and ends are events for the caller. */
+  readonly #emitsBoundaryEvents: boolean;
+  /** Whether they are queued as events, for the caller or to end merged text. */
+  #queuesBoundaries: boolean;
   /** The entity depth of an expansion only the validator sees, when references aren't replaced; 0 when there is none. */
   validatorOnlyDepth = 0;
-  /** With `reportEntityBoundaries`, the entity starts and ends not yet reported, and what comes after them; otherwise undefined. */
-  readonly #queue: QueuedEvent[] | undefined;
+  /** The entity starts and ends not yet reported, and what comes after them. */
+  readonly #queue: QueuedEvent[] = [];
   /** The entry of the queue being reported as the current event. */
   #reported: QueuedEvent | undefined;
   /** With coalescing, the event read past the merged text, reported next; 0 when none is held. */
   #pendingEvent: EventType | 0 = 0;
   /** Where the merged text that is the current event started, which the reader reports as its location. */
-  textLocation: Location | undefined;
+  textOrigin: EventOrigin | undefined;
   /** With coalescing, while an asynchronous reader waits in the middle of a run of text, the text so far. */
   #pendingText: string | undefined;
   /** Where that text started. */
-  #pendingLocation: Location | undefined;
+  #pendingOrigin: EventOrigin | undefined;
   /** With coalescing, whether the merged text held a character reference or a CDATA section, so is no whitespace in element content. */
   #mergedTextHasReferences = false;
 
@@ -67,7 +82,8 @@ export class EventProcessing {
     this.#core = core;
     const { coalescing, reportEntityBoundaries } = core.options;
     this.#coalescing = coalescing;
-    this.#queue = reportEntityBoundaries ? [] : undefined;
+    this.#emitsBoundaryEvents = reportEntityBoundaries;
+    this.#queuesBoundaries = reportEntityBoundaries;
     this.passesStraightThrough = !coalescing && !reportEntityBoundaries;
   }
 
@@ -109,9 +125,24 @@ export class EventProcessing {
     };
   }
 
-  /** Whether a listener or the boundary queue reports where entities start and end. */
+  /** What hears where expanded entities start and end. */
+  get listener(): EntityListener | undefined {
+    return this.#listener;
+  }
+
+  set listener(listener: EntityListener | undefined) {
+    this.#listener = listener;
+    this.#queuesBoundaries = this.#emitsBoundaryEvents || (this.#coalescing && listener?.splitsText === true);
+  }
+
+  /** Whether a listener or the boundary queue hears where entities start and end. */
   get reportsEntityBoundaries(): boolean {
-    return this.listener !== undefined || this.#queue !== undefined;
+    return this.#listener !== undefined || this.#queuesBoundaries;
+  }
+
+  /** The type of the entity start or end to report before the core reads on; undefined when none waits. */
+  get queuedBoundaryType(): EventType | undefined {
+    return this.#queue[0]?.type;
   }
 
   /** The name of the entity whose start or end is the current event. */
@@ -119,9 +150,9 @@ export class EventProcessing {
     return this.#reported?.name as string;
   }
 
-  /** Where the current event is when it is an entity's start or end; undefined for any other event. */
-  get boundaryLocation(): Location | undefined {
-    return this.#reported?.location;
+  /** Where the current event is when it is merged text or an entity's start or end; undefined where the core is for any other. */
+  get origin(): EventOrigin | undefined {
+    return this.textOrigin ?? this.#reported?.origin;
   }
 
   /** Adds a filter that every event must pass. */
@@ -140,12 +171,30 @@ export class EventProcessing {
   next(): EventType {
     for (;;) {
       let event = this.#coalescing ? this.#nextCoalesced() : this.#nextForCaller();
+      if (event >= EventCode.START_ENTITY && !this.#acceptBoundary(event)) continue;
       if (this.validator !== undefined) event = this.#validate(event);
       if (this.#filters === undefined || event === EventCode.NEED_INPUT || event === EventCode.END_DOCUMENT) {
         return event;
       }
       if (this.#accepts(event)) return event;
     }
+  }
+
+  /** Takes an entity's start or end from the queue, telling the listener; returns whether the caller sees it. */
+  #acceptBoundary(event: EventType): boolean {
+    this.#core.event = event;
+    if (event === EventCode.START_ENTITY) {
+      if (this.#listener !== undefined) this.#reportEntityStart(this.boundaryName);
+    } else {
+      this.#listener?.endEntity(this.boundaryName);
+      // The caller's event is where the reference ends, in the text around the entity.
+      const ended = this.#reported as QueuedEvent;
+      this.#reported = {
+        ...ended,
+        origin: { ...(ended.origin as EventOrigin), location: ended.referenceEnd as Location },
+      };
+    }
+    return this.#emitsBoundaryEvents;
   }
 
   /** Whether every filter accepts the event. */
@@ -156,14 +205,13 @@ export class EventProcessing {
     return true;
   }
 
-  /** The next event; with `reportEntityBoundaries`, an entity's start or end comes first, as an event of its own. */
+  /** The next event; an entity's start or end that is queued comes first, as an event of its own. */
   #nextWithBoundaries(): EventType {
     const core = this.#core;
     const queue = this.#queue;
-    if (queue === undefined) return core.advance();
     this.#reported = undefined;
     if (queue.length === 0) {
-      const event = this.#advanceOrEnqueue(queue);
+      const event = this.#queuesBoundaries ? this.#advanceOrEnqueue(queue) : core.advance();
       if (event !== undefined) return event;
     }
     const queued = queue.shift() as QueuedEvent;
@@ -173,16 +221,15 @@ export class EventProcessing {
     return queued.type;
   }
 
-  /** The core's next event or, when entities start or end before it, undefined, with it or its error queued after them. */
+  /** The core's next event; undefined when an entity's start or end was queued instead, with its text or an error after it. */
   #advanceOrEnqueue(queue: QueuedEvent[]): EventType | undefined {
     const core = this.#core;
     try {
       const type = core.advance();
       if (queue.length === 0) return type;
-      queue.push({ type, text: core.literalText });
+      if (core.literalText !== undefined) queue.push({ type, text: core.literalText });
     } catch (error) {
       if (queue.length === 0) throw error;
-      core.pointAtFailedToken();
       queue.push({ type: core.event, text: core.literalText, error });
     }
     return undefined;
@@ -198,23 +245,42 @@ export class EventProcessing {
     return event;
   }
 
-  /** Tells the listener that an entity's expansion starts, and queues the boundary when it is reported. */
+  /** Takes the start of an entity's expansion, which the listener hears of at once, or from the queue if there is one. */
   entityStarted(name: string): void {
-    if (this.validatorOnlyDepth !== 0) return;
-    this.listener?.startEntity(name);
-    this.#queue?.push({ type: EventCode.START_ENTITY, name, location: this.#core.tokenLocation() });
+    const core = this.#core;
+    if (this.validatorOnlyDepth !== 0) {
+      // The validator hears of an expansion it alone sees from the reference that ends it.
+      if (core.entities.depth !== this.validatorOnlyDepth) this.validator?.entity(name);
+    } else if (this.#queuesBoundaries) {
+      this.#queue.push({ type: EventCode.START_ENTITY, name, origin: this.#originAt(core.tokenLocation()) });
+      if (this.#listener === undefined) this.validator?.entity(name);
+    } else this.#reportEntityStart(name);
   }
 
-  /**
-   * Tells the listener that an entity's expansion has ended, and queues the boundary when it is reported. It is
-   * located after the reference, in the text `parent` reads inside `depth` entities: by default, the current text.
-   */
+  /** Tells the listener of an entity's start, and then the validator, which may report an error there. */
+  #reportEntityStart(name: string): void {
+    this.#listener?.startEntity(name);
+    this.validator?.entity(name);
+  }
+
+  /** Takes the end of an entity's expansion, as its start; `parent` reads the text around it, inside `depth` entities. */
   entityEnded(name: string, parent = this.#core.entities.current, depth = this.#core.entities.depth): void {
     if (this.validatorOnlyDepth !== 0) return;
-    this.listener?.endEntity(name);
-    if (this.#queue === undefined) return;
-    const location = this.#core.entities.locationIn(parent, parent.nextTokenStart, depth);
-    this.#queue.push({ type: EventCode.END_ENTITY, name, location });
+    if (this.#queuesBoundaries) {
+      const core = this.#core;
+      const referenceEnd = core.entities.locationIn(parent, parent.nextTokenStart, depth);
+      this.#queue.push({
+        type: EventCode.END_ENTITY,
+        name,
+        origin: this.#originAt(core.tokenLocation()),
+        referenceEnd,
+      });
+    } else this.#listener?.endEntity(name);
+  }
+
+  /** A location in the text being read, with the external entity that text is in. */
+  #originAt(location: Location): EventOrigin {
+    return { location, entity: this.#core.entities.externalFrame?.externalEntity };
   }
 
   /** The next event with coalescing on: a run of text, CDATA and entity text becomes one CHARACTERS event, and the event after it is held back. */
@@ -222,12 +288,16 @@ export class EventProcessing {
     if (this.#pendingEvent !== 0) return this.#releasePendingEvent();
     const reader = this.#reader;
     const core = this.#core;
-    let event = this.#nextForCaller();
+    // A call before the input has come fails here, which keeps the text read so far.
+    core.input.requireInput();
     let text = this.#pendingText;
+    // An error that ends the run drops its text.
+    this.#pendingText = undefined;
+    let event = this.#nextForCaller();
     while (event === EventCode.CHARACTERS || event === EventCode.CDATA) {
       core.event = event;
       if (text === undefined) {
-        this.#pendingLocation = reader.location();
+        this.#pendingOrigin = this.#originAt(reader.location());
         this.#mergedTextHasReferences = false;
       }
       text = (text ?? '') + reader.text();
@@ -235,12 +305,11 @@ export class EventProcessing {
       this.#mergedTextHasReferences ||= hasReferences || event === EventCode.CDATA;
       event = this.#nextForCaller();
     }
-    const isUnfinished = event === EventCode.NEED_INPUT;
-    this.#pendingText = isUnfinished ? text : undefined;
-    if (text === undefined || isUnfinished) return event;
+    if (event === EventCode.NEED_INPUT) this.#pendingText = text;
+    if (text === undefined || event === EventCode.NEED_INPUT) return event;
     this.#pendingEvent = event;
     core.literalText = text;
-    this.textLocation = this.#pendingLocation;
+    this.textOrigin = this.#pendingOrigin;
     return EventCode.CHARACTERS;
   }
 
@@ -254,7 +323,7 @@ export class EventProcessing {
     const event = this.#pendingEvent as EventType;
     this.#pendingEvent = 0;
     this.#core.literalText = undefined;
-    this.textLocation = undefined;
+    this.textOrigin = undefined;
     return event;
   }
 

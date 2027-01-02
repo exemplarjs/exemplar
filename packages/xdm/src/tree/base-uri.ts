@@ -1,4 +1,4 @@
-import { escapeAndResolveTargetURI, XML_NAMESPACE } from '@exemplarjs/xml/internal';
+import { type EnclosingBase, escapeAndResolveTargetURI, hasScheme, XML_NAMESPACE } from '@exemplarjs/xml/internal';
 import { NO_NAME } from '@/names/name-table';
 import { NodeKind } from '@/node-kind';
 import { NO_NODE, type Tree } from './tree.ts';
@@ -6,12 +6,22 @@ import { NO_NODE, type Tree } from './tree.ts';
 // Module-level constants, so V8 can inline them; an imported binding is read again on every use.
 const { DOCUMENT, ELEMENT, PROCESSING_INSTRUCTION } = NodeKind;
 
-/** A URI that starts with a scheme. */
-const ABSOLUTE_URI = /^[a-zA-Z][a-zA-Z0-9+.\-]*:/v;
-
 /** An `xml:base` against the base above it: an absolute URI is the base as it is written, and only a relative one is resolved. */
-function resolveXmlBase(reference: string, base: string | null): string | null {
-  return ABSOLUTE_URI.test(reference) ? reference : escapeAndResolveTargetURI(reference, base ?? undefined);
+function resolveXmlBase(reference: string, base: string | null): string {
+  return hasScheme(reference) ? reference : escapeAndResolveTargetURI(reference, base ?? undefined);
+}
+
+/** The base URI around what is read from a document, null if none. */
+export function resolveURIReferences({ startURI, references }: EnclosingBase): string | null {
+  let base = startURI ?? null;
+  for (const reference of references) base = resolveXmlBase(reference, base);
+  return base;
+}
+
+/** The URI a document, or an element at the top of an external entity, starts from, null if none; undefined for others. */
+function startURIOf(tree: Tree, node: number): string | null | undefined {
+  const own = tree.baseURIs.get(node);
+  return own === undefined && tree.kind(node) === DOCUMENT ? tree.documentURI : own;
 }
 
 /**
@@ -32,21 +42,13 @@ export function baseURI(tree: Tree, node: number): string | null {
   const pending: string[] = [];
   let base: string | null = null;
   for (let current = element; current !== NO_NODE; current = tree.parent(current)) {
-    if (tree.kind(current) === DOCUMENT) {
-      base = tree.baseURIs.get(current) ?? tree.documentURI;
-      break;
-    }
     const attribute = xmlBase === NO_NAME ? NO_NODE : tree.findAttribute(current, xmlBase);
     if (attribute !== NO_NODE) pending.push(tree.attributeValue(attribute));
-    const entityBase = tree.baseURIs.get(current);
-    if (entityBase !== undefined) {
-      base = entityBase;
+    const startURI = startURIOf(tree, current);
+    if (startURI !== undefined) {
+      base = startURI;
       break;
     }
   }
-  for (let i = pending.length - 1; i >= 0; i--) {
-    const reference = pending[i] as string;
-    base = resolveXmlBase(reference, base);
-  }
-  return base;
+  return resolveURIReferences({ startURI: base ?? undefined, references: pending.toReversed() });
 }

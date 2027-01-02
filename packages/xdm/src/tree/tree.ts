@@ -139,8 +139,8 @@ export class Tree {
   readonly namespaceURIs: readonly string[];
   /** The URI the document was read from, if known. */
   readonly documentURI: string | null;
-  /** The base URI of each node that has one of its own: an element at the top of an external entity, or the document. */
-  readonly baseURIs: ReadonlyMap<number, string>;
+  /** The base URI of each node that has one of its own: an element at the top of an external entity, or the document, null for none. */
+  readonly baseURIs: ReadonlyMap<number, string | null>;
   /** The DTD's unparsed entities by name. */
   readonly unparsedEntities: ReadonlyMap<string, UnparsedEntity>;
   /** The element each ID belongs to, collected when first asked for. */

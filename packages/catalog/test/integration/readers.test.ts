@@ -204,6 +204,18 @@ describe('XML Catalogs for XInclude', () => {
     expect(errorOf(XMLError, () => text(including({ resolution: 'strict' }), xml)).code).toBe('CATALOG_NO_MATCH');
   });
 
+  it('serves an absolute target in a document with a relative URI, and says when nothing matches', () => {
+    const read = (factory: XMLInputFactory, name: string): unknown => {
+      const xml = `<doc ${XI}><xi:include href="http://example.com/${name}"/></doc>`;
+      return new DocumentBuilder(factory).parse({ text: xml, systemId: 'doc.xml' }).documentElement?.firstChild
+        ?.nodeName;
+    };
+    expect(read(including(), 'part.xml')).toBe('part');
+    expect(read(including({ resolution: 'strict' }), 'part.xml')).toBe('part');
+    const error = errorOf(XMLError, () => read(including({ resolution: 'strict' }), 'none.xml'));
+    expect(error.code).toBe('CATALOG_NO_MATCH');
+  });
+
   it('serves as the URI resolver itself', () => {
     const factory = new XMLInputFactory({
       uriResolver: catalog(CATALOG, { resolution: 'strict' }),

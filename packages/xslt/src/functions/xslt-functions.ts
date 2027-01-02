@@ -159,7 +159,7 @@ function startShallowCopy(node: XdmNode, tree: TreeOutput): void {
 /** The base URI a node with no parent has of its own, which its xml:base attribute is resolved against. */
 function ownBaseURI(node: XdmNode): string | undefined {
   if (node.kind === DOCUMENT) return node.baseURI ?? undefined;
-  return node.tree.baseURIs.get(node.index);
+  return node.tree.baseURIs.get(node.index) ?? undefined;
 }
 
 /**

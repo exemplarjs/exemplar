@@ -48,6 +48,7 @@
     "@exemplarjs/test-support": "workspace:*",
     "@exemplarjs/writer": "workspace:*",
     "@exemplarjs/xdm": "workspace:*",
-    "@exemplarjs/xml": "workspace:*"
+    "@exemplarjs/xml": "workspace:*",
+    "@fast-check/vitest": "catalog:"
   }
 }

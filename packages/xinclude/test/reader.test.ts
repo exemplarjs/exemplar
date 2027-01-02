@@ -12,7 +12,7 @@ import {
   XMLInputFactory,
 } from '@exemplarjs/xml';
 import { createFilteredReader } from '@exemplarjs/xml/filters';
-import { SET_ENTITY_LISTENER, type StreamReader as Cursor } from '@exemplarjs/xml/internal';
+import { SET_ENTITY_LISTENER, type StreamReader as Cursor, WITH_SYSTEM_ID } from '@exemplarjs/xml/internal';
 import { xincludeProcessor } from '@/index';
 
 const FILES: Files = {
@@ -606,6 +606,15 @@ describe('XIncludeReader', () => {
     }
     const partLocations = ['file:///doc/part.xml:2:1@9', 'file:///doc/part.xml:3:1@13'];
     expect(locations).toEqual([`${MAIN}:1:1@0`, ...partLocations, `${MAIN}:3:2@${text.indexOf('<b/>')}`]);
+  });
+
+  it('gives the location it is asked to assume in an included document, and then its own again', () => {
+    const files = { 'file:///doc/part.xml': '<p/>' };
+    const text = `<r ${XI}><xi:include href="part.xml"/></r>`;
+    const reader = factory(files).createStreamReader({ text, systemId: MAIN }) as Cursor;
+    while (reader.next() !== EventType.START_ELEMENT || reader.localName() !== 'p');
+    expect(reader[WITH_SYSTEM_ID]('file:///e.xml', () => reader.location().systemId)).toBe('file:///e.xml');
+    expect(reader.location().systemId).toBe('file:///doc/part.xml');
   });
 
   it('gives only the events every filter accepts, each filter seeing what those before it accepted', () => {

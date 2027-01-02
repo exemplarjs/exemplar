@@ -9,7 +9,7 @@ export { CDATASection } from './cdata-section.ts';
 export { Comment } from './comment.ts';
 export { ProcessingInstruction } from './processing-instruction.ts';
 export { Attr } from './attr.ts';
-export { setEntityBase, NO_ATTRIBUTES, Element } from './element.ts';
+export { setEntityBase, removeEntityBase, NO_ATTRIBUTES, Element } from './element.ts';
 export { EntityReference } from './entity-reference.ts';
 export { Entity } from './entity.ts';
 export { Notation } from './notation.ts';

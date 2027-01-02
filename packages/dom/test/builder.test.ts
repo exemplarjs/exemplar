@@ -3,6 +3,7 @@ import { fallingBack, including, resolver, spaceValidator } from '@test/helpers/
 import { describe, expect, it } from 'vitest';
 import { streamOf, utf16, utf8 } from '@exemplarjs/test-support';
 import { XMLError, XMLInputFactory } from '@exemplarjs/xml';
+import { StreamReaderDelegate } from '@exemplarjs/xml/filters';
 import {
   type Attr,
   type Document,
@@ -219,6 +220,41 @@ describe('DocumentBuilder.parse: entities', () => {
     expect(children(document.doctype?.entities.getNamedItem('m') as Entity)).toEqual(['1:b:']);
   });
 
+  it('leaves out of an entity the base URIs of an external one it is first referred to in (XML Base §4.2)', () => {
+    const files = { 'x.xml': '<x>&outer;</x>&outer;', 'y.xml': '<y/>' };
+    const document = build(
+      {
+        systemId: 'http://example.com/d.xml',
+        text:
+          '<!DOCTYPE r [<!ENTITY outer "<o/>&inner;&y;t"><!ENTITY inner "<i/>"><!ENTITY x SYSTEM "x.xml">' +
+          '<!ENTITY y SYSTEM "y.xml">]><r>&x;</r>',
+      },
+      {
+        entityResolver: resolver(files, 'http://example.com/e/'),
+        accessExternalEntities: 'all',
+        replaceEntityReferences: false,
+      }
+    );
+    const outer = document.doctype?.entities.getNamedItem('outer') as Entity;
+    const [o, inner, y] = [...outer.childNodes];
+    expect([o, inner?.firstChild, y?.firstChild].map((element) => element?.baseURI)).toEqual([
+      'http://example.com/d.xml',
+      'http://example.com/d.xml',
+      'http://example.com/e/y.xml',
+    ]);
+  });
+
+  it('leaves an entity of markup empty when merged text is not split at it, as through a delegate', () => {
+    const factory = new XMLInputFactory({ coalescing: true });
+    const text = '<!DOCTYPE r [<!ENTITY m "a<b/>">]><r>1&m;2</r>';
+    const builder = new DocumentBuilder(factory);
+    const contentOf = (document: Document): string | null | undefined =>
+      document.doctype?.entities.getNamedItem('m')?.textContent;
+    const delegated = builder.parse(new StreamReaderDelegate(factory.createStreamReader(text)));
+    expect([contentOf(delegated), contentOf(builder.parse(text))]).toEqual(['', 'a']);
+    expect(serialize(delegated.documentElement as Element)).toBe('<r>1a<b/>2</r>');
+  });
+
   it('leaves an entity whose markup is never referenced empty, as the design says', () => {
     const document = build('<!DOCTYPE r [<!ENTITY m "<b/>"><!ENTITY amp2 "&amp;">]><r/>');
     expect(document.doctype?.entities.getNamedItem('m')?.hasChildNodes()).toBe(false);
@@ -416,6 +452,16 @@ describe('DocumentBuilder.parse: attribute declarations', () => {
       'NMTOKENS',
       null,
     ]);
+  });
+
+  it('gives declared namespace declarations their DTD type', () => {
+    const factory = new XMLInputFactory();
+    const reader = factory.createStreamReader(
+      '<!DOCTYPE r [<!ATTLIST r xmlns:p CDATA #IMPLIED>]><r xmlns:p="urn:p" xmlns:q="urn:q"/>'
+    );
+    const root = new DocumentBuilder(factory).parse(reader).documentElement;
+    const types = ['xmlns:p', 'xmlns:q'].map((name) => root?.getAttributeNode(name)?.schemaTypeInfo.typeName);
+    expect(types).toEqual(['CDATA', null]);
   });
 
   it('shares one TypeInfo for each type in a document', () => {

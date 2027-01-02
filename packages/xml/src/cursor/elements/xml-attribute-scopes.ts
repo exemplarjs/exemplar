@@ -36,11 +36,13 @@ export class XmlAttributeScopes {
     xmlAttributes.push({ elementDepth, serial, name, value });
   }
 
-  /** The attributes of the open elements above `elementDepth`, outermost first, as qualified name and value. */
-  ancestorAttributes(elementDepth: number): [string, string][] {
+  /** The attributes of the open elements from `startDepth` to above `elementDepth`, outermost first, as qualified name and value. */
+  ancestorAttributes(elementDepth: number, startDepth = 0): [string, string][] {
     const { serials } = this.#elements;
     return this.#xmlAttributes
-      .filter(({ elementDepth: depth, serial }) => depth < elementDepth && serial === serials[depth])
+      .filter(
+        ({ elementDepth: depth, serial }) => depth >= startDepth && depth < elementDepth && serial === serials[depth]
+      )
       .map(({ name, value }) => [name, value]);
   }
 }

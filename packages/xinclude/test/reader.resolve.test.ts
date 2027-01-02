@@ -476,13 +476,13 @@ describe('resolvers that answer with streams', () => {
     const cursor = f.createAsyncStreamReader({ stream, systemId: MAIN });
     const batches = f.createAsyncEventReader(cursor).batches();
     const names: string[][] = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 3; i++) {
       if (i > 0) await cursor.fill();
       const batch = await withTimeout(batches.next());
       const events: readonly XMLEvent[] = batch?.value ?? [];
       names.push(events.flatMap((event) => (event.type === EventType.START_ELEMENT ? [event.name.localName] : [])));
     }
-    expect(names).toEqual([[], ['r'], ['part'], ['q']]);
+    expect(names).toEqual([['r'], ['part'], ['q']]);
   });
 
   it('treats a stream that fails as a resource error', async () => {

@@ -4,7 +4,9 @@ import type {
   DTD_COMPLETE,
   ELEMENT_DEPTH,
   ELEMENT_SERIAL,
+  ENCLOSING_BASE,
   EVENT_OFFSET,
+  EXTERNAL_ENTITY,
   HAS_FILTERS,
   READER_OPTIONS,
 } from './internal.ts';
@@ -26,7 +28,9 @@ type InternalGetters =
   | typeof DTD_COMPLETE
   | typeof ELEMENT_DEPTH
   | typeof ELEMENT_SERIAL
+  | typeof ENCLOSING_BASE
   | typeof EVENT_OFFSET
+  | typeof EXTERNAL_ENTITY
   | typeof HAS_FILTERS
   | typeof READER_OPTIONS;
 

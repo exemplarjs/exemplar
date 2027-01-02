@@ -1,4 +1,4 @@
-import { localPartOf, prefixOf, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
+import { type EnclosingBase, localPartOf, prefixOf, XMLNS_NAMESPACE } from '@exemplarjs/xml/internal';
 import { NodeCode } from '@exemplarjs/xml/internal/constants';
 import { DOMConfiguration, normalizeDocument } from '@/config';
 import { checkName, checkQualifiedName, fail, orNull } from '@/names';
@@ -8,7 +8,7 @@ import { Comment } from './comment.ts';
 import { DocumentFragment } from './document-fragment.ts';
 import type { DocumentType } from './document-type.ts';
 import { DOMImplementation } from './dom-implementation.ts';
-import { attributesChanged, Element } from './element.ts';
+import { attributesChanged, Element, resolveURIReferences } from './element.ts';
 import { EntityReference } from './entity-reference.ts';
 import { NodeList } from './lists.ts';
 import { Node, UserDataOperation } from './node.ts';
@@ -34,6 +34,7 @@ export class Document extends Node {
   /** Changes with every change to the tree, so live lists know when to look again. @internal */
   _version = 0;
   /** The URI the document was read from. @internal */ _documentURI: string | null = null;
+  /** The base URI around it, which may be another. @internal */ _baseURI: string | null = null;
   /** @internal */ _inputEncoding: string | null = null;
   /** @internal */ _xmlEncoding: string | null = null;
   /** @internal */ _xmlStandalone = false;
@@ -99,12 +100,20 @@ export class Document extends Node {
     return this._documentURI;
   }
 
+  /** Sets the document's URI, which becomes its base URI too. */
   set documentURI(uri: string | null) {
     this._documentURI = uri;
+    this._baseURI = uri;
   }
 
   override get baseURI(): string | null {
-    return this._documentURI;
+    return this._baseURI;
+  }
+
+  /** Gives a document that is read its URI, if known, and the base URI around it. @internal */
+  _setURIs(documentURI: string | undefined, { startURI, references }: EnclosingBase): void {
+    this._documentURI = documentURI ?? null;
+    this._baseURI = resolveURIReferences(startURI ?? null, references);
   }
 
   get inputEncoding(): string | null {
@@ -281,21 +290,20 @@ export class Document extends Node {
 
   /** A copy of a node owned by this document; attributes come out specified. @internal */
   _import(node: Node, deep: boolean): Node {
-    if (node.nodeType === NodeCode.ATTRIBUTE_NODE) {
-      const copy = node._clone(this, true) as Attr;
-      copy._specified = true;
-      return copy;
-    }
     const copy = this._importAlone(node);
-    if (deep && node.nodeType !== NodeCode.ENTITY_REFERENCE_NODE)
+    // An attribute's children are its value, which it has even alone.
+    const copiesChildren = deep || node.nodeType === NodeCode.ATTRIBUTE_NODE;
+    if (copiesChildren && node.nodeType !== NodeCode.ENTITY_REFERENCE_NODE)
       copyBelow(node, copy, (descendant) => this._importAlone(descendant));
     if (node.nodeType === NodeCode.ENTITY_NODE) copy._setReadonly(true);
     return copy;
   }
 
-  /** A writable copy of a node without its children; an entity reference takes this document's expansion. @internal */
+  /** A writable copy of a node without its children; another document's entity reference takes this one's expansion. @internal */
   _importAlone(node: Node): Node {
-    if (node.nodeType === NodeCode.ENTITY_REFERENCE_NODE) return this._entityReference(node.nodeName);
+    if (node.nodeType === NodeCode.ENTITY_REFERENCE_NODE) {
+      return node._owner === this ? node._clone(this, true) : this._entityReference(node.nodeName);
+    }
     const copy = node.nodeType === NodeCode.ELEMENT_NODE ? this.#importElement(node as Element) : node._shallow(this);
     copy._readonly = false;
     return copy;
@@ -303,7 +311,7 @@ export class Document extends Node {
 
   /** A copy of an element and its specified attributes, with this document's defaults. */
   #importElement(element: Element): Element {
-    const copy = new Element(this, element._name, element._namespaceURI, element._localName);
+    const copy = element._cloneWithoutAttributes(this);
     for (const source of element._attributes) {
       if (!source._specified) continue;
       const attr = this._import(source, true) as Attr;
@@ -347,12 +355,13 @@ export class Document extends Node {
     return node;
   }
 
-  /** Makes this document own a node and its descendants; entity references take this document's entities. @internal */
+  /** Makes this document own another's node and its descendants; entity references take this document's entities. @internal */
   _adopt(node: Node): void {
+    if (node._owner === this) return;
     for (let current: Node | null = node; current !== null;) {
       current._owner = this;
       if (current.nodeType === NodeCode.ENTITY_REFERENCE_NODE) {
-        this.#adoptReference(current);
+        this.#adoptReference(current as EntityReference);
         // Its new children are this document's already.
         current = skipping(current, node);
         continue;
@@ -363,7 +372,8 @@ export class Document extends Node {
   }
 
   /** Swaps an adopted entity reference's children for this document's expansion of its entity. */
-  #adoptReference(reference: Node): void {
+  #adoptReference(reference: EntityReference): void {
+    reference._isIncluded = false;
     while (reference._first !== null) reference._unlink(reference._first);
     const fresh = this._entityReference(reference.nodeName);
     while (fresh._first !== null) {
@@ -408,6 +418,7 @@ export class Document extends Node {
   override _shallow(_owner: Document): Node {
     const copy = new Document(this.implementation);
     copy._documentURI = this._documentURI;
+    copy._baseURI = this._baseURI;
     copy._xmlVersion = this._xmlVersion;
     copy._xmlStandalone = this._xmlStandalone;
     copy._xmlEncoding = this._xmlEncoding;

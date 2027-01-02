@@ -15,12 +15,12 @@ export function createUpperCaseTextDelegate<Delegate extends TextReaderClass>(Ba
 }
 
 /** A cursor over a document, moved to its start tag number `index`, counting from 0. */
-export function readerAt<Reader extends ReaderLike>(
-  factory: { createStreamReader(source: string): Reader },
-  xml: string,
+export function readerAt<Reader extends ReaderLike, Source>(
+  factory: { createStreamReader(source: Source): Reader },
+  source: Source,
   index: number
 ): Reader {
-  const reader = factory.createStreamReader(xml);
+  const reader = factory.createStreamReader(source);
   let seen = -1;
   while (reader.next() !== EVENT_TYPES.START_ELEMENT || ++seen < index);
   return reader;

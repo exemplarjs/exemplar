@@ -268,6 +268,13 @@ describe('Document.importNode (DOM Level 3)', () => {
     expect(children(copy)).toEqual(['3:#text:theirs']);
   });
 
+  it('copies an entity reference of its own with the content it has', () => {
+    const document = withDtd();
+    const copy = document.importNode(document.documentElement?.lastChild as Node, false);
+    expect([copy.nodeName, children(copy)]).toEqual(['m', ['1:b:bold']]);
+    expect(() => copy.appendChild(document.createTextNode('x'))).toThrow(domException('NoModificationAllowedError'));
+  });
+
   it('copies an entity, read-only, with its expansion when deep', () => {
     const entity = withDtd().doctype?.entities.getNamedItem('m') as Entity;
     const copy = newDocument().importNode(entity, true);
@@ -370,6 +377,14 @@ describe('Document.adoptNode (DOM Level 3)', () => {
     const target = build('<!DOCTYPE r [<!ENTITY m "<i>theirs</i>">]><r>&m;</r>');
     target.adoptNode(fragment);
     expect(children(fragment.firstChild as Node)).toEqual(['1:i:theirs']);
+  });
+
+  it('leaves the entity references in a node that is its own already', () => {
+    const document = withDtd();
+    const root = document.documentElement as Element;
+    const content = root.lastChild?.firstChild;
+    document.adoptNode(root);
+    expect(root.lastChild?.firstChild).toBe(content);
   });
 
   it('empties an entity reference the document it joins does not declare', () => {

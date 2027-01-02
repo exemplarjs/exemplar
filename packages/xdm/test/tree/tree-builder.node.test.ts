@@ -58,6 +58,10 @@ describe.skipIf(hasNoCollector)('a finished tree and the strings it was given', 
     ],
     ['a declared prefix', (builder, source) => builder.namespace(piece(source), 'urn:x')],
     [
+      'the base URI around it',
+      (builder, source) => builder.setDocumentURIs(undefined, { startURI: undefined, references: [piece(source)] }),
+    ],
+    [
       'an element name',
       (builder, source) => {
         builder.startElement(builder.names.code(piece(source), ''));

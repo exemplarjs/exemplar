@@ -6,6 +6,26 @@ import type { Tokenizer } from '@/tokenizer/tokenizer';
 /** The location of the document's first character. */
 const DOCUMENT_START: Location = { line: 1, column: 1, offset: 0 };
 
+/** How many external entities have been entered, in every document read. */
+let enteredCount = 0;
+
+/** One expansion of an external entity, which the nodes read from it share; two may have been read from one URI. */
+export class ExternalEntity {
+  /** The URI it was read from. */
+  readonly uri: string;
+  /** Its number among them, in the order they were entered. */
+  readonly #serial = ++enteredCount;
+
+  constructor(uri: string) {
+    this.uri = uri;
+  }
+
+  /** Whether it was entered after another, as one inside that one is. */
+  isAfter(other: ExternalEntity): boolean {
+    return this.#serial > other.#serial;
+  }
+}
+
 /** An entity being expanded in content. */
 export interface EntityFrame {
   readonly entityName: string;
@@ -15,8 +35,8 @@ export interface EntityFrame {
   readonly entityStartDepth: number;
   /** For an internal entity, where it was referred to, which its events report; worked out when asked. */
   readonly locate: (() => Location) | undefined;
-  /** For an external entity, the URI it was read from. */
-  readonly systemId: string | undefined;
+  /** For an external entity with a known URI, what the nodes read from it share. */
+  readonly externalEntity: ExternalEntity | undefined;
 }
 
 /**
@@ -43,6 +63,8 @@ export class EntityStack {
   depth = 0;
   /** How many elements were open where the innermost entity began; 0 in the document. */
   entityStartDepth = 0;
+  /** The innermost open entity with a known URI of its own; undefined in the document's own text. */
+  externalFrame: EntityFrame | undefined;
   /** Tokenizers of internal entities that have ended, kept to read the next one without allocating. */
   readonly tokenizerPool: Tokenizer[] = [];
 
@@ -79,7 +101,10 @@ export class EntityStack {
     const locate = tokenizer.isReplacementText
       ? () => (location ??= this.locationIn(parent, referenceIndex, framesOutside))
       : undefined;
-    this.#frames.push({ entityName: name, parent, entityStartDepth: openElements, locate, systemId });
+    const externalEntity = systemId === undefined ? undefined : new ExternalEntity(systemId);
+    const frame = { entityName: name, parent, entityStartDepth: openElements, locate, externalEntity };
+    this.#frames.push(frame);
+    if (externalEntity !== undefined) this.externalFrame = frame;
     this.current = tokenizer;
     this.depth++;
     this.entityStartDepth = openElements;
@@ -101,7 +126,10 @@ export class EntityStack {
   /** Closes the innermost entity and reads on around it. */
   leave(): void {
     if (this.current.isReplacementText) this.tokenizerPool.push(this.current);
-    this.current = (this.#frames.pop() as EntityFrame).parent;
+    const frame = this.#frames.pop() as EntityFrame;
+    this.current = frame.parent;
+    if (frame === this.externalFrame)
+      this.externalFrame = this.#frames.findLast(({ externalEntity }) => externalEntity !== undefined);
     this.depth--;
     this.entityStartDepth = this.#frames.at(-1)?.entityStartDepth ?? 0;
   }
@@ -111,7 +139,7 @@ export class EntityStack {
     // The innermost entity decides: an internal one reports its reference, an external one its own text, id or none.
     const frame = depth > 0 ? (this.#frames[depth - 1] as EntityFrame) : undefined;
     if (frame?.locate !== undefined) return frame.locate();
-    const systemId = frame === undefined ? this.#systemId : frame.systemId;
+    const systemId = frame === undefined ? this.#systemId : frame.externalEntity?.uri;
     const location = tokenizer.lines.locationAt(index);
     return systemId === undefined ? location : { ...location, systemId };
   }

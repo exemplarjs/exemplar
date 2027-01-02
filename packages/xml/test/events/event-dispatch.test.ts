@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { streamOf, utf8 } from '@exemplarjs/test-support';
+import { INSTRUCTION_ENTITY, IS_DECLARATION_INCLUDED, REPORTED_URI } from '@/cursor/internal';
 import { EventDispatcher, type EventHandler } from '@/events/event-dispatch';
 import { AsyncEventReader, EventType, XMLEventFactory, XMLInputFactory, type XMLEvent } from '@/index';
-import type { SAXLocator } from '@/util/structure-check';
+import type { ParserLocator, SAXLocator } from '@/util/structure-check';
 
 const eventFactory = new XMLEventFactory();
 
@@ -126,6 +127,56 @@ describe('EventDispatcher', () => {
       dispatched([eventFactory.createStartElement('', '', 'a'), eventFactory.createEndElement('', '', 'a')])
     ).toEqual(['startDocument()', 'startElement(, a, a, []) at 0:0', 'endElement(, a, a)', 'endDocument()']);
     expect(dispatched([])).toEqual(['startDocument()', 'endDocument()']);
+  });
+
+  it('gives a tree the URIs of the files a cursor read, and the locations of events a program made', () => {
+    /** What the locator says at the document's start of a file, and whether a declaration is an included one. */
+    const seenAtStart = (events: Iterable<XMLEvent>): unknown[] => {
+      const seen: unknown[] = [];
+      let locator: ParserLocator | undefined;
+      const handler: EventHandler = {
+        setDocumentLocator: (given) => {
+          locator = given as ParserLocator;
+        },
+        startElement: () =>
+          seen.push(locator?.[REPORTED_URI]('file:///e.xml', locator), locator?.[IS_DECLARATION_INCLUDED]),
+      };
+      new EventDispatcher(handler).dispatchAll(events);
+      return seen;
+    };
+    const source = { systemId: 'file:///d.xml', text: '<a/>' };
+    expect(seenAtStart(new XMLInputFactory().createEventReader(source))).toEqual(['file:///e.xml', false]);
+    const made = new XMLEventFactory();
+    expect(seenAtStart([made.createStartElement('', '', 'a')])).toEqual(['file:///e.xml', false]);
+    made.setLocation({ line: 1, column: 1, offset: 0, systemId: 'file:///made.xml' });
+    expect(seenAtStart([made.createStartElement('', '', 'a')])).toEqual(['file:///made.xml', false]);
+    const proxied = [...new XMLInputFactory().createEventReader(source)].map(
+      (event) =>
+        new Proxy(event, {
+          get: (target, key) =>
+            key === 'location' ? { ...target.location, systemId: 'file:///p.xml' } : target[key as keyof XMLEvent],
+        })
+    );
+    expect(seenAtStart(proxied)).toEqual(['file:///p.xml', false]);
+  });
+
+  it('says which external entity a processing instruction is in', () => {
+    let locator: ParserLocator | undefined;
+    const seen: unknown[] = [];
+    const handler: EventHandler = {
+      setDocumentLocator: (given) => {
+        locator = given as ParserLocator;
+      },
+      processingInstruction: (target) => seen.push([target, locator?.[INSTRUCTION_ENTITY]?.uri]),
+    };
+    const entityResolver = { resolveEntity: () => ({ systemId: 'file:///e.xml', text: '<?in?>' }) };
+    const factory = new XMLInputFactory({ entityResolver, accessExternalEntities: 'all' });
+    const xml = '<!DOCTYPE r [<!ENTITY e SYSTEM "e.xml">]><r><?out?>&e;</r>';
+    new EventDispatcher(handler).dispatchAll(factory.createEventReader(xml));
+    expect(seen).toEqual([
+      ['out', undefined],
+      ['in', 'file:///e.xml'],
+    ]);
   });
 
   it('gives a start tag’s attributes their namespace, local name, type and whether they were specified', () => {

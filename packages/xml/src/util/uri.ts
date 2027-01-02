@@ -54,7 +54,8 @@ export function resolveURI(uri: string | undefined, baseURI: string | undefined)
   try {
     return new URL(uri, baseURI).href;
   } catch {
-    return undefined;
+    // An absolute URI needs no base, so one that is not absolute itself does not matter.
+    return baseURI === undefined || !hasScheme(uri) ? undefined : resolveURI(uri, undefined);
   }
 }
 

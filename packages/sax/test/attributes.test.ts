@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EventType, type InputOptions, XMLInputFactory } from '@exemplarjs/xml';
-import type { StreamReader } from '@exemplarjs/xml/internal';
+import type { ParserLocator, StreamReader } from '@exemplarjs/xml/internal';
 import { NoXmlnsURIAttributes, ReaderAttributes } from '@/attributes';
 import { type Attributes, SAXParser } from '@/index';
 
@@ -11,7 +11,7 @@ const XMLNS = 'http://www.w3.org/2000/xmlns/';
 function attributesOf(xml: string, options: InputOptions = {}, Kind = ReaderAttributes): ReaderAttributes {
   const reader = new XMLInputFactory(options).createStreamReader(xml);
   while (reader.next() !== EventType.START_ELEMENT);
-  return new Kind(reader as StreamReader, options.namespaceAware ?? true);
+  return new Kind(reader as StreamReader, options.namespaceAware ?? true, {} as ParserLocator);
 }
 
 /** Each attribute as `qName|localName|uri`. */

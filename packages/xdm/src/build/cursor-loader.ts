@@ -1,14 +1,14 @@
 import * as events from '@exemplarjs/xml';
 import {
   cursorOf,
-  type EntityListener,
-  SET_ENTITY_LISTENER,
+  EntityScope,
+  EXTERNAL_ENTITY,
+  reportedEntityURI,
   resolveTargetURI,
   type StreamReader,
 } from '@exemplarjs/xml/internal';
 import { AttributeFlag, type Tree } from '@/tree/tree';
 import type { TreeBuilder } from '@/tree/tree-builder';
-import { OpenEntities } from './open-entities.ts';
 
 type EventType = events.EventType;
 
@@ -31,13 +31,15 @@ export function flagsOf(type: string): number {
  * expanded, CDATA sections and adjacent text become one text node, the DTD is left out but for
  * its unparsed entities, and attributes keep whether the DTD makes them IDs or ID references.
  */
-export class CursorLoader implements EntityListener {
+export class CursorLoader {
   readonly reader: StreamReader;
   readonly #builder: TreeBuilder;
   /** Whether whitespace in element content makes text nodes. */
   readonly #keepIgnorableWhitespace: boolean;
-  /** The entities being expanded. */
-  readonly #entities = new OpenEntities();
+  /** The cursor the reader reads with, which says what entity an event is in. */
+  readonly #cursor: StreamReader;
+  /** The external entities the open elements are in. */
+  readonly #entityScope: EntityScope<number>;
   /** The namespace URI last seen, as the reader gave it, and the name table's copy of it. */
   #lastURI = '';
   #lastCopy = '';
@@ -46,7 +48,8 @@ export class CursorLoader implements EntityListener {
     this.reader = reader;
     this.#builder = builder;
     this.#keepIgnorableWhitespace = keepIgnorableWhitespace;
-    cursorOf(reader)[SET_ENTITY_LISTENER](this);
+    this.#cursor = cursorOf(reader);
+    this.#entityScope = new EntityScope(this.#cursor[EXTERNAL_ENTITY]);
   }
 
   /** Adds what one event reports; returns true at the end of the document. */
@@ -57,6 +60,7 @@ export class CursorLoader implements EntityListener {
         break;
       }
       case END_ELEMENT: {
+        this.#entityScope.leave(this.#builder.current);
         this.#builder.endElement();
         break;
       }
@@ -86,10 +90,10 @@ export class CursorLoader implements EntityListener {
         break;
       }
       case PROCESSING_INSTRUCTION: {
-        const parent = builder.current;
         const target = builder.names.code(reader.piTarget(), '');
         const instruction = builder.processingInstruction(target, reader.piData());
-        if (this.#entities.atTopOfExternal(parent)) this.#setEntityBase(instruction);
+        const entityURI = this.#entityScope.entityBaseIn(this.#cursor[EXTERNAL_ENTITY]);
+        builder.setBaseURI(instruction, reportedEntityURI(reader, entityURI));
         break;
       }
       case DTD: {
@@ -111,7 +115,6 @@ export class CursorLoader implements EntityListener {
     const reader = this.reader;
     const builder = this.#builder;
     const names = builder.names;
-    const parent = builder.current;
     const uri = this.#namespace(reader.namespaceURI());
     const element = builder.startElement(names.code(reader.name(), uri));
     const declarationCount = reader.namespaceCount();
@@ -122,7 +125,8 @@ export class CursorLoader implements EntityListener {
       const name = names.code(reader.attributeName(i), attributeURI);
       builder.attribute(name, reader.attributeValue(i), flagsOf(reader.attributeType(i)));
     }
-    if (this.#entities.atTopOfExternal(parent)) this.#setEntityBase(element);
+    const entityURI = this.#entityScope.enter(element, this.#cursor[EXTERNAL_ENTITY]);
+    builder.setBaseURI(element, reportedEntityURI(reader, entityURI));
   }
 
   /** The name table's copy of a namespace URI; the reader gives one string per binding, so the last one usually matches. */
@@ -136,20 +140,10 @@ export class CursorLoader implements EntityListener {
     return this.#lastCopy;
   }
 
-  /** Gives an element or processing instruction at the top of an external entity the entity's URI. */
-  #setEntityBase(node: number): void {
-    const uri = this.reader.location().systemId;
-    if (uri !== undefined) this.#builder.setBaseURI(node, uri);
-  }
-
-  /** Takes the unparsed entities from the DTD, and the names of the external entities. */
+  /** Takes the unparsed entities from the DTD. */
   #dtd(): void {
     for (const entity of this.reader.doctype().entities) {
-      if (entity.isParameterEntity || entity.systemId === undefined) continue;
-      if (entity.notation === undefined) {
-        this.#entities.declareExternal(entity.name);
-        continue;
-      }
+      if (entity.notation === undefined || entity.systemId === undefined) continue;
       this.#builder.addUnparsedEntity(entity.name, {
         systemId: resolveTargetURI(entity.systemId, entity.baseURI),
         publicId: entity.publicId ?? '',
@@ -165,15 +159,5 @@ export class CursorLoader implements EntityListener {
   /** The finished tree, once `add` has returned true. */
   finish(): Tree {
     return this.#builder.finish();
-  }
-
-  /** Notes an entity's expansion starting. */
-  startEntity(name: string): void {
-    this.#entities.start(name, this.#builder.current);
-  }
-
-  /** Notes an entity's expansion ending. */
-  endEntity(): void {
-    this.#entities.end();
   }
 }

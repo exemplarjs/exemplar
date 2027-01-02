@@ -1,5 +1,5 @@
 import type { EventType } from '@/cursor/event-type';
-import { HAS_FILTERS } from '@/cursor/internal';
+import { ENCLOSING_BASE, type EnclosingBase, HAS_FILTERS, WITH_SYSTEM_ID } from '@/cursor/internal';
 import { NavigableReader } from '@/cursor/navigation';
 import type { AsyncStreamReader, StreamReader } from '@/cursor/readers';
 import type { StreamReader as Cursor, Doctype } from '@/cursor/stream-reader';
@@ -200,4 +200,21 @@ export function cursorOf(reader: Cursor | StreamReaderDelegate): Cursor {
   let cursor = reader;
   while (cursor instanceof StreamReaderDelegate) cursor = cursor.parent as Cursor | StreamReaderDelegate;
   return cursor;
+}
+
+/** The base URI around a reader's current event, from the URI a delegate gives where it gives one. @internal */
+export function enclosingBaseOf(reader: Cursor | StreamReaderDelegate): EnclosingBase {
+  const base = cursorOf(reader)[ENCLOSING_BASE];
+  return { ...base, startURI: reportedURI(reader, base.startURI) };
+}
+
+/** The base URI of a node at the top of the external entity `uri`, as a delegate gives it; undefined for a node that is not. @internal */
+export function reportedEntityURI(reader: Cursor | StreamReaderDelegate, uri: string | undefined): string | undefined {
+  return uri === undefined ? undefined : reportedURI(reader, uri);
+}
+
+/** The URI a reader gives the file `uri`, which a delegate may change. */
+function reportedURI(reader: Cursor | StreamReaderDelegate, uri: string | undefined): string | undefined {
+  const cursor = cursorOf(reader);
+  return reader === cursor ? uri : cursor[WITH_SYSTEM_ID](uri, () => reader.location().systemId);
 }

@@ -1,7 +1,16 @@
 import * as EventCode from '@/cursor/event-codes';
 import { EventType } from '@/cursor/event-type';
-import { ELEMENT_DEPTH, ELEMENT_SERIAL, EVENT_OFFSET, EVENT_POSITION } from '@/cursor/internal';
+import {
+  ELEMENT_DEPTH,
+  ELEMENT_SERIAL,
+  ENCLOSING_BASE,
+  type EnclosingBase,
+  EVENT_OFFSET,
+  EVENT_POSITION,
+  EXTERNAL_ENTITY,
+} from '@/cursor/internal';
 import type { Doctype, StreamReader } from '@/cursor/stream-reader';
+import { ExternalEntity } from '@/entities/entity-stack';
 import type { Location } from '@/errors/xml-error';
 import { isUnfilteredCursor } from '@/filters/delegate';
 import { LineSegment } from '@/tokenizer/lines';
@@ -176,8 +185,8 @@ export const NO_NAMESPACES: readonly Namespace[] = Object.freeze([]);
 /** An element's name, or a PI's target or an entity's name. */
 export type EventName = QName | string | undefined;
 
-/** The DOCTYPE for DTD events, or the XML declaration's values for START_DOCUMENT. */
-export type EventDetails = Doctype | DocumentDetails | undefined;
+/** The DOCTYPE for DTD events, the document's details for START_DOCUMENT, or the URI of the external entity a start tag or PI is in. */
+export type EventDetails = Doctype | DocumentDetails | ExternalEntity | null | undefined;
 
 /**
  * Every kind of event, as one class. Code that handles events then sees one object shape, which V8
@@ -191,7 +200,7 @@ export class Event {
   readonly namespaces: readonly Namespace[];
   /** The text of character data, comments, the DOCTYPE and entity references, and a PI's data. */
   readonly text: string;
-  /** The DOCTYPE for DTD, or the XML declaration's values for START_DOCUMENT. */
+  /** What only some kinds of event have. */
   readonly details: EventDetails;
   /** The line segment that will find the location, until it has been found; then the location. */
   #position: LineSegment | Location;
@@ -217,6 +226,11 @@ export class Event {
     this.details = details;
     this.#position = position;
     this.#offset = offset;
+  }
+
+  /** Whether an object is an event itself, not a proxy of one or an object that inherits from one. */
+  static isEvent(event: object | undefined): event is Event {
+    return event !== undefined && #position in event;
   }
 
   /** Where the event starts, worked out from the line segment the first time it is asked for. */
@@ -255,6 +269,17 @@ export class Event {
     return this.type === EventCode.START_DOCUMENT ? (this.details as DocumentDetails).standalone : undefined;
   }
 
+  /** For a start tag, PI or entity boundary a cursor gave, the external entity it is in, null for none. */
+  get [EXTERNAL_ENTITY](): ExternalEntity | null | undefined {
+    const { details } = this;
+    return details === null || details instanceof ExternalEntity ? details : undefined;
+  }
+
+  /** For a START_DOCUMENT a cursor gave, the base URI around it. */
+  get [ENCLOSING_BASE](): EnclosingBase | undefined {
+    return this.type === EventCode.START_DOCUMENT ? (this.details as DocumentDetails).enclosingBase : undefined;
+  }
+
   /** A start tag's attribute with a local name and namespace URI, `''` for none. */
   attribute(localName: string, namespaceURI = ''): Attribute | undefined {
     return this.attributes.find(
@@ -263,8 +288,10 @@ export class Event {
   }
 }
 
-/** The XML declaration's values, as START_DOCUMENT reports them. */
-type DocumentDetails = Pick<StartDocumentEvent, 'version' | 'encoding' | 'standalone'>;
+/** The XML declaration's values, as START_DOCUMENT reports them, and the base URI around it, if a cursor gave it. */
+interface DocumentDetails extends Pick<StartDocumentEvent, 'version' | 'encoding' | 'standalone'> {
+  readonly enclosingBase?: EnclosingBase;
+}
 
 /**
  * Builds event objects from a cursor. Their strings are copied, so an event doesn't keep the input
@@ -295,6 +322,7 @@ export class EventBuilder {
       name = this.#qName(reader);
       namespaces = namespacesOf(reader);
       attributes = attributesOf(reader);
+      details = cursor[EXTERNAL_ENTITY] ?? null;
       // Remembered for the end tag, unless a delegate may name that differently or a filter may drop it.
       if (isUnfilteredCursor(reader, cursor)) {
         const depth = cursor[ELEMENT_DEPTH];
@@ -312,11 +340,14 @@ export class EventBuilder {
     } else if (type === EventCode.PROCESSING_INSTRUCTION) {
       text = copyString(reader.piData());
       name = copyString(reader.piTarget());
+      details = cursor[EXTERNAL_ENTITY] ?? null;
     } else if (type === EventCode.START_DOCUMENT) {
       const encoding = reader.declaredEncoding() ?? reader.encoding();
-      details = { version: reader.version(), encoding, standalone: reader.standalone() };
+      const enclosingBase = cursor[ENCLOSING_BASE];
+      details = { version: reader.version(), encoding, standalone: reader.standalone(), enclosingBase };
     } else if (type === EventCode.START_ENTITY || type === EventCode.END_ENTITY) {
       name = reader.name();
+      details = cursor[EXTERNAL_ENTITY] ?? null;
     } else if (type !== EventCode.END_DOCUMENT) {
       text = copyString(reader.text());
       if (type === EventCode.ENTITY_REFERENCE) name = reader.name();

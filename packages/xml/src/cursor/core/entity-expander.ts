@@ -175,7 +175,6 @@ export class EntityExpander {
     if (processing.validatorOnlyDepth === 0 && !value.includes('<') && !value.includes('&')) {
       if (value.includes(']]>')) this.#fail(ErrorCode.WF_CDATA_END_IN_TEXT, ']]> is not allowed in character data');
       processing.entityStarted(name);
-      processing.validator?.entity(name);
       if (value === '') {
         processing.entityEnded(name);
         return undefined;
@@ -233,8 +232,6 @@ export class EntityExpander {
     this.#core.tokenizer = tokenizer;
     this.#core.offset = 0;
     processing.entityStarted(name);
-    // The validator hears of an expansion it alone sees from the reference that ends it.
-    if (entities.depth !== processing.validatorOnlyDepth) processing.validator?.entity(name);
   }
 
   /** Closes the innermost entity, whose text has ended; returns ENTITY_REFERENCE when only the validator saw it expand, else undefined. */

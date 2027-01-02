@@ -217,7 +217,7 @@ describe('Pending', () => {
 
   it('makes any other failure, or no answer, a resource error', async () => {
     const failed = await settled(Promise.reject(new Error('offline')));
-    expect(() => failed.resume()).toThrow(/^Reading .* failed$/);
+    expect(() => failed.resume()).toThrow(/^Reading .* failed: Error: offline$/);
     const unanswered = await settled(Promise.resolve(undefined));
     expect(() => unanswered.resume()).toThrow(/^No resolver supplies /);
   });

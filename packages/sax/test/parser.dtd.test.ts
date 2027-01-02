@@ -1,7 +1,12 @@
 import { recorder } from '@test/helpers/recorder';
 import { describe, expect, it } from 'vitest';
 import { type DtdItem, type EntityResolver, type XIncludeProcessor, XMLInputFactory } from '@exemplarjs/xml';
-import { INCLUDED_DECLARATIONS, StreamReader } from '@exemplarjs/xml/internal';
+import {
+  INCLUDED_DECLARATIONS,
+  IS_DECLARATION_INCLUDED,
+  type ParserLocator,
+  StreamReader,
+} from '@exemplarjs/xml/internal';
 import { SAXParser } from '@/index';
 
 const BASE = 'http://example.org/docs/';
@@ -311,6 +316,24 @@ describe('declarations XInclude adds as it includes', () => {
       'unparsedEntityDecl(u, undefined, u.gif, n)',
       'startElement(, b, b, [])',
       'startElement(, c, c, [])',
+    ]);
+  });
+
+  it('tells exemplar’s own handlers which declarations an included document has', () => {
+    const included: DtdItem[] = [
+      { kind: 'notation', declaration: { name: 'n', systemId: 'n.exe', baseURI: `${BASE}inc.xml` } },
+    ];
+    let locator: ParserLocator | undefined;
+    const seen: unknown[] = [];
+    new SAXParser(includingFactory(included)).parse('<!DOCTYPE a [<!NOTATION m SYSTEM "m">]><a/>', {
+      setDocumentLocator: (given) => {
+        locator = given as unknown as ParserLocator;
+      },
+      notationDecl: (name) => seen.push([name, locator?.[IS_DECLARATION_INCLUDED]]),
+    });
+    expect(seen).toEqual([
+      ['m', false],
+      ['n', true],
     ]);
   });
 

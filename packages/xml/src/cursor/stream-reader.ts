@@ -7,6 +7,7 @@ import type { ElementStack } from '@/cursor/elements/element-stack';
 import type { NamespaceScopes } from '@/cursor/elements/namespace-scopes';
 import type { EntityDeclaration, NotationDeclaration } from '@/dtd/declarations';
 import type { DtdItem } from '@/dtd/store';
+import type { ExternalEntity } from '@/entities/entity-stack';
 import type { Location } from '@/errors/xml-error';
 import type { StreamReaderDelegate } from '@/filters/delegate';
 import type { DecoderRegistry } from '@/input/encodings/decoder-registry';
@@ -29,12 +30,16 @@ import {
   DTD_ITEMS,
   ELEMENT_DEPTH,
   ELEMENT_SERIAL,
+  ENCLOSING_BASE,
+  type EnclosingBase,
   type EntityListener,
   EVENT_OFFSET,
   EVENT_POSITION,
+  EXTERNAL_ENTITY,
   HAS_FILTERS,
   INCLUDED_DECLARATIONS,
   isIndex,
+  WITH_SYSTEM_ID,
   SET_ENTITY_LISTENER,
   NAMESPACES_IN_SCOPE,
   outOfRange,
@@ -208,6 +213,37 @@ export class StreamReader extends NavigableReader {
     return this.#attributes.ancestorXmlAttributes(this.#currentElementDepth());
   }
 
+  /** What `read` gives with `location` in the file `uri`: a delegate or SAX filter asked there says what it calls that file. @internal */
+  [WITH_SYSTEM_ID]<Value>(uri: string | undefined, read: () => Value): Value {
+    const processing = this.#processing;
+    const { textOrigin } = processing;
+    const location = { ...this.location(), systemId: uri } as Location;
+    processing.textOrigin = { location, entity: this[EXTERNAL_ENTITY] };
+    try {
+      return read();
+    } finally {
+      processing.textOrigin = textOrigin;
+    }
+  }
+
+  /** The innermost external entity the current event is read from. @internal */
+  get [EXTERNAL_ENTITY](): ExternalEntity | undefined {
+    const { origin } = this.#processing;
+    return origin === undefined ? this.#core.entities.externalFrame?.externalEntity : origin.entity;
+  }
+
+  /** The base URI around the current event: where its text is read from, with the `xml:base` of the ancestors there. @internal */
+  get [ENCLOSING_BASE](): EnclosingBase {
+    const { entities, inputSource } = this.#core;
+    const frame = entities.externalFrame;
+    const references = this.#attributes
+      .ancestorXmlAttributes(this.#currentElementDepth(), frame?.entityStartDepth)
+      .filter(([name]) => name === 'xml:base')
+      .map(([, value]) => value);
+    if (frame === undefined && inputSource.baseURI !== undefined) references.unshift(inputSource.baseURI);
+    return { startURI: frame?.externalEntity?.uri ?? inputSource.systemId, references };
+  }
+
   /** The namespace bindings in scope at the current element, prefix to URI; none when namespaces are off. @internal */
   [NAMESPACES_IN_SCOPE](): ReadonlyMap<string, string> {
     return this.#options.namespaceAware ? this.#scopes.inScope() : NO_BINDINGS;
@@ -216,9 +252,7 @@ export class StreamReader extends NavigableReader {
   /** The current event's position: a line segment that finds its line later, or its location now. @internal */
   [EVENT_POSITION](): LineSegment | Location {
     const { entities, inputSource, processing } = this.#core;
-    if (entities.depth > 0 || processing.textLocation !== undefined || processing.boundaryLocation !== undefined) {
-      return this.location();
-    }
+    if (entities.depth > 0 || processing.origin !== undefined) return this.location();
     return entities.document.lines.recordLineStarts(inputSource.systemId);
   }
 
@@ -467,9 +501,7 @@ export class StreamReader extends NavigableReader {
 
   /** Where the current event starts; inside an internal entity, where the entity was referred to. */
   location(): Location {
-    const core = this.#core;
-    const { textLocation, boundaryLocation } = this.#processing;
-    return textLocation ?? boundaryLocation ?? core.tokenLocation();
+    return this.#processing.origin?.location ?? this.#core.tokenLocation();
   }
 }
 

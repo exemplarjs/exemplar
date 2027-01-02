@@ -1,3 +1,14 @@
+import {
+  ENCLOSING_BASE,
+  type EnclosingBase,
+  EXTERNAL_ENTITY,
+  INSTRUCTION_ENTITY,
+  IS_DECLARATION_INCLUDED,
+  type PARSER_LINK,
+  REPORTED_URI,
+  type START_TAG_SERIAL,
+} from '@/cursor/internal';
+import type { ExternalEntity } from '@/entities/entity-stack';
 import { ErrorCode } from '@/errors/codes';
 import { type Location, XMLError } from '@/errors/xml-error';
 import { ErrorFactory } from './errors.ts';
@@ -14,6 +25,10 @@ export interface SAXAttributes {
   value(index: number): string;
   type(index: number): string;
   isSpecified(index: number): boolean;
+  /** The external entity their start tag is in, null in the document's own text; undefined if they cannot say. */
+  readonly [EXTERNAL_ENTITY]?: ExternalEntity | null | undefined;
+  readonly [START_TAG_SERIAL]?: number;
+  readonly [PARSER_LINK]?: ParserLink | undefined;
 }
 
 /** The parts of SAX's `Locator2` that code turning SAX events into a tree or a document reads. */
@@ -22,6 +37,44 @@ export interface SAXLocator {
   readonly columnNumber: number;
   readonly systemId: string | undefined;
   readonly xmlVersion: string;
+}
+
+/** Leads to the locator of one parse until it ends, as attributes that a program keeps must not keep the reader too. */
+export interface ParserLink {
+  readonly locator: ParserLocator | undefined;
+}
+
+/** A locator of exemplar's own, which says more. A proxy of one, or an object that inherits from one, is not one. */
+export abstract class ParserLocator implements SAXLocator {
+  // eslint-disable-next-line no-unused-private-class-members -- only its presence is asked for
+  readonly #isParserLocator = true;
+
+  /** Whether a handler was given one of these locators itself. */
+  static isParserLocator(locator: SAXLocator | null | undefined): locator is ParserLocator {
+    return locator !== undefined && locator !== null && #isParserLocator in locator;
+  }
+
+  abstract readonly lineNumber: number;
+  abstract readonly columnNumber: number;
+  abstract readonly systemId: string | undefined;
+  abstract readonly xmlVersion: string;
+  /** The external entity the parser is in, null in the document's own text; undefined if it cannot say. */
+  abstract readonly [EXTERNAL_ENTITY]: ExternalEntity | null | undefined;
+  abstract readonly [ENCLOSING_BASE]: EnclosingBase | undefined;
+  abstract readonly [PARSER_LINK]: ParserLink;
+
+  /** The external entity a processing instruction just reported is in; undefined where a filter may have added or moved it. */
+  get [INSTRUCTION_ENTITY](): ExternalEntity | null | undefined {
+    return undefined;
+  }
+
+  /** Whether the declaration the handler hears of is an included document's. */
+  get [IS_DECLARATION_INCLUDED](): boolean {
+    return false;
+  }
+
+  /** The URI that `locator`, this one or one made from it, gives the file `uri`. */
+  abstract [REPORTED_URI](uri: string | undefined, locator: SAXLocator): string | undefined;
 }
 
 /** Where a SAX locator says the events are; nowhere in particular without one. */

@@ -136,6 +136,19 @@ describe('TreeBuilder', () => {
     expect(tree.unparsedEntities.get('e')?.systemId).toBe('urn:one');
   });
 
+  it.each([
+    ['it is another', { startURI: 'urn:doc', references: ['urn:base'] }, 'urn:base'],
+    ['it is unknown', { startURI: undefined, references: [] }, null],
+    ['it is the same, which needs no entry', { startURI: 'urn:doc', references: [] }, undefined],
+  ])('records the base URI around a document beside its URI, when %s', (_what, enclosingBase, expected) => {
+    const builder = new TreeBuilder();
+    builder.startDocument(null);
+    builder.setDocumentURIs('urn:doc', enclosingBase);
+    builder.endDocument();
+    const tree = builder.finish();
+    expect([tree.documentURI, tree.baseURIs.get(0)]).toEqual(['urn:doc', expected]);
+  });
+
   it('keeps every attribute value as given, whatever its length or characters, across the groups it copies them in', () => {
     const builder = new TreeBuilder();
     const names = builder.names;

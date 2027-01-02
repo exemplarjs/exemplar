@@ -30,8 +30,11 @@ export interface Overlay {
   readonly declarations: readonly NamespaceDeclaration[];
 }
 
-/** No fix-ups, for elements that are not included, such as those at the top of a fallback. */
-export const NO_FIXUPS: Fixups = { fixupBaseURIs: false, fixupLanguage: false };
+/** What is in scope at an element at the top of what replaces an xi:include. */
+export interface TopScope extends Scope {
+  /** The base URI around it, which it has without an xml:base of its own. */
+  readonly enclosingBaseURI: string;
+}
 
 /** No attribute indices, as an end tag has. */
 const NO_ATTRIBUTES: readonly number[] = [];
@@ -41,16 +44,18 @@ export function endTagOverlay(declarations: readonly NamespaceDeclaration[]): Ov
   return { retained: NO_ATTRIBUTES, added: [], declarations };
 }
 
-/** The overlay for a start tag at the top of what replaces an xi:include: its fix-ups and the declarations it needs. */
+/**
+ * The overlay for a start tag at the top of what replaces an xi:include: its fix-ups and the declarations it needs.
+ * `scope` is what the element has where it comes from, except for `entity`, which is that of the result.
+ */
 export function topOverlay(
   tag: StreamReader | AsyncStreamReader,
-  scope: Scope,
+  scope: TopScope,
   parent: Scope,
   fixups: Fixups,
   namespacePrefixes: boolean
 ): Overlay | undefined {
-  const fixesBase = fixups.fixupBaseURIs && scope.base !== parent.base;
-  const base = fixesBase ? xmlAttribute('base', relativeURI(scope.base, parent.base)) : undefined;
+  const base = fixups.fixupBaseURIs ? baseAttribute(scope, parent) : undefined;
   const lang = fixups.fixupLanguage ? langAttribute(tag, scope.lang, parent.lang) : undefined;
   const declarations = missingDeclarations(scope.namespaces, parent.namespaces, tag);
   if (base === undefined && lang === undefined && declarations.length === 0) return undefined;
@@ -63,6 +68,18 @@ export function topOverlay(
   // With namespacePrefixes on, the declarations are attributes too.
   if (namespacePrefixes) for (const [prefix, uri] of declarations) added.unshift(xmlnsAttribute(prefix, uri));
   return { retained, added, declarations };
+}
+
+/** The xml:base that keeps an element's base URI under the parent, when it needs one. */
+function baseAttribute({ base, enclosingBaseURI, entity }: TopScope, parent: Scope): AddedAttribute | undefined {
+  const { uri } = base;
+  const value = relativeURI(uri, parent.base.uri);
+  if (entity !== parent.entity && uri !== '') {
+    // At the top of another external entity it is resolved against that one's URI, so it must be right from both.
+    return xmlAttribute('base', value === relativeURI(uri, entity?.uri ?? '') ? value : uri);
+  }
+  // Under a parent with the base URI that was around it, it has its own anyway.
+  return enclosingBaseURI === parent.base.uri ? undefined : xmlAttribute('base', value);
 }
 
 /** The xml:lang an element lacking one is given when its language is not the parent's. */

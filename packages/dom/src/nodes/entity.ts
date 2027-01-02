@@ -44,7 +44,10 @@ export class Entity extends Declared {
 
   /** A copy, read-only as every entity is, as in Xerces. @internal */
   override _clone(owner: Document, deep: boolean): Node {
-    const copy = super._clone(owner, deep);
+    const copy = super._clone(owner, deep) as Entity;
+    copy._inputEncoding = this._inputEncoding;
+    copy._xmlEncoding = this._xmlEncoding;
+    copy._xmlVersion = this._xmlVersion;
     copy._setReadonly(true);
     return copy;
   }

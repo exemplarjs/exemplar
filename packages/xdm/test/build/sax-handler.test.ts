@@ -68,18 +68,35 @@ describe('XdmBuildingHandler', () => {
     expect([item.baseURI, instruction.baseURI]).toEqual(['file:///docs/sub/e.xml', 'file:///docs/sub/e.xml']);
   });
 
-  it('gives the elements of an external entity no base URI when there is no locator', () => {
-    const handler = new XdmDocumentBuilder().createSAXHandler();
+  it('gives the nodes at the top of an external entity the URI another parser’s locator has there', () => {
+    const handler = builder.createSAXHandler();
+    const locator = { lineNumber: 1, columnNumber: 1, systemId: 'file:///d.xml', xmlVersion: '1.0' };
+    handler.setDocumentLocator(locator);
     handler.startDocument();
     handler.externalEntityDecl('e');
     handler.startElement('', 'r', 'r', NONE);
     handler.startEntity('e');
+    locator.systemId = 'file:///e.xml';
     handler.startElement('', 'a', 'a', NONE);
     handler.endElement('', 'a', 'a');
+    handler.processingInstruction('p', '');
     handler.endEntity();
+    locator.systemId = 'file:///d.xml';
+    handler.startElement('', 'b', 'b', NONE);
+    handler.endElement('', 'b', 'b');
     handler.endElement('', 'r', 'r');
     handler.endDocument();
-    expect(handler.document.children()[0]?.children()[0]?.baseURI).toBeNull();
+    const nodes = (handler.document.children()[0] as XdmNode).children();
+    expect(nodes.map((node) => node.baseURI)).toEqual(['file:///e.xml', 'file:///e.xml', 'file:///d.xml']);
+  });
+
+  it('gives no base URI when there is no locator', () => {
+    const handler = builder.createSAXHandler();
+    handler.startDocument();
+    handler.startElement('', 'r', 'r', NONE);
+    handler.endElement('', 'r', 'r');
+    handler.endDocument();
+    expect(handler.document.children()[0]?.baseURI).toBeNull();
   });
 
   it('builds what a filter passes on, declaring a prefix it moves an element into', () => {
@@ -123,20 +140,12 @@ describe('XdmBuildingHandler', () => {
     const handler = builder.createSAXHandler();
     handler.startDocument();
     handler.startDTD();
-    handler.externalEntityDecl('e');
-    handler.setDocumentLocator({ lineNumber: 1, columnNumber: 1, systemId: 'file:///e.xml', xmlVersion: '1.0' });
     handler.startDocument();
     handler.startElement('', 'r', 'r', NONE);
-    handler.startEntity('e');
-    handler.startElement('', 'a', 'a', NONE);
-    handler.endElement('', 'a', 'a');
-    handler.endEntity();
     handler.comment('kept');
     handler.endElement('', 'r', 'r');
     handler.endDocument();
-    const root = handler.document.children()[0] as XdmNode;
-    expect(labels(root.children())).toEqual(['element a', 'comment(kept)']);
-    expect((root.children()[0] as XdmNode).baseURI).toBe(root.baseURI);
+    expect(labels((handler.document.children()[0] as XdmNode).children())).toEqual(['comment(kept)']);
   });
 
   it('fails on events that do not make a well-formed document', () => {

@@ -23,9 +23,14 @@ export function attributesChanged(element: Element): void {
 /** The URIs of the external entities elements were read from, for the elements at their tops. */
 const entityBases = new WeakMap<Element, string>();
 
-/** Records the external entity an element was read from, which its base URI comes from. @internal */
-export function setEntityBase(element: Element, uri: string): void {
-  entityBases.set(element, uri);
+/** Records the URI of the external entity an element was read from, if known, which its base URI comes from. @internal */
+export function setEntityBase(element: Element, uri: string | undefined): void {
+  if (uri !== undefined) entityBases.set(element, uri);
+}
+
+/** Removes the URI of the external entity an element was read from, if it is this one. @internal */
+export function removeEntityBase(element: Element, uri: string): void {
+  if (entityBases.get(element) === uri) entityBases.delete(element);
 }
 
 /** The attributes of every element that has none, until one is added. @internal */
@@ -243,12 +248,18 @@ export class Element extends NamedNode {
     });
   }
 
-  _shallow(owner: Document): Node {
+  /** A copy without attributes, which keeps the URI of the external entity the element was read from. @internal */
+  _cloneWithoutAttributes(owner: Document): Element {
     const copy = new Element(owner, this._name, this._namespaceURI, this._localName);
+    setEntityBase(copy, entityBases.get(this));
+    return copy;
+  }
+
+  _shallow(owner: Document): Node {
+    const copy = this._cloneWithoutAttributes(owner);
     for (const source of this._attributes) {
       const attr = source._clone(owner, true) as Attr;
       attr._specified = source._specified;
-      attr._isId = source._isId;
       attr._ownerElement = copy;
       copy._ownAttributes().push(attr);
     }
@@ -272,8 +283,15 @@ function elementBase(element: Element): string | null {
     }
     current = above as Element;
   }
-  for (let i = bases.length - 1; i >= 0; i--) inherited = resolveBase(bases[i] as string, inherited);
-  return inherited;
+  return resolveURIReferences(inherited, bases.toReversed());
+}
+
+/** The base URI that URI references lead to from another, each resolved against the one before; null when it is not known. @internal */
+export function resolveURIReferences(baseURI: string | null, references: readonly string[]): string | null {
+  let base = baseURI ?? undefined;
+  // Escaped first, as XML Base §3.1 says.
+  for (const reference of references) base = escapeAndResolveURI(reference, base);
+  return base ?? null;
 }
 
 /** An element's own `xml:base` value, or the empty string. */
@@ -286,11 +304,6 @@ function baseParent(element: Element): Node | null {
   let above = element._parent ?? element._owner;
   while (above?.nodeType === NodeCode.ENTITY_REFERENCE_NODE && above._parent !== null) above = above._parent;
   return above;
-}
-
-/** An `xml:base` value escaped and resolved against a base URI (XML Base §3.1); null when it cannot be. */
-function resolveBase(base: string, against: string | null): string | null {
-  return escapeAndResolveURI(base, against ?? undefined) ?? null;
 }
 
 /** Adds an attribute node and makes the element its owner; it goes before one of the same qualified name, as in Xerces. */
