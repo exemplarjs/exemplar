@@ -98,6 +98,20 @@ describe('parse, serialize and parse again', () => {
       (alone.firstChild as Element).namespaceURI,
     ]).toEqual(['urn:d', '1', 'urn:q']);
   });
+
+  it.each([
+    ['a comment', '<!--a*b-->'],
+    ['a CDATA section', '<![CDATA[a*b]]>'],
+    ['a processing instruction', '<?p a*b?>'],
+  ])('gives an equal tree for an XML 1.1 document with C1 controls, NEL or LS in %s', (_name, markup) => {
+    // A C1 control, NEL and LS, which only XML 1.0 takes as they are.
+    for (const char of ['\u0080', '\u0085', '\u2028']) {
+      const other = build(`<r>${markup.replaceAll('*', char)}</r>`);
+      const document = build('<?xml version="1.1"?><r/>');
+      document.documentElement?.appendChild(document.importNode(other.documentElement?.firstChild as Node, true));
+      expect(build(serialize(document)).isEqualNode(document), `U+${char.codePointAt(0)?.toString(16)}`).toBe(true);
+    }
+  });
 });
 
 describe('writing a tree with the stream writer', () => {
@@ -120,7 +134,7 @@ describe('writing a tree with the stream writer', () => {
     );
   });
 
-  it('keeps the XML version, which XMLSerializer leaves out', () => {
+  it('keeps the XML version', () => {
     const document = build('<?xml version="1.1"?><r>&#x85;</r>');
     const back = build(written(document));
     expect([back.xmlVersion, back.isEqualNode(document)]).toEqual(['1.1', true]);

@@ -111,6 +111,16 @@ describe('XInclude through every API', () => {
     );
   });
 
+  it('serializes C1 controls, NEL and LS included from an XML 1.0 document so that they read back', () => {
+    const files = { 'file:///doc/old.xml': '<c><!--\u0080\u0085--><![CDATA[\u0080\u2028]]><?p \u0080\u0085?></c>' };
+    const doc = new DocumentBuilder(factory(files)).parse({
+      text: `<?xml version="1.1"?><r ${XI}><xi:include href="old.xml"/></r>`,
+      systemId: MAIN,
+    });
+    const back = new DocumentBuilder().parse(new XMLSerializer().serializeToString(doc));
+    expect(back.isEqualNode(doc)).toBe(true);
+  });
+
   it('gives the location in the included document an event comes from', () => {
     const where: string[] = [];
     for (const event of factory(FILES).createEventReader(SOURCE)) {

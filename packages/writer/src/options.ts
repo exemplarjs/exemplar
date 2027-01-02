@@ -11,7 +11,7 @@ export interface OutputOptions {
   readonly escaping?: 'roundTrip' | 'minimal';
   /** Throw on writes that would not give well-formed XML; true by default. */
   readonly checkWellFormedness?: boolean;
-  /** Leave out the XML declaration `writeStartDocument` writes; false by default. */
+  /** Leave out the XML declaration `writeStartDocument` writes; false by default. XML 1.1 output without one is read as XML 1.0. */
   readonly omitXMLDeclaration?: boolean;
   /** The XML version the declaration names when `writeStartDocument` is given none; 1.0 by default. */
   readonly version?: '1.0' | '1.1';
