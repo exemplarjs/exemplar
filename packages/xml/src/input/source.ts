@@ -126,20 +126,21 @@ export class ChunkQueue {
   #ready: Promise<void> | undefined;
   /** Resolves `#ready`. */
   #resolveReady: (() => void) | undefined;
+  /** Called as a chunk or the end arrives. */
+  onInputArrival: (() => void) | undefined;
 
   /** Adds a chunk. */
   push(chunk: Uint8Array): void {
     if (this.#ended) throw ErrorFactory.create(IllegalStateError, 'Input has already ended');
     this.#chunks.push(chunk);
-    this.#signalReady();
+    this.#signalArrival();
   }
 
-  /** Signals the end of input; false when it had already ended. */
-  end(): boolean {
-    if (this.#ended) return false;
+  /** Signals the end of input; once it has ended, does nothing. */
+  end(): void {
+    if (this.#ended) return;
     this.#ended = true;
-    this.#signalReady();
-    return true;
+    this.#signalArrival();
   }
 
   /** Resolves once a chunk or the end is there to read. */
@@ -151,8 +152,9 @@ export class ChunkQueue {
     return this.#ready;
   }
 
-  /** Resolves the promise `ready` gave, if one waits; a later wait gets a new one. */
-  #signalReady(): void {
+  /** Calls `onInputArrival`, and resolves the promise `ready` gave, if one waits; a later wait gets a new one. */
+  #signalArrival(): void {
+    this.onInputArrival?.();
     this.#resolveReady?.();
     this.#ready = undefined;
   }

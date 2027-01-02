@@ -1,11 +1,12 @@
-import { events, factory, type Files, MAIN, XI } from '@test/helpers/xinclude';
+import { events, eventsAvailable, factory, type Files, MAIN, XI } from '@test/helpers/xinclude';
 import { describe, expect, it } from 'vitest';
 import { DocumentBuilder } from '@exemplarjs/dom';
 import { SAXParser } from '@exemplarjs/sax';
-import { stalledStreamOf, streamOf, utf8, withTimeout } from '@exemplarjs/test-support';
+import { flushPromises, isSettled, stalledStreamOf, streamOf, utf8, withTimeout } from '@exemplarjs/test-support';
 import { XdmDocumentBuilder } from '@exemplarjs/xdm';
 import {
   EventType,
+  IllegalStateError,
   type InputOptions,
   type StreamReader,
   XMLError,
@@ -144,6 +145,77 @@ describe('an asynchronous event reader over a cursor with XInclude', () => {
       );
     }
     expect(names).toEqual([['r'], ['part'], ['q']]);
+  });
+});
+
+describe('an asynchronous cursor with XInclude that has returned NEED_INPUT', () => {
+  const FILES: Files = {
+    'file:///doc/part.xml': '<part/>',
+    'file:///doc/note.txt': 'note',
+    'file:///doc/entity.xml': '<!DOCTYPE e SYSTEM "e.dtd" [<!ENTITY x SYSTEM "x.ent">]><e>&x;</e>',
+    'file:///doc/e.dtd': '<!ATTLIST e a CDATA "default">',
+    'file:///doc/x.ent': '<x/>',
+    'file:///doc/outer.xml': `<o ${XI}><xi:include href="part.xml"/><xi:include href="entity.xml"/></o>`,
+  };
+  const SETTINGS = { fixupBaseURIs: false, fixupLanguage: false };
+
+  describe.each([
+    ['a cursor', {}],
+    ['a coalescing cursor', { coalescing: true }],
+  ])('%s', (_what, options) => {
+    it.each([
+      ['a document', '<xi:include href="file:///doc/part.xml"/>', '<part></part>'],
+      ['text', '<xi:include href="file:///doc/note.txt" parse="text"/>', 'note'],
+      [
+        'a document with a DTD and an entity',
+        '<xi:include href="file:///doc/entity.xml"/>',
+        '<e a="default"><x></x></e>',
+      ],
+      [
+        'a document that includes others',
+        '<xi:include href="file:///doc/outer.xml"/>',
+        `<o ${XI}><part></part><e a="default"><x></x></e></o>`,
+      ],
+      ['a fallback', '<xi:include href="file:///doc/none.xml"><xi:fallback>f</xi:fallback></xi:include>', 'f'],
+      [
+        'two inclusions',
+        '<xi:include href="file:///doc/part.xml"/>t<xi:include href="file:///doc/part.xml"/>',
+        '<part></part>t<part></part>',
+      ],
+    ])('reads %s once the resolver answers, without fill()', async (_included, content, expected) => {
+      const reader = factory(FILES, {
+        async: true,
+        settings: SETTINGS,
+        options: { ...options, accessExternalDTD: 'all' },
+      }).createAsyncStreamReader();
+      reader.feed(utf8(`<r ${XI}>${content}<q/>`));
+      let out = eventsAvailable(reader);
+      while (!out.endsWith('<q></q>')) {
+        // eslint-disable-next-line no-await-in-loop -- each answer is read before the next is asked for
+        await flushPromises();
+        out += eventsAvailable(reader);
+      }
+      expect(out).toBe(`<r ${XI}>${expected}<q></q>`);
+      expect(() => reader.next()).toThrow(IllegalStateError);
+      reader.feed(utf8('</r>'));
+      reader.endOfInput();
+      expect([eventsAvailable(reader), reader.eventType()]).toEqual(['</r>', END_DOCUMENT]);
+    });
+
+    it('awaits the next chunk when an earlier fill() settles late', async () => {
+      const reader = factory(FILES, { options }).createAsyncStreamReader();
+      expect(reader.next()).toBe(NEED_INPUT);
+      const earlierFill = reader.fill();
+      reader.feed(utf8('<r><q/>'));
+      expect(eventsAvailable(reader)).toBe('<r><q></q>');
+      await earlierFill;
+      expect(() => reader.next()).toThrow(IllegalStateError);
+      const filled = reader.fill();
+      expect(await isSettled(filled)).toBe(false);
+      reader.feed(utf8('</r>'));
+      expect(await isSettled(filled)).toBe(true);
+      expect(eventsAvailable(reader)).toBe('</r>');
+    });
   });
 });
 

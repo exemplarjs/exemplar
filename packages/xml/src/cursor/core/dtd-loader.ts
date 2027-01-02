@@ -1,10 +1,11 @@
 import { type DtdContext, type LocatedText, subsetFrame } from '@/dtd/input';
 import { DtdParser } from '@/dtd/parser';
 import type { DeclarationStore } from '@/dtd/store';
-import { ResolutionPendingError, createRequest } from '@/entities/external';
+import { createRequest } from '@/entities/external';
 import type { InputSource } from '@/input/source';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
 import { ErrorFactory } from '@/util/errors';
+import { ResolutionPendingError } from './async-input.ts';
 import type { EventCore } from './event-core.ts';
 
 /**
@@ -28,10 +29,10 @@ export class DtdLoader {
 
   /** Reads the DOCTYPE's DTD into `store`; returns false while a resolver has yet to answer, after which it is read again. */
   load(tokenizer: Tokenizer, store: DeclarationStore): boolean {
-    const { errors, expander, isAsync } = this.#core;
+    const { errors, expander, input } = this.#core;
     // Read again from the start, the DTD's expansions are counted again too, and its errors found again.
     expander.restartCounts();
-    if (isAsync) errors.deferErrors();
+    if (input.isAsync) errors.deferErrors();
     try {
       this.#readSubsets(tokenizer, store);
       return true;

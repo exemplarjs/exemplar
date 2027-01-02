@@ -1,8 +1,9 @@
+import type { AsyncInput } from '@/cursor/core/async-input';
 import type { StreamReader } from '@/cursor/stream-reader';
 import type { Validator } from '@/cursor/validation';
 import type { ErrorHandler } from '@/errors/xml-error';
 import type { DecoderFactory, DecoderRegistry } from '@/input/encodings/decoder-registry';
-import type { AsyncInputSource, InputSource, Source } from '@/input/source';
+import type { InputSource, Source } from '@/input/source';
 import type { AccessList, EntityResolver, ResolvedSource, URIResolver } from '@/resolvers/resolver';
 
 /** The processing limits, defaulted as the JDK 24 `jdk.xml.*` limits are. */
@@ -52,7 +53,7 @@ export interface XIncludeProcessor {
     inputSource: InputSource,
     options: ResolvedOptions,
     registry: DecoderRegistry,
-    input?: AsyncInputSource
+    input: AsyncInput
   ): StreamReader;
 }
 

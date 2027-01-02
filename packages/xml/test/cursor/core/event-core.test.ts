@@ -1,6 +1,15 @@
 import { errorOf, parseAllModes, reader } from '@test/helpers/parse';
-import { describe, expect, it } from 'vitest';
-import { EventType, type InputOptions, type StreamReader, XMLError } from '@/index';
+import { describe, expect, it, vi } from 'vitest';
+import { utf8 } from '@exemplarjs/test-support';
+import { DtdParser } from '@/dtd/parser';
+import {
+  EventType,
+  type InputOptions,
+  type ResolvedSource,
+  type StreamReader,
+  XMLError,
+  XMLInputFactory,
+} from '@/index';
 import { accessRefusedError } from '@/internal';
 
 describe('the document (§2.1)', () => {
@@ -177,5 +186,26 @@ describe('after a fatal error (§1.2)', () => {
     for (let e = r.next(); e !== EventType.END_DOCUMENT; e = r.next()) events.push(`${e}`);
     expect(events).toEqual(['11', '1', '9', '4', '2']);
     expect(errors).toEqual(['ACCESS_REFUSED']);
+  });
+});
+
+describe('a token that waits for a resolver', () => {
+  it('is read again once the answer has come, and not before', async () => {
+    const answer = Promise.withResolvers<ResolvedSource>();
+    const entityResolver = { resolveEntity: () => answer.promise };
+    const r = new XMLInputFactory({ entityResolver }).createAsyncStreamReader();
+    const parse = vi.spyOn(DtdParser.prototype, 'parse');
+    r.feed(utf8('<!DOCTYPE a [<!ENTITY % p SYSTEM "p">%p;]>'));
+    while (r.next() !== EventType.NEED_INPUT);
+    const parses = parse.mock.calls.length;
+    for (let feeds = 0; feeds < 3; feeds++) {
+      r.feed(utf8(' '));
+      expect(r.next()).toBe(EventType.NEED_INPUT);
+    }
+    expect(parse).toHaveBeenCalledTimes(parses);
+    answer.resolve({ text: '' });
+    await r.fill();
+    expect(r.next()).toBe(EventType.DTD);
+    parse.mockRestore();
   });
 });

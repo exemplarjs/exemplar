@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { streamOf, utf8 } from '@exemplarjs/test-support';
+import { flushPromises, streamOf, utf8 } from '@exemplarjs/test-support';
 import { type AsyncStreamReader, EventType, IllegalStateError, type InputOptions, XMLInputFactory } from '@/index';
 
 const DTD = '<!DOCTYPE d [<!ENTITY e "E"><!ENTITY x SYSTEM "x">]>';
@@ -47,14 +47,15 @@ describe('an asynchronous reader that merges text (coalescing) and needs input',
     expect(text).toEqual(['abcxdeEfgh']);
   });
 
-  it('refuses next() until fill() is called, though the resolver it waits for has answered', async () => {
+  it('refuses next() until the resolver it waits for answers, and keeps the text it has read', async () => {
     const reader = mergingReader({ entityResolver: { resolveEntity: () => Promise.resolve({ text: 'X' }) } });
     reader.feed(utf8(`${DTD}<d>a&x;b`));
     expect(textUntilInputNeeded(reader)).toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(() => reader.next()).toThrow(IllegalStateError);
+    await flushPromises();
+    expect(reader.next()).toBe(EventType.NEED_INPUT);
     expect(() => reader.next()).toThrow(IllegalStateError);
     expect(reader.eventType()).toBe(EventType.NEED_INPUT);
-    await reader.fill();
     reader.feed(utf8('c</d>'));
     expect([reader.next(), reader.text()]).toEqual([EventType.CHARACTERS, 'aXbc']);
   });

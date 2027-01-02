@@ -175,7 +175,7 @@ describe('XMLInputFactory internals', () => {
     const calls: unknown[][] = [];
     const xinclude: XIncludeProcessor = {
       createReader(source, inputSource, options, registry, input) {
-        calls.push([source, options.coalescing, input === undefined]);
+        calls.push([source, options.coalescing, input.isAsync]);
         return new StreamReader(inputSource, options, registry, input);
       },
     };
@@ -183,8 +183,8 @@ describe('XMLInputFactory internals', () => {
     factory.createStreamReader('<a/>');
     factory.createAsyncStreamReader('<b/>');
     expect(calls).toEqual([
-      ['<a/>', true, true],
-      ['<b/>', true, false],
+      ['<a/>', true, false],
+      ['<b/>', true, true],
     ]);
   });
 

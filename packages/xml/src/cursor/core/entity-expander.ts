@@ -4,17 +4,13 @@ import { EventType } from '@/cursor/event-type';
 import { fail } from '@/cursor/internal';
 import type { EntityDeclaration } from '@/dtd/declarations';
 import { expandAttributeValue, type ExpansionContext, lookupGeneralEntity } from '@/entities/attribute-value';
-import {
-  ExternalEntityReader,
-  ResolutionPendingError,
-  createRequest,
-  textDeclarationProblem,
-} from '@/entities/external';
+import { ExternalEntityReader, createRequest, textDeclarationProblem } from '@/entities/external';
 import { EntityCounter, type EntityProblem } from '@/entities/limits';
 import { ErrorCode } from '@/errors/codes';
 import type { DecoderRegistry } from '@/input/encodings/decoder-registry';
 import { countedSource, stringSource } from '@/input/source';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
+import { ResolutionPendingError } from './async-input.ts';
 import type { EventCore } from './event-core.ts';
 
 /** A reference that is never reported, before any other. */
@@ -57,7 +53,7 @@ export class EntityExpander {
 
   /** What reads external entities, made when first needed. */
   get external(): ExternalEntityReader {
-    this.#externalReader ??= new ExternalEntityReader(this.#options, this.#registry, this.#core.isAsync);
+    this.#externalReader ??= new ExternalEntityReader(this.#options, this.#registry, this.#core.input);
     return this.#externalReader;
   }
 
@@ -70,14 +66,6 @@ export class EntityExpander {
   /** Counts expansions from the start again, for a DTD read again from its start. */
   restartCounts(): void {
     this.#counter = undefined;
-  }
-
-  /** The resolver's answer an asynchronous reader waits for, no longer waited for once taken. */
-  takePending(): Promise<void> | undefined {
-    const external = this.#externalReader;
-    const pending = external?.pending;
-    if (external !== undefined) external.pending = undefined;
-    return pending;
   }
 
   /** Counts an event read inside an entity against `entityReferenceNodes`. */

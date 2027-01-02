@@ -12,7 +12,7 @@ import { ErrorCode } from '@/errors/codes';
 import type { Location, XMLError } from '@/errors/xml-error';
 import type { DecoderRegistry } from '@/input/encodings/decoder-registry';
 import { checkDeclaredEncoding } from '@/input/encodings/detect';
-import type { AsyncInputSource, ChunkSource, InputSource } from '@/input/source';
+import type { ChunkSource, InputSource } from '@/input/source';
 import * as ScanFlag from '@/tokenizer/scan-flags';
 import { scanError } from '@/tokenizer/scanner';
 import * as Token from '@/tokenizer/token';
@@ -20,7 +20,7 @@ import { Tokenizer, type TokenizerOptions } from '@/tokenizer/tokenizer';
 import { ErrorFactory, IllegalStateError } from '@/util/errors';
 import { releaseMatchedText } from '@/util/regex/regex';
 import { isWhitespaceSpan } from '@/util/whitespace';
-import { AsyncInput } from './async-input.ts';
+import type { AsyncInput } from './async-input.ts';
 import { DtdLoader } from './dtd-loader.ts';
 import { EntityExpander } from './entity-expander.ts';
 import { ErrorReporter } from './error-reporter.ts';
@@ -54,14 +54,12 @@ const RESUME_FAILED = -2;
  *
  * An asynchronous reader may have to wait: for more input, or for a resolver to answer about a DTD
  * or an entity. The core then returns NEED_INPUT and keeps the token in `#resumeToken`, to process
- * it again on the next call.
+ * it again once the answer has come.
  */
 export class EventCore {
   readonly options: ResolvedOptions;
   /** Where the document came from, and its text as given. */
   readonly inputSource: InputSource;
-  /** Whether input arrives over time, so that the reader may wait for it. */
-  readonly isAsync: boolean;
   readonly input: AsyncInput;
   readonly entities: EntityStack;
   readonly errors: ErrorReporter;
@@ -94,18 +92,17 @@ export class EventCore {
   /** RESUME_START, RESUME_FAILED, or a token to process again once a resolver has answered; 0 when reading as usual. */
   #resumeToken = 0;
 
-  /** The core of `reader`; `input` is where an asynchronous reader's chunks arrive, undefined for a synchronous one. */
+  /** The core of `reader`; `input` is what an asynchronous reader waits for. */
   constructor(
     reader: StreamReader,
     options: ResolvedOptions,
     inputSource: InputSource,
     registry: DecoderRegistry,
-    input: AsyncInputSource | undefined
+    input: AsyncInput
   ) {
     this.options = options;
     this.inputSource = inputSource;
-    this.isAsync = input !== undefined;
-    this.input = new AsyncInput(input);
+    this.input = input;
     this.tokenizer = this.createTokenizer(inputSource.text, {});
     this.entities = new EntityStack(this.tokenizer, inputSource.systemId);
     this.errors = new ErrorReporter(options.errorHandler, this.entities);
@@ -113,7 +110,7 @@ export class EventCore {
     this.expander = new EntityExpander(this, registry);
     this.processing = new EventProcessing(reader, this);
     this.#dtd = new DtdLoader(this);
-    if (this.isAsync) {
+    if (input.isAsync) {
       this.event = EventCode.NEED_INPUT;
       this.#resumeToken = RESUME_START;
     }
@@ -221,6 +218,7 @@ export class EventCore {
       this.#resumeToken = 0;
       return EventCode.START_DOCUMENT;
     }
+    if (this.input.isAwaitingAnswer) return this.input.needInput();
     this.#resumeToken = 0;
     const event = this.toEvent(kind);
     if (event !== undefined && this.entities.depth > 0 && event !== EventCode.NEED_INPUT) this.expander.countNode();

@@ -1,4 +1,5 @@
 import type { CatalogProcessor, ResolvedOptions } from '@/config/options';
+import type { AsyncInput } from '@/cursor/core/async-input';
 import type { LocatedText } from '@/dtd/input';
 import { ErrorCode } from '@/errors/codes';
 import type { Location } from '@/errors/xml-error';
@@ -29,14 +30,6 @@ import type { EntityProblem } from './limits.ts';
 
 /** Fails at a location in an external entity. */
 type ExternalFail = (code: ErrorCode, message: string, location: Location) => never;
-
-/** Thrown inside an asynchronous reader when a resolver has yet to answer; the reader waits for it and tries again. */
-export class ResolutionPendingError extends Error {
-  constructor() {
-    super('A resolver has yet to answer');
-    this.name = 'ResolutionPendingError';
-  }
-}
 
 /** What a reference no catalog entry matches gets, by the catalog's `resolution`: nothing, empty content, or an error. */
 export function handleCatalogMiss(
@@ -88,17 +81,17 @@ export class ExternalEntityReader {
   readonly #options: ResolvedOptions;
   readonly #registry: DecoderRegistry;
   /**
-   * For an asynchronous reader, the answers so far by request, so that a retry asks no resolver twice; each
+   * The answers an asynchronous reader has had, by request, so that a retry asks no resolver twice; each
    * gives its source, or throws what the resolver failed with.
    */
-  readonly #answers: Map<string, () => ResolvedSource | undefined> | undefined;
-  /** The resolver's answer an asynchronous reader is waiting for; undefined when it waits for none. */
-  pending: Promise<void> | undefined;
+  readonly #answers = new Map<string, () => ResolvedSource | undefined>();
+  /** What an asynchronous reader waits for its answers with. */
+  readonly #input: AsyncInput;
 
-  constructor(options: ResolvedOptions, registry: DecoderRegistry, async = false) {
+  constructor(options: ResolvedOptions, registry: DecoderRegistry, input: AsyncInput) {
     this.#options = options;
     this.#registry = registry;
-    if (async) this.#answers = new Map();
+    this.#input = input;
   }
 
   /** Opens what the resolver, or else the catalog, supplies for an entity; undefined when neither does. A refused read throws ACCESS_REFUSED. */
@@ -156,7 +149,8 @@ export class ExternalEntityReader {
   /** A resolver's answer, at once or from an earlier promise; an asynchronous reader waits for a promise or a stream. */
   #resolverAnswer(key: string, ask: () => Resolution): ResolvedSource | undefined {
     const answers = this.#answers;
-    if (answers === undefined) {
+    const input = this.#input;
+    if (!input.isAsync) {
       const answer = ask();
       if (answer instanceof Promise) {
         ignoreRejection(answer);
@@ -169,22 +163,24 @@ export class ExternalEntityReader {
     }
     const cachedAnswer = answers.get(key);
     if (cachedAnswer !== undefined) return cachedAnswer();
-    const answer = ask();
+    let answer;
+    try {
+      answer = ask();
+    } catch (error) {
+      answers.set(key, () => {
+        throw error;
+      });
+      throw error;
+    }
     if (!(answer instanceof Promise) && answer?.stream === undefined) {
       // Named apart, as holding on to `answer` would hold every stream read here.
       const source = answer;
       answers.set(key, () => source);
       return source;
     }
-    this.pending = Promise.resolve(answer)
-      .then(withStreamRead)
-      .then((source) => void answers.set(key, () => source))
-      .catch((error: unknown) => {
-        answers.set(key, () => {
-          throw error;
-        });
-      });
-    throw ErrorFactory.create(ResolutionPendingError);
+    const getAnswer = input.awaitAnswer(Promise.resolve(answer).then(withStreamRead));
+    answers.set(key, getAnswer);
+    return getAnswer();
   }
 
   /** Reads a resolved DTD or parameter entity whole: its text declaration checked, line ends normalized, characters checked. */

@@ -7,6 +7,7 @@ describe('@exemplarjs/xml/internal', () => {
       'ADD_FILTER',
       'ANCESTOR_XML_ATTRIBUTES',
       'ATTRIBUTE_DEFAULT',
+      'AsyncInput',
       'BYTE_BITS',
       'BYTE_MASK',
       'BYTE_VALUES',

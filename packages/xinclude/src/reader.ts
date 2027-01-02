@@ -16,7 +16,7 @@ import {
   ADD_FILTER,
   ANCESTOR_XML_ATTRIBUTES,
   ATTRIBUTE_DEFAULT,
-  type AsyncInputSource,
+  type AsyncInput,
   type DecoderRegistry,
   ENCLOSING_BASE,
   type EnclosingBase,
@@ -56,7 +56,7 @@ import {
   type FoundResource,
   type Headers,
   isStreamOnly,
-  Pending,
+  PendingInclusion,
   ResourceError,
   type Resume,
 } from './resources.ts';
@@ -87,8 +87,8 @@ interface InclusionContext {
   readonly settings: Fixups;
   /** The inclusion keys of the documents being included around this one, outermost first. */
   readonly chain: readonly string[];
-  /** Whether the reader, and so the readers of included documents, may wait for promises and streams. */
-  readonly async: boolean;
+  /** What the reader, and so the readers of included documents, wait for when they are asynchronous. */
+  readonly input: AsyncInput;
 }
 
 /** Returned by a step that has nothing for the caller, so the reader steps again. */
@@ -143,8 +143,8 @@ export class XIncludeReader extends SplicingReader {
   readonly #eventQueue: (EntityBoundary | (() => number))[] = [];
   /** Accepts the events for the starts and ends of those entities, and queues those that were deferred. */
   readonly #boundaryFilter = this.#createEntityFilter(createBoundaryListener(this, this.#eventQueue));
-  /** The resolver's answer the reader waits for, if any. */
-  readonly #pending = new Pending();
+  /** The inclusion that needs a resolver's answer before an asynchronous reader can go on, if any. */
+  readonly #pendingInclusion: PendingInclusion;
   /** The unparsed entities and notations the document declares, and those included content has brought in. */
   readonly #declarations = new Declarations(this, (declaration) => this.#declaredDifferently(declaration));
   /** For a reference into its own document: what the pointer selects from the source, before its inclusions. */
@@ -163,11 +163,10 @@ export class XIncludeReader extends SplicingReader {
     inputSource: InputSource,
     options: ResolvedOptions,
     registry: DecoderRegistry,
-    input: AsyncInputSource | undefined,
     context: InclusionContext,
     pointer: readonly PointerScheme[] = []
   ) {
-    super(inputSource, options, registry, input);
+    super(inputSource, options, registry, context.input);
     if (!options.namespaceAware)
       throw ErrorFactory.create(InvalidArgumentError, 'XInclude needs a namespace-aware reader');
     this.#source = source;
@@ -176,6 +175,7 @@ export class XIncludeReader extends SplicingReader {
     this.#documentURI = inputSource.systemId ?? inputSource.baseURI ?? '';
     this.#baseURI = new BaseURI(inputSource.baseURI, inputSource.systemId ?? '');
     this.#context = context;
+    this.#pendingInclusion = new PendingInclusion(context.input);
     this.#scopes = new ScopeStack(this.#baseURI);
     if (pointer.length > 0) this.#selection = new Selection(pointer);
   }
@@ -228,7 +228,7 @@ export class XIncludeReader extends SplicingReader {
   #readStep(): number {
     this.clearChanges();
     if (this.#eventQueue.length > 0) return this.#takeQueued();
-    if (this.#pending.waiting) return this.#resumeInclusion();
+    if (this.#pendingInclusion.isSuspended) return this.#resumeInclusion();
     const inclusion = this.#inclusion;
     if (inclusion !== undefined) return inclusion.done ? this.#endInclusion(inclusion) : this.#includedEvent(inclusion);
     if (this.#selectionEnded) return END_DOCUMENT;
@@ -253,15 +253,6 @@ export class XIncludeReader extends SplicingReader {
   #enqueueStep(step: () => number): number {
     this.#eventQueue.push(step);
     return this.#takeQueued();
-  }
-
-  /** Waits for a resolver's answer, or for an included document to read on. */
-  override async fill(): Promise<void> {
-    const answer = this.#pending.fill();
-    if (answer !== undefined) return answer;
-    const inclusion = this.#inclusion;
-    if (inclusion !== undefined && !inclusion.done) return inclusion.reader.fill();
-    return super.fill();
   }
 
   /** An own event before a source selection: passed over, while the pointer looks for its element. */
@@ -451,7 +442,7 @@ export class XIncludeReader extends SplicingReader {
 
   /** Goes on with an inclusion that waited for a resolver's answer. */
   #resumeInclusion(): number {
-    return this.#tryInclusionStep(() => this.#pending.resume());
+    return this.#tryInclusionStep(() => this.#pendingInclusion.resume());
   }
 
   /** Runs a step of an inclusion; a resource error leaves the xi:include to its fallback. */
@@ -510,9 +501,7 @@ export class XIncludeReader extends SplicingReader {
   #includedReader(source: SourceObject, key: string, pointer: readonly PointerScheme[]): XIncludeReader {
     const inputSource = openSource(source, this.#registry);
     const context = { ...this.#context, chain: [...this.#context.chain, key] };
-    // An asynchronous reader reads included documents with asynchronous readers, which wait for resolvers too.
-    const input = this.#context.async ? { inputSource, queue: undefined, pump: undefined } : undefined;
-    return new XIncludeReader(source, inputSource, this.#options, this.#registry, input, context, pointer);
+    return new XIncludeReader(source, inputSource, this.#options, this.#registry, context, pointer);
   }
 
   /** Gets a resource, the current document for an empty href, and goes on with it at once or once a resolver answers. */
@@ -522,7 +511,7 @@ export class XIncludeReader extends SplicingReader {
       : findResource(this.#options, href, base, headers);
     const isPromise = found instanceof Promise;
     if (!isPromise && !isStreamOnly(found)) return resume(found, found.systemId ?? uri);
-    if (!this.#context.async) {
+    if (!this.#context.input.isAsync) {
       if (isPromise) ignoreRejection(found);
       const how = isPromise ? 'with a promise' : 'with a stream';
       throw ErrorFactory.create(
@@ -530,7 +519,7 @@ export class XIncludeReader extends SplicingReader {
         `The resolver for ${uri} answers ${how}, which needs an asynchronous reader`
       );
     }
-    return this.#pending.wait(uri, found, resume);
+    return this.#pendingInclusion.suspend(uri, found, resume);
   }
 
   /** The current document again, for an xi:include whose href is empty: from its source, or from a resolver. */

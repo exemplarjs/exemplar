@@ -12,8 +12,8 @@ export function xincludeProcessor(options: XIncludeOptions = {}): XIncludeProces
   return {
     createReader(source, inputSource, options, registry, input) {
       const uri = inputSource.systemId ?? inputSource.baseURI ?? '';
-      const context = { settings: resolved, chain: [inclusionKey(uri, undefined)], async: input !== undefined };
-      return new XIncludeReader(source, inputSource, options, registry, input, context);
+      const context = { settings: resolved, chain: [inclusionKey(uri, undefined)], input };
+      return new XIncludeReader(source, inputSource, options, registry, context);
     },
   };
 }
