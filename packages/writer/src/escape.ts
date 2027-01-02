@@ -1,6 +1,7 @@
 import { ErrorCode } from '@exemplarjs/xml';
 import {
   Char,
+  codePointAt,
   codePointLabel,
   ErrorFactory,
   isChar,
@@ -158,7 +159,7 @@ export function mapCharacters(
   if (other === undefined && (characterMap === undefined || characterMap.size === 0)) return text;
   let written = '';
   for (let i = 0; i < text.length; i++) {
-    const code = text.codePointAt(i) as number;
+    const code = codePointAt(text, i);
     const char = code >= SUPPLEMENTARY_FIRST ? text.slice(i, i + SURROGATE_PAIR_LENGTH) : (text[i] as string);
     const mapped = characterMap?.get(char);
     if (mapped === undefined) written += other === undefined ? char : other(char, code, text, i);
@@ -193,14 +194,14 @@ function normalizeAndMap(
 export function encodingProblem(text: string, unencodable: RegExp | undefined, context: string): string | undefined {
   const found = unencodable?.exec(text);
   if (!found) return undefined;
-  return `${codePointLabel(text.codePointAt(found.index) as number)} cannot be written in ${context} in this encoding`;
+  return `${codePointLabel(codePointAt(text, found.index))} cannot be written in ${context} in this encoding`;
 }
 
 /** What is wrong with text written where no reference can stand, if it holds a character the XML version does not allow there. */
 export function characterProblem(text: string, version11: boolean, context: string): string | undefined {
   if (!(version11 ? SPECIAL_XML_11 : NOT_CHAR_XML_10).test(text)) return undefined;
   for (let i = 0; i < text.length; i++) {
-    const code = text.codePointAt(i) as number;
+    const code = codePointAt(text, i);
     if (code >= SUPPLEMENTARY_FIRST) i++;
     if (!allowedLiterally(code, version11)) return `${codePointLabel(code)} is not allowed in ${context}`;
   }

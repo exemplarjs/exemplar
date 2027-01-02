@@ -80,6 +80,7 @@ export {
   Unicode,
   byCodePoint,
   byCodeUnit,
+  codePointAt,
   codePointLabel,
   containsNonChar,
   isAsciiDigit,

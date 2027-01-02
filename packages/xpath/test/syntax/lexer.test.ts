@@ -140,6 +140,16 @@ describe('tokenize', () => {
     expect(errorOf('\u{F0000}').message).toBe('XPST0003: Unexpected character "\u{F0000}" at line 1, column 1');
   });
 
+  it('rejects a lone surrogate at the end of a slice, in optimized code too', () => {
+    for (const start of ['aé-long-enough-name', 'a-long-enough-name ']) {
+      const slice = `${start}\u{10000}`.slice(0, -1);
+      const messages = Array.from({ length: 5000 }, () => errorOf(slice).message);
+      expect([...new Set(messages)]).toEqual([
+        `XPST0003: Unexpected character "\uD800" at line 1, column ${slice.length}`,
+      ]);
+    }
+  });
+
   it('records where each token starts and ends', () => {
     expect(tokenize('ab + "c"').map((token) => [token.start, token.end])).toEqual([
       [0, 2],

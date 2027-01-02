@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { XdmAtomicValue } from '@exemplarjs/xdm';
+import { XPathCompiler } from '@/index';
 import { errorCode, evaluate, LIBRARY, strings } from '../../helpers/evaluate.ts';
 
 const COLLATION = '"http://www.w3.org/2005/xpath-functions/collation/codepoint"';
@@ -105,6 +107,13 @@ describe('string functions', () => {
     const text = `codepoints-to-string((${codePoints.join(', ')}))`;
     expect(strings(text)).toEqual([String.fromCodePoint(...codePoints)]);
     expect(strings(`string-to-codepoints(${text})`)).toEqual(codePoints.map(String));
+  });
+
+  it('give the code point of a lone surrogate at the end of a slice, in optimized code too', () => {
+    const expression = new XPathCompiler().compile('string-to-codepoints(.)[last()]');
+    const slice = XdmAtomicValue.string('a long enough text\u{1F600}'.slice(0, -1));
+    const codePoints = Array.from({ length: 5000 }, () => expression.evaluateString(slice));
+    expect([...new Set(codePoints)]).toEqual([String(0xd8_3d)]);
   });
 
   it('reject a code point that is not an XML character wherever it is in a long list', () => {

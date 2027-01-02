@@ -27,6 +27,18 @@ export function isHighSurrogate(unit: number): boolean {
   return unit >= Unicode.HIGH_SURROGATE_FIRST && unit <= Unicode.HIGH_SURROGATE_LAST;
 }
 
+/**
+ * The code point at an index within text, as `text.codePointAt(index)` should give it: compiled by V8, that reads
+ * past the end of a slice cut in the middle of a surrogate pair, and gives the whole character.
+ */
+export function codePointAt(text: string, index: number): number {
+  // eslint-disable-next-line prefer-code-point -- a high surrogate is checked below
+  const unit = text.charCodeAt(index);
+  const isLastUnit = index === text.length - 1;
+  // eslint-disable-next-line no-restricted-properties -- the whole pair is within the text
+  return isHighSurrogate(unit) && !isLastUnit ? (text.codePointAt(index) as number) : unit;
+}
+
 /** The high surrogate UTF-16 writes first for a code point beyond the BMP: the upper bits of its offset past the BMP. */
 export function highSurrogateOf(codePoint: number): number {
   return Unicode.HIGH_SURROGATE_FIRST + ((codePoint - Unicode.SUPPLEMENTARY_FIRST) >> SURROGATE_BITS);
@@ -52,8 +64,8 @@ export function byCodePoint(first: string, second: string): number {
   if (first === second) return 0;
   const length = Math.min(first.length, second.length);
   for (let i = 0; i < length; i++) {
-    const left = first.codePointAt(i) as number;
-    const right = second.codePointAt(i) as number;
+    const left = codePointAt(first, i);
+    const right = codePointAt(second, i);
     if (left !== right) return left < right ? -1 : 1;
     // A character beyond U+FFFF takes two units, and both strings have it: skip its second unit.
     if (left >= Unicode.SUPPLEMENTARY_FIRST) i += SURROGATE_PAIR_LENGTH - 1;

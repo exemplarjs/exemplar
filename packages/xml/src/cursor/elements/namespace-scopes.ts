@@ -2,6 +2,7 @@ import { fail, isIndex, outOfRange } from '@/cursor/internal';
 import { ErrorCode } from '@/errors/codes';
 import { matchesAt } from '@/tokenizer/scanner';
 import type { Tokenizer } from '@/tokenizer/tokenizer';
+import { codePointAt } from '@/util/chars';
 import { isNameStartChar } from '@/util/names/names';
 import { reservedBindingProblem, UNDECLARING_PROBLEM, XML_NAMESPACE } from '@/util/names/namespaces';
 
@@ -16,7 +17,7 @@ const FIRST_DECLARED = 2;
  */
 export function checkQName(tokenizer: Tokenizer, start: number, end: number, colon: number, colonCount: number): void {
   const buffer = tokenizer.buffer;
-  const startsLocalName = isNameStartChar(buffer.codePointAt(colon + 1) as number);
+  const startsLocalName = isNameStartChar(codePointAt(buffer, colon + 1));
   if (colonCount > 1 || colon === start || colon === end - 1 || !startsLocalName)
     fail(tokenizer, ErrorCode.NS_QNAME, `${buffer.slice(start, end)} is not a qualified name`, start);
 }

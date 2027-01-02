@@ -111,6 +111,12 @@ describe('scanning names (§2.3 [5])', () => {
     expect(scan('\uD800')[0]).toBe(0);
     expect(scan('a\uD800')[0]).toBe(1);
   });
+
+  it('ends a name before a lone surrogate at the end of a slice, in optimized code too', () => {
+    const slice = 'a-long-enough-name\u{10000}'.slice(0, -1);
+    const ends = Array.from({ length: 20_000 }, () => [scan(slice)[0], scan(slice, false)[0]].join(' '));
+    expect([...new Set(ends)]).toEqual([`${slice.length - 1} ${MORE}`]);
+  });
 });
 
 describe('names in documents (§2.3, fifth edition)', () => {

@@ -418,6 +418,15 @@
       "plugins": ["import"],
       "rules": {
         "import/no-nodejs-modules": "error",
+        // These names hold one character, which the native method reads right.
+        "no-restricted-properties": [
+          "error",
+          {
+            "property": "codePointAt",
+            "allowObjects": ["char", "character", "digit", "letter", "symbol"],
+            "message": "Use codePointAt(text, index) from packages/xml/src/util/chars.ts: V8's own reads past the end of a slice."
+          }
+        ],
         "no-restricted-globals": [
           "error",
           {

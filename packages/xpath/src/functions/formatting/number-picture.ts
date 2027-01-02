@@ -1,3 +1,4 @@
+import { codePointAt } from '@exemplarjs/xml/internal';
 import type { DecimalFormatProperties } from '@/api/decimal-formats';
 import { dynamicError, XPathErrorCode } from '@/api/xpath-exception';
 import { characters } from '@/functions/core/values';
@@ -49,7 +50,7 @@ const PICTURE_CHARACTERS = [
 
 /** What is wrong with a decimal format: a zero digit that is no digit of value zero, or picture characters, the ten digits among them, that are not all different. */
 export function findDecimalFormatFault(format: DecimalFormat): 'zero digit' | 'same characters' | undefined {
-  const zero = format.zeroDigit.codePointAt(0) as number;
+  const zero = codePointAt(format.zeroDigit, 0);
   if (!isDecimalDigit(format.zeroDigit) || familyZero(format.zeroDigit) !== zero) return 'zero digit';
   const digits = Array.from({ length: DIGITS_PER_FAMILY }, (_, value) => String.fromCodePoint(zero + value));
   const used = [...PICTURE_CHARACTERS.map((property) => format[property]), ...digits];
@@ -98,7 +99,7 @@ function invalidNumberPicture(subPicture: string, reason: string): never {
 
 /** A character of a sub-picture as the default format writes what it means: `0`, `#`, `.`, `,` or `e`; `x` for any other. */
 function signOf(character: string, format: DecimalFormat): string {
-  const offset = (character.codePointAt(0) as number) - (format.zeroDigit.codePointAt(0) as number);
+  const offset = (character.codePointAt(0) as number) - codePointAt(format.zeroDigit, 0);
   if (offset >= 0 && offset < DIGITS_PER_FAMILY) return '0';
   if (character === format.digit) return '#';
   if (character === format.decimalSeparator) return '.';
@@ -154,7 +155,7 @@ function patternsOf(
   }
   if (hasExponent && minimumInteger === 0 && integerPart.includes('#')) minimumInteger = 1;
   if (minimumInteger === 0 && minimumFraction === 0) minimumFraction = 1;
-  const zero = format.zeroDigit.codePointAt(0) as number;
+  const zero = codePointAt(format.zeroDigit, 0);
   const integerSeparators = separatorsOf(Array.from(integerPart).toReversed(), format.groupingSeparator);
   const fractionSeparators = separatorsOf(Array.from(fractionPart), format.groupingSeparator);
   return {

@@ -240,6 +240,36 @@ describe('encodingProblem', () => {
   });
 });
 
+describe('a slice that ends in a lone surrogate', () => {
+  const whole = 'a long enough text\u{1F600}';
+  const slice = whole.slice(0, -1);
+
+  /** What writing a string gave: the text written, or the error's message. */
+  function outcome(write: (value: string) => unknown, value: string): unknown {
+    try {
+      return write(value);
+    } catch (error) {
+      return (error as Error).message;
+    }
+  }
+
+  it.each<[string, (value: string) => unknown, string]>([
+    ['text', escaper(options()).text, 'is not allowed in XML'],
+    ['a comment', (value) => checkLiteral(value, options(), 'a comment'), 'is not allowed in a comment'],
+    [
+      'a comment in ISO-8859-1',
+      (value) => checkLiteral(value, options({ unencodable: LATIN1 }), 'a comment'),
+      'cannot be written in a comment in this encoding',
+    ],
+  ])('is refused in %s, in optimized code too', (_, write, problem) => {
+    const outcomes = Array.from({ length: 5000 }, () => {
+      outcome(write, whole);
+      return outcome(write, slice);
+    });
+    expect([...new Set(outcomes)]).toEqual([`U+D83D ${problem}`]);
+  });
+});
+
 describe('CDATA sections', () => {
   it('splits a section around ]]>', () => {
     expect(cdataSections('a]]>b')).toBe('<![CDATA[a]]]]><![CDATA[>b]]>');
