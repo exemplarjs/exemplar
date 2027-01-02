@@ -9,6 +9,7 @@ import {
   isIndex,
   type LineSegment,
   outOfRange,
+  READ_EVENT,
   StreamReader as Cursor,
   WITH_SYSTEM_ID,
 } from '@exemplarjs/xml/internal';
@@ -29,6 +30,7 @@ const ownPosition = ownMember(EVENT_POSITION);
 const ownOffset = ownMember(EVENT_OFFSET);
 const ownSerial = ownMember(ELEMENT_SERIAL);
 const ownExternalEntity = ownMember(EXTERNAL_ENTITY);
+const readOwnEvent = ownMember(READ_EVENT);
 
 /** An entity's start or end, given as an event. */
 export interface EntityBoundary {
@@ -88,6 +90,11 @@ export abstract class SplicingReader extends Cursor {
   protected setBoundary(boundary: EntityBoundary): void {
     this[BOUNDARY] = boundary;
     this[INSERTED_TEXT] = '';
+  }
+
+  /** Moves this cursor to its own next event, leaving what a callback threw at it deferred. */
+  protected readOwnEvent(): EventType {
+    return readOwnEvent.call(this);
   }
 
   /** The local name of this cursor's own current element, whatever is given in its place. */

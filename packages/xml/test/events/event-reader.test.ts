@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { stalledStreamOf, utf8, withTimeout } from '@exemplarjs/test-support';
+import { errorOf, stalledStreamOf, utf8, withTimeout } from '@exemplarjs/test-support';
+import type { Validator } from '@/cursor/validation';
 import { CONSUME_BATCH } from '@/events/event-reader';
 import { StreamReaderDelegate } from '@/filters/index';
-import { type AsyncEventReader, EventType, type XMLError, type XMLEvent, XMLInputFactory } from '@/index';
+import { type AsyncEventReader, ErrorCode, EventType, XMLError, type XMLEvent, XMLInputFactory } from '@/index';
 
 const factory = new XMLInputFactory();
 
@@ -312,6 +313,74 @@ describe('the event reader as an iterator (StAX XMLEventReader)', () => {
     // @ts-expect-error -- an event reader takes a synchronous cursor, but reads an asynchronous one whose input is all there
     const reader = factory.createEventReader(factory.createAsyncStreamReader(new TextEncoder().encode('<a/>')));
     expect([...reader].map((e) => summary(e))).toEqual(['start ', '<a>', '</a>', 'end']);
+  });
+});
+
+/** A validator that reports an error at the end tag `</b>` and at the end of the document. */
+const endReporter: Validator = {
+  create: (context) => {
+    const noop = () => undefined;
+    const report = () => context.error(ErrorCode.VC_ELEMENT_VALID, 'refused');
+    const reportEndTag = () => (context.reader.name() === 'b' ? report() : undefined);
+    return {
+      dtd: noop,
+      startElement: noop,
+      endElement: reportEndTag,
+      text: () => false,
+      markup: noop,
+      entity: noop,
+      endDocument: report,
+    };
+  },
+};
+
+describe('reading on after an error handler throws', () => {
+  it('names the end tags right, and is done after END_DOCUMENT', () => {
+    const errorHandler = {
+      error: (error: XMLError) => {
+        throw error;
+      },
+    };
+    const reader = new XMLInputFactory({ validator: endReporter, errorHandler }).createEventReader(
+      '<r><a><b/></a><c/></r>'
+    );
+    const seen: string[] = [];
+    // Bounded, so that a reader that is never done fails the test.
+    for (let done = false; !done && seen.length < 20;) {
+      try {
+        const result = reader.next();
+        done = result.done === true;
+        seen.push(result.done === true ? 'done' : summary(result.value));
+      } catch (error) {
+        seen.push((error as XMLError).description);
+      }
+    }
+    const expected = ['start ', '<r>', '<a>', '<b>', 'refused', '</a>', '<c>', '</c>', '</r>', 'refused', 'done'];
+    expect(seen).toEqual(expected);
+  });
+
+  it('fails a stream with what was thrown at the end of the document, behind the events before it', async () => {
+    const error = () => {
+      throw new Error('refused');
+    };
+    const events = new XMLInputFactory({ validator: endReporter, errorHandler: { error } }).createEventStream('<r/>');
+    const seen: string[] = [];
+    const read = async () => {
+      for await (const event of events) seen.push(summary(event));
+    };
+    await expect(read()).rejects.toThrow('refused');
+    expect(seen).toEqual(['start ', '<r>', '</r>']);
+  });
+});
+
+describe('after an error that ends the document (§1.2)', () => {
+  it('throws it again, even one at END_DOCUMENT', () => {
+    const reader = new XMLInputFactory({ validator: endReporter }).createEventReader('<r/>');
+    const read = () => [...reader];
+    const error = errorOf(XMLError, read);
+    expect(error.code).toBe('VC_ELEMENT_VALID');
+    expect(errorOf(XMLError, () => reader.next())).toBe(error);
+    expect(errorOf(XMLError, () => reader.peek())).toBe(error);
   });
 });
 
@@ -868,6 +937,24 @@ describe('the async event reader, further', () => {
       expect(seen).toEqual(['start ', '<r>', '<a>', '</a>', '</b>', '<c>', '</c>', '</r>', 'end']);
     }
   );
+
+  it('ends a batch at an error thrown from an error handler, and names the end tags after it right', async () => {
+    let refused = false;
+    const warning = () => {
+      if (refused) return;
+      refused = true;
+      throw new Error('refused');
+    };
+    const xml = '<r><p:a xmlns:p="urn:p"><b xml:id="1"><c/></b></p:a><d/></r>';
+    const reader = new XMLInputFactory({ errorHandler: { warning } }).createAsyncEventReader(xml);
+    const seen: string[] = [];
+    const read = async () => {
+      for await (const batch of reader.batches()) seen.push(...batch.map((event) => summary(event)));
+    };
+    await expect(read()).rejects.toThrow('refused');
+    await read();
+    expect(seen).toEqual(['start ', '<r>', '<p:a>', '<c>', '</c>', '</b>', '</p:a>', '<d>', '</d>', '</r>', 'end']);
+  });
 
   it('throws an error held back behind a batch from the next read, whichever way it reads', async () => {
     const reader = factory.createAsyncEventReader('<r><a/><b/><c/></r>');

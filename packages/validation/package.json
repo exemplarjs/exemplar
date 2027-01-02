@@ -45,6 +45,8 @@
     "@exemplarjs/build-config": "workspace:*",
     "@exemplarjs/sax": "workspace:*",
     "@exemplarjs/test-support": "workspace:*",
-    "@exemplarjs/xml": "workspace:*"
+    "@exemplarjs/xinclude": "workspace:*",
+    "@exemplarjs/xml": "workspace:*",
+    "@fast-check/vitest": "catalog:"
   }
 }

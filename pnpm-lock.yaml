@@ -386,9 +386,15 @@ importers:
       '@exemplarjs/test-support':
         specifier: workspace:*
         version: link:../../support/test-support
+      '@exemplarjs/xinclude':
+        specifier: workspace:*
+        version: link:../xinclude
       '@exemplarjs/xml':
         specifier: workspace:*
         version: link:../xml
+      '@fast-check/vitest':
+        specifier: 'catalog:'
+        version: 0.6.2(vitest@5.1.2)
 
   packages/writer:
     devDependencies:

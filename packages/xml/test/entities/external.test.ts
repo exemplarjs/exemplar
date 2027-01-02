@@ -4,9 +4,10 @@ import { utf16, utf32 } from '@exemplarjs/test-support';
 import { type CatalogProcessor, type InputOptions, resolveOptions } from '@/config/options';
 import { AsyncInput, ResolutionPendingError } from '@/cursor/core/async-input';
 import { ExternalEntityReader, lineLocator, handleCatalogMiss } from '@/entities/external';
-import { InvalidArgumentError } from '@/index';
+import { InvalidArgumentError, XMLInputFactory } from '@/index';
 import { DecoderRegistry } from '@/input/encodings/decoder-registry';
 import { type InputSource, openAsyncSource, PENDING, UnsupportedEncodingError } from '@/input/source';
+import { ERROR_REPORTER, type StreamReader } from '@/internal';
 import { accessRefusedError, type ResolvedSource, type ResolveRequest } from '@/resolvers/resolver';
 
 /** Throws the refusal a resolver that keeps to the access list throws. */
@@ -20,9 +21,12 @@ const BASE = 'http://example.org/doc.xml';
 /** The input of an asynchronous reader to feed. */
 const asyncInput = () => new AsyncInput(openAsyncSource(undefined, new DecoderRegistry()));
 
+/** What defers the errors of a resolver's own. */
+const errors = (new XMLInputFactory().createStreamReader('<r/>') as StreamReader)[ERROR_REPORTER];
+
 /** An external reader with the given options: an asynchronous one waits for its answers with `input`. */
 function readerOf(options: InputOptions, input = new AsyncInput()): ExternalEntityReader {
-  return new ExternalEntityReader(resolveOptions(options), new DecoderRegistry(), input);
+  return new ExternalEntityReader(resolveOptions(options), new DecoderRegistry(), errors, input);
 }
 
 /** A catalog mapping system ids through a table, reading mapped URIs from another. */
@@ -169,9 +173,17 @@ describe('ExternalEntityReader.resolve', () => {
 
   it('refuses a promise in a synchronous reader', () => {
     const { resolver } = recording(() => Promise.resolve({ text: 'x' }));
-    expect(() => readerOf({ entityResolver: resolver }).resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(
-      TypeError
-    );
+    expect(readerOf({ entityResolver: resolver }).resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toBeUndefined();
+    expect(errors.toCallerError(undefined)).toBeInstanceOf(TypeError);
+  });
+
+  it('defers an error of a resolver’s own and reads nothing', () => {
+    const failure = new RangeError('refused');
+    const { resolver } = recording(() => {
+      throw failure;
+    });
+    expect(readerOf({ entityResolver: resolver }).resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toBeUndefined();
+    expect(errors.toCallerError(undefined)).toBe(failure);
   });
 });
 
@@ -235,14 +247,15 @@ describe('ExternalEntityReader.resolve in an asynchronous reader', () => {
     expect(contentOf(inputSource)).toEqual({ text: '<b></b>', systemId: 'urn:s' });
   });
 
-  it('throws what a rejected promise failed with when asked again', async () => {
+  it('defers what a rejected promise failed with when asked again', async () => {
     const failure = new RangeError('refused');
     const { resolver } = recording(() => Promise.reject(failure));
     const input = asyncInput();
     const reader = readerOf({ entityResolver: resolver }, input);
     expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(ResolutionPendingError);
     await input.fill();
-    expect(() => reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toThrow(failure);
+    expect(reader.resolve({ name: 'e', systemId: 'urn:e' }, 'all')).toBeUndefined();
+    expect(errors.toCallerError(undefined)).toBe(failure);
   });
 
   it('throws what a resolver threw when asked again, without asking the resolver twice', () => {
@@ -408,7 +421,8 @@ describe('ExternalEntityReader.open and readText', () => {
       yield encoder.encode('x');
     }
 
-    expect(() => open({ stream: chunks() }, 'urn:e')).toThrow(TypeError);
+    expect(open({ stream: chunks() }, 'urn:e')).toBeUndefined();
+    expect(errors.toCallerError(undefined)).toBeInstanceOf(TypeError);
   });
 
   it('passes on an encoding no decoder supports', () => {

@@ -21,7 +21,9 @@ import {
   ENCLOSING_BASE,
   type EnclosingBase,
   type EntityListener,
+  ERROR_REPORTER,
   ErrorFactory,
+  type ErrorState,
   EXTERNAL_ENTITY,
   type ExternalEntity,
   HAS_FILTERS,
@@ -33,6 +35,7 @@ import {
   SET_ENTITY_LISTENER,
   type InputSource,
   openSource,
+  READ_EVENT,
   type ResolvedOptions,
   escapeAndResolveTargetURI,
 } from '@exemplarjs/xml/internal';
@@ -89,6 +92,8 @@ interface InclusionContext {
   readonly chain: readonly string[];
   /** What the reader, and so the readers of included documents, wait for when they are asynchronous. */
   readonly input: AsyncInput;
+  /** The error state of the reader that includes this one's document, which they share; undefined for the outermost. */
+  readonly errorState?: ErrorState;
 }
 
 /** Returned by a step that has nothing for the caller, so the reader steps again. */
@@ -153,8 +158,6 @@ export class XIncludeReader extends SplicingReader {
   #origin: Scope | undefined;
   /** Whether the selected element has ended, which ends what this reader gives. */
   #selectionEnded = false;
-  /** The error that ended the document, thrown again by every later call; read as the cursor is made, before any `#` field. @internal */
-  _endedBy: XMLError | undefined;
   /** What is in scope at each of the document's own open elements. */
   readonly #scopes: ScopeStack;
 
@@ -166,7 +169,7 @@ export class XIncludeReader extends SplicingReader {
     context: InclusionContext,
     pointer: readonly PointerScheme[] = []
   ) {
-    super(inputSource, options, registry, context.input);
+    super(inputSource, options, registry, context.input, context.errorState);
     if (!options.namespaceAware)
       throw ErrorFactory.create(InvalidArgumentError, 'XInclude needs a namespace-aware reader');
     this.#source = source;
@@ -199,29 +202,33 @@ export class XIncludeReader extends SplicingReader {
   // Reading
 
   override next(): EventType {
-    if (this._endedBy !== undefined) throw this._endedBy;
+    const errors = this[ERROR_REPORTER];
+    if (errors.errorState.endedBy !== undefined) throw errors.errorState.endedBy;
     try {
-      for (;;) {
-        const event = this.#readStep();
-        if (event === SKIP) continue;
-        this.setEvent(event as EventType);
-        if (event === NEED_INPUT || event === END_DOCUMENT || this.#filtersAccept()) return event as EventType;
-      }
+      const event = this[READ_EVENT]();
+      errors.throwCallbackError();
+      return event;
     } catch (error) {
-      // An XMLError thrown here ends the document (§1.2); anything else, such as misuse, does not.
-      if (error instanceof XMLError) this._endedBy = error;
-      throw error;
+      throw errors.toCallerError(error);
     }
   }
 
-  /** Whether there are more events; none after an error that ended the document. */
-  override hasNext(): boolean {
-    return this._endedBy === undefined && this.eventType() !== END_DOCUMENT;
+  /** Moves to the next event, leaving what a callback threw at it deferred. @internal */
+  override [READ_EVENT](): EventType {
+    const errors = this[ERROR_REPORTER];
+    for (;;) {
+      const event = this.#readStep();
+      if (event !== SKIP) {
+        this.setEvent(event as EventType);
+        if (event === NEED_INPUT || event === END_DOCUMENT || this.#filtersAccept()) return event as EventType;
+      }
+      errors.throwCallbackError();
+    }
   }
 
   /** Whether every filter accepts the current event. */
   #filtersAccept(): boolean {
-    return this.#filters === undefined || this.#filters.every((filter) => filter(this));
+    return this.#filters === undefined || this[ERROR_REPORTER].filtersAccept(this.#filters, this);
   }
 
   /** The next event from a resolver's answer, an included document or the document's own; SKIP when there is none. */
@@ -232,7 +239,7 @@ export class XIncludeReader extends SplicingReader {
     const inclusion = this.#inclusion;
     if (inclusion !== undefined) return inclusion.done ? this.#endInclusion(inclusion) : this.#includedEvent(inclusion);
     if (this.#selectionEnded) return END_DOCUMENT;
-    const event = super.next();
+    const event = this.readOwnEvent();
     // Accessors answer for the event read while it is looked at.
     this.setEvent(event);
     if (event === NEED_INPUT) return event;
@@ -247,6 +254,12 @@ export class XIncludeReader extends SplicingReader {
     if (typeof queued === 'function') return queued();
     this.setBoundary(queued);
     return queued.type;
+  }
+
+  /** Queues a step of an inclusion that gets a resource, run once the current event is complete. */
+  #enqueueInclusionStep(step: () => number): number {
+    this.#eventQueue.push(() => this.#tryInclusionStep(step));
+    return SKIP;
   }
 
   /** Queues the step that reports a selected start tag, after the starts of the entities around it. */
@@ -400,7 +413,7 @@ export class XIncludeReader extends SplicingReader {
     const depth = this.#scopes.depth;
     this.#openIncludes.push(newOpenInclude(depth, parent));
     const base = this.#scopes.scopeAt(depth).sourceBase.uri;
-    return this.#tryInclusionStep(() =>
+    return this.#enqueueInclusionStep(() =>
       include.parse === 'text' ? this.#acquireText(include, base, parent) : this.#acquireXml(include, base, parent)
     );
   }
@@ -500,7 +513,8 @@ export class XIncludeReader extends SplicingReader {
   /** A reader for an included document, which carries on the chain of inclusions. */
   #includedReader(source: SourceObject, key: string, pointer: readonly PointerScheme[]): XIncludeReader {
     const inputSource = openSource(source, this.#registry);
-    const context = { ...this.#context, chain: [...this.#context.chain, key] };
+    const { errorState } = this[ERROR_REPORTER];
+    const context = { ...this.#context, chain: [...this.#context.chain, key], errorState };
     return new XIncludeReader(source, inputSource, this.#options, this.#registry, context, pointer);
   }
 
@@ -545,7 +559,7 @@ export class XIncludeReader extends SplicingReader {
   #includedEvent(inclusion: Inclusion): number {
     const reader = inclusion.reader;
     this.setView(reader);
-    const event = reader.next();
+    const event = reader[READ_EVENT]();
     this.setEvent(event);
     switch (event) {
       case START_ELEMENT: {
@@ -612,6 +626,9 @@ export class XIncludeReader extends SplicingReader {
 
   /** The included document has ended: done, or a pointer found nothing, or found only what a later part identifies. */
   #includedDocumentEnd(inclusion: Inclusion): number {
+    // Accessors answer for this document again, which goes on.
+    this.setView(undefined);
+    this.clearChanges();
     const outcome = inclusion.end();
     if (outcome === 'selected') return SKIP;
     if (outcome === undefined) {
@@ -626,7 +643,7 @@ export class XIncludeReader extends SplicingReader {
     inclusion.close();
     const scheme: PointerScheme = { kind: 'element', id: undefined, steps };
     const { uri, parent, key, isIntraDocument } = inclusion;
-    return this.#tryInclusionStep(() =>
+    return this.#enqueueInclusionStep(() =>
       this.#acquire(isIntraDocument, uri, uri, {}, (source) => {
         this.#inclusion = this.#openInclusion(source, uri, [scheme], parent, key, isIntraDocument);
         return SKIP;
@@ -646,9 +663,7 @@ export class XIncludeReader extends SplicingReader {
 
   /** Throws a fatal XInclude error at the current event, telling the error handler first. */
   #fatal(code: ErrorCode, message: string): never {
-    const error = ErrorFactory.create(XMLError, code, message, this.location());
-    this.#options.errorHandler.fatalError?.(error);
-    throw error;
+    throw this[ERROR_REPORTER].endReading(ErrorFactory.create(XMLError, code, message, this.location()));
   }
 
   // Hooks for the factory, filters, entity listeners and the DOM
@@ -669,7 +684,7 @@ export class XIncludeReader extends SplicingReader {
 
   /** The listener hears of the document's own entities, and of those of a document being included. */
   override [SET_ENTITY_LISTENER](listener: EntityListener | undefined): void {
-    this.#entityFilter = listener && this.#createEntityFilter(listener);
+    this.#entityFilter = listener && this.#createEntityFilter(this[ERROR_REPORTER].withErrorsDeferred(listener));
     super[SET_ENTITY_LISTENER](this.#entityFilter);
     this.#inclusion?.setEntityListener(this.#entityFilter?.listener);
   }

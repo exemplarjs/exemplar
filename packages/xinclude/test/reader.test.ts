@@ -1,9 +1,10 @@
 import { factory, failure, type Files, included, MAIN, read, XI } from '@test/helpers/xinclude';
 import { describe, expect, it } from 'vitest';
 import { SAXParser } from '@exemplarjs/sax';
-import { errorOf } from '@exemplarjs/test-support';
+import { errorOf, utf8 } from '@exemplarjs/test-support';
 import {
   type AsyncStreamReader,
+  ErrorCode,
   EventType,
   type InputOptions,
   InvalidArgumentError,
@@ -12,7 +13,13 @@ import {
   XMLInputFactory,
 } from '@exemplarjs/xml';
 import { createFilteredReader } from '@exemplarjs/xml/filters';
-import { SET_ENTITY_LISTENER, type StreamReader as Cursor, WITH_SYSTEM_ID } from '@exemplarjs/xml/internal';
+import {
+  type EntityListener,
+  SET_ENTITY_LISTENER,
+  type StreamReader as Cursor,
+  type Validator,
+  WITH_SYSTEM_ID,
+} from '@exemplarjs/xml/internal';
 import { xincludeProcessor } from '@/index';
 
 const FILES: Files = {
@@ -702,5 +709,280 @@ describe('XIncludeReader', () => {
     });
     while (reader.next() !== EventType.START_ELEMENT || reader.localName() !== 'part');
     expect(() => reader.close()).not.toThrow();
+  });
+});
+
+describe('reading on after a callback throws', () => {
+  const OWN_BASE = 'file:///doc/own/';
+  const PARTS: Files = {
+    [`${OWN_BASE}part.xml`]: '<!--c--><p><q>t</q><s/></p>',
+    [`${OWN_BASE}bad.xml`]: '<?xml version="2"?><p/>',
+    [`${OWN_BASE}outer.xml`]: `<o ${XI}><xi:include href="part.xml"/><u/></o>`,
+    [`${OWN_BASE}warned.xml`]: { bytes: utf8('<?xml version="1.0" encoding="UTF-8"?><w/>'), encoding: 'latin1' },
+  };
+
+  /** More events than any document here has, so that an error thrown for ever fails the test. */
+  const MAX_EVENTS = 60;
+
+  const refuse = () => {
+    throw new Error('refused');
+  };
+
+  /**
+   * A validator that reports an error at one point in the documents read: a start tag such as `<a`, an end tag
+   * such as `/a`, the start of an entity such as `&e`, or the end of a document such as `end p`.
+   */
+  function reporterAt(target: string): Validator {
+    return {
+      create: (context) => {
+        let root = '';
+        const visit = (current: string) => {
+          if (current === target) context.error(ErrorCode.VC_ELEMENT_VALID, target);
+        };
+        return {
+          dtd: () => undefined,
+          startElement: () => {
+            root ||= context.reader.name();
+            visit(`<${context.reader.name()}`);
+          },
+          endElement: () => visit(`/${context.reader.name()}`),
+          text: () => false,
+          markup: () => undefined,
+          entity: (name) => visit(`&${name}`),
+          endDocument: () => visit(`end ${root}`),
+        };
+      },
+    };
+  }
+
+  /** A document whose inclusions are in an element with an xml:base of its own. */
+  const main = (content: string) => `<!DOCTYPE r [<!ENTITY e "">]><r ${XI}><a xml:base="own/">${content}</a><z/></r>`;
+
+  /** Every event of a document, going on after each call that throws. */
+  async function readOn(reader: AsyncStreamReader): Promise<string[]> {
+    const seen: string[] = [];
+    while (reader.hasNext() && seen.length < MAX_EVENTS) {
+      try {
+        const type = reader.next();
+        // eslint-disable-next-line no-await-in-loop -- input arrives in order, each chunk before the next
+        if (type === EventType.NEED_INPUT) await reader.fill();
+        else seen.push(described(reader));
+      } catch (error) {
+        seen.push((error as Error).message);
+      }
+    }
+    return seen;
+  }
+
+  /** The current event as text: its type, name and attributes, and any text. */
+  function described(reader: AsyncStreamReader): string {
+    const count = reader.attributeCount();
+    const attributes = Array.from(
+      { length: count },
+      (_, i) => ` ${reader.attributeName(i)}=${reader.attributeValue(i)}`
+    );
+    return `${reader.eventType()} ${reader.name()}${attributes.join('')} ${reader.namespaceCount()} ${reader.name() === '' ? reader.text() : ''}`;
+  }
+
+  /** Reads a document from MAIN, going on after each throw, with a synchronous and an asynchronous reader. */
+  async function readInEachMode(xml: string, options: InputOptions): Promise<string[]> {
+    const source = { text: xml, systemId: MAIN };
+    const seen = await readOn(factory(PARTS, { options }).createStreamReader(source) as unknown as AsyncStreamReader);
+    const setup = { async: true, options };
+    const [, ...afterStart] = await readOn(factory(PARTS, setup).createAsyncStreamReader(source));
+    expect(afterStart).toEqual(seen);
+    return seen;
+  }
+
+  /** Reads a document with an error at `target`: `whole` with a handler that takes it, `seen` with one that throws. */
+  async function readWholeAndRefused(content: string, target: string): Promise<{ whole: string[]; seen: string[] }> {
+    const validator = reporterAt(target);
+    const whole = await readInEachMode(main(content), { validator, errorHandler: { error: () => undefined } });
+    const seen = await readInEachMode(main(content), { validator, errorHandler: { error: refuse } });
+    return { whole, seen };
+  }
+
+  const PART = '<xi:include href="part.xml"/>';
+  const MISSING = `<xi:include href="missing.xml"><xi:fallback><f/>${PART}</xi:fallback></xi:include>`;
+  const POINTER = '<xi:include href="part.xml" xpointer="element(/1/2)"/>';
+  const LATER = '<xi:include href="part.xml" xpointer="element(nope)element(/1/2)"/>';
+  const OWN_PART = '<b/><b><c/></b><xi:include href="" xpointer="element(/1/1/2)"/>';
+
+  it.each([
+    ['a start tag', PART, '<a'],
+    ['an end tag', PART, '/a'],
+    ['the start tag of an included document element', PART, '<p'],
+    ['its end tag', PART, '/p'],
+    ['a start tag inside it', PART, '<q'],
+    ['an end tag inside it', PART, '/q'],
+    ['a start tag of a document included in an included one', '<xi:include href="outer.xml"/>', '<p'],
+    ['an end tag of one', '<xi:include href="outer.xml"/>', '/q'],
+    ['a start tag at the top of a fallback', MISSING, '<f'],
+    ['its end tag', MISSING, '/f'],
+    ['the start tag a pointer selects', POINTER, '<s'],
+    ['its end tag', POINTER, '/s'],
+  ])('gives every other event as before, after %s', async (_, content, target) => {
+    const { whole, seen } = await readWholeAndRefused(content, target);
+    const at = seen.indexOf('refused');
+    expect(seen).toEqual(whole.with(at, 'refused'));
+    expect(whole[at]).toContain(target.slice(1));
+  });
+
+  it.each([
+    ['an xi:include', PART, '<xi:include'],
+    ['its end tag', PART, '/xi:include'],
+    ['the end of an included document', PART, 'end p'],
+    ['the end of a document included in an included one', '<xi:include href="outer.xml"/>', 'end p'],
+    ['an xi:fallback in use', MISSING, '<xi:fallback'],
+    ['its end tag', MISSING, '/xi:fallback'],
+    [
+      'a start tag in a fallback that is not used',
+      '<xi:include href="part.xml"><xi:fallback><g/></xi:fallback></xi:include>',
+      '<g',
+    ],
+    ['an entity in an xi:include', '<xi:include href="part.xml">&e;</xi:include>', '&e'],
+    ['a start tag before the one a pointer selects', POINTER, '<p'],
+    ['an end tag before it', POINTER, '/q'],
+    ['the end of a document read again for a later part of a pointer', LATER, 'end p'],
+  ])('gives every event as before, after %s, which is not given', async (_, content, target) => {
+    const { whole, seen } = await readWholeAndRefused(content, target);
+    expect(seen).toHaveLength(whole.length + 1);
+    expect(seen.filter((event) => event !== 'refused')).toEqual(whole);
+  });
+
+  it.each(['<a', '/a', '<xi:include', '<f', '/f', '<q', '/q', 'end p', 'end o'])(
+    'reads on alike whether the handler throws an error of its own or the one reported to it, at %s',
+    async (target) => {
+      const content = `${MISSING}<xi:include href="outer.xml"/>`;
+      const validator = reporterAt(target);
+      const own = await readInEachMode(main(content), { validator, errorHandler: { error: refuse } });
+      const rethrow = (error: XMLError) => {
+        throw error;
+      };
+      const rethrown = await readInEachMode(main(content), { validator, errorHandler: { error: rethrow } });
+      const expected = own.map((event) => (event === 'refused' ? expect.stringContaining('VC_ELEMENT_VALID') : event));
+      expect(own).toContain('refused');
+      expect(rethrown).toEqual(expected);
+    }
+  );
+
+  it.each(['<f', '<q', 'end p', 'end o'])('ends the document at an error no handler takes, at %s', (target) => {
+    const source = { text: main(`${MISSING}<xi:include href="outer.xml"/>`), systemId: MAIN };
+    const reader = factory(PARTS, { options: { validator: reporterAt(target) } }).createEventReader(source);
+    const error = errorOf(XMLError, () => [...reader]);
+    expect(error.code).toBe('VC_ELEMENT_VALID');
+    expect(errorOf(XMLError, () => reader.next())).toBe(error);
+    expect(errorOf(XMLError, () => reader.next())).toBe(error);
+  });
+
+  it('selects the right element of the document itself after tags before it were refused', async () => {
+    const { whole, seen } = await readWholeAndRefused(OWN_PART, '<b');
+    // Two in the document as read, and two in it as read again.
+    expect(seen.filter((event) => event === 'refused')).toHaveLength(4);
+    expect(seen.filter((event) => event !== 'refused')).toEqual(whole.filter((event) => !event.startsWith('1 b')));
+  });
+
+  it.each([
+    ['whole', '<xi:include href="entities.xml"/>'],
+    ['as a pointer selects', '<xi:include href="entities.xml" xpointer="element(/1/2/1)"/>'],
+    ['as a later part of a pointer selects', '<xi:include href="entities.xml" xpointer="element(no)element(/1/2/1)"/>'],
+    ['in a fallback', '<xi:include href="missing.xml"><xi:fallback>&own;</xi:fallback></xi:include>'],
+  ])('tells a listener of each entity once, in a document included %s, whichever call throws', async (_, content) => {
+    const doctype = '<!DOCTYPE d [<!ENTITY t "T"><!ENTITY o "<o><p:s>&t;</p:s></o>"><!ENTITY own "<v/>">]>';
+    const files = { ...PARTS, [`${OWN_BASE}entities.xml`]: `${doctype}<d xmlns:p="urn:p"><u/>&o;</d>` };
+    const read = async (refusedCall: number) => {
+      const source = { text: `${doctype}<r ${XI}><a xml:base="own/">${content}</a><z/></r>`, systemId: MAIN };
+      const reader = factory(files).createStreamReader(source);
+      const calls: string[] = [];
+      const record = (name: string) => (calls.push(name) === refusedCall ? refuse() : undefined);
+      (reader as Cursor)[SET_ENTITY_LISTENER]({ startEntity: record, endEntity: record });
+      return { seen: await readOn(reader as unknown as AsyncStreamReader), calls };
+    };
+    const whole = await read(0);
+    expect(whole.calls).not.toEqual([]);
+    for (let call = 1; call <= whole.calls.length; call++) {
+      // eslint-disable-next-line no-await-in-loop -- one reader at a time
+      const { seen, calls } = await read(call);
+      const at = seen.indexOf('refused');
+      expect(calls).toEqual(whole.calls);
+      // The throw comes in place of an event, or between two.
+      expect([whole.seen.with(at, 'refused'), whole.seen.toSpliced(at, 0, 'refused')]).toContainEqual(seen);
+    }
+  });
+
+  it('gives the tag after an entity of text whose end a listener refused, in an included document', async () => {
+    const files = { ...PARTS, [`${OWN_BASE}entity.xml`]: '<!DOCTYPE d [<!ENTITY t "T">]><d>&t;<u/></d>' };
+    const source = { text: main('<xi:include href="entity.xml"/>'), systemId: MAIN };
+    const read = (listener: Partial<EntityListener>) => {
+      const reader = factory(files).createStreamReader(source);
+      (reader as Cursor)[SET_ENTITY_LISTENER]({
+        startEntity: () => undefined,
+        endEntity: () => undefined,
+        ...listener,
+      });
+      return readOn(reader as unknown as AsyncStreamReader);
+    };
+    const whole = await read({});
+    const seen = await read({ endEntity: refuse });
+    expect(seen).toEqual(whole.toSpliced(seen.indexOf('refused'), 0, 'refused'));
+    expect(seen).toContain('refused');
+  });
+
+  it('asks no filter about an event that was refused', () => {
+    const options = { validator: reporterAt('<q'), errorHandler: { error: refuse } };
+    const reader = factory(PARTS, { options }).createStreamReader({ text: main(PART), systemId: MAIN });
+    const asked: string[] = [];
+    const filtered = createFilteredReader(reader, (r) => asked.push(`${r.eventType()} ${r.name()}`) > 0);
+    const read = () => {
+      while (filtered.next() !== EventType.END_DOCUMENT);
+    };
+    expect(read).toThrow('refused');
+    read();
+    expect(asked).toContain('2 q');
+    expect(asked).not.toContain('1 q');
+  });
+
+  /** What reading a document from MAIN throws first, and what it throws when read on. */
+  function firstErrors(content: string, options: InputOptions): string[] {
+    const reader = factory(PARTS, { options }).createStreamReader({ text: main(content), systemId: MAIN });
+    const read = () => {
+      while (reader.next() !== EventType.END_DOCUMENT);
+    };
+    return [errorOf(Error, read).message, errorOf(Error, read).message];
+  }
+
+  it('gives an included document whose XML declaration was refused', async () => {
+    const content = '<xi:include href="warned.xml"/>';
+    const whole = await readInEachMode(main(content), { errorHandler: { warning: () => undefined } });
+    const seen = await readInEachMode(main(content), { errorHandler: { warning: refuse } });
+    expect(seen.filter((event) => event !== 'refused')).toEqual(whole);
+    expect(seen).toHaveLength(whole.length + 1);
+    expect(whole).toContainEqual(expect.stringMatching(/^1 w /));
+  });
+
+  it('throws what the error handler threw for the XML declaration, which leaves no reader', () => {
+    const source = { ...(PARTS[`${OWN_BASE}warned.xml`] as object), systemId: MAIN };
+    const xml = factory(PARTS, { options: { errorHandler: { warning: refuse } } });
+    expect(() => xml.createStreamReader(source)).toThrow('refused');
+  });
+
+  const BOGUS = '<xi:include parse="bogus" href="part.xml"/>';
+
+  it('ends the document at a fatal error for which the error handler threw one of its own', () => {
+    const errors = firstErrors(BOGUS, { errorHandler: { fatalError: refuse } });
+    expect(errors).toEqual(['refused', expect.stringContaining('XINCLUDE_ATTRIBUTE')]);
+  });
+
+  it('ends the document when an included one cannot be opened, whatever the error handler threw for it', () => {
+    const errors = firstErrors('<xi:include href="bad.xml"/>', { errorHandler: { fatalError: refuse } });
+    expect(errors).toEqual(['refused', expect.stringContaining('WF_XML_DECLARATION')]);
+  });
+
+  it('throws what the error handler threw first, then the fatal error behind it', () => {
+    const codes: string[] = [];
+    const errorHandler = { error: refuse, fatalError: ({ code }: XMLError) => void codes.push(code) };
+    const errors = firstErrors(BOGUS, { validator: reporterAt('<xi:include'), errorHandler });
+    expect(errors).toEqual(['refused', expect.stringContaining('XINCLUDE_ATTRIBUTE')]);
+    expect(codes).toEqual(['XINCLUDE_ATTRIBUTE']);
   });
 });

@@ -1,5 +1,6 @@
 import type { ResolvedOptions } from '@/config/options';
 import type { AsyncInput } from '@/cursor/core/async-input';
+import type { ErrorReporter, ErrorState } from '@/cursor/core/error-reporter';
 import { EventCore } from '@/cursor/core/event-core';
 import type { EventProcessing } from '@/cursor/core/event-processing';
 import { doctypeOf, normalizedValue, tokenText } from '@/cursor/core/token-values';
@@ -34,6 +35,7 @@ import {
   ENCLOSING_BASE,
   type EnclosingBase,
   type EntityListener,
+  ERROR_REPORTER,
   EVENT_OFFSET,
   EVENT_POSITION,
   EXTERNAL_ENTITY,
@@ -44,6 +46,7 @@ import {
   SET_ENTITY_LISTENER,
   NAMESPACES_IN_SCOPE,
   outOfRange,
+  READ_EVENT,
   READER_OPTIONS,
 } from './internal.ts';
 import { NavigableReader } from './navigation.ts';
@@ -107,11 +110,18 @@ export class StreamReader extends NavigableReader {
   readonly #attributes: AttributeCollector;
   readonly #processing: EventProcessing;
 
-  constructor(inputSource: InputSource, options: ResolvedOptions, registry: DecoderRegistry, input: AsyncInput) {
+  /** With the `errorState` of a reader that includes this one's document, what a callback throws is left there for it. */
+  constructor(
+    inputSource: InputSource,
+    options: ResolvedOptions,
+    registry: DecoderRegistry,
+    input: AsyncInput,
+    errorState?: ErrorState
+  ) {
     super();
     this.#options = options;
     this.#copyStrings = options.copyStrings;
-    const core = new EventCore(this, options, inputSource, registry, input);
+    const core = new EventCore(this, options, inputSource, registry, input, errorState);
     this.#core = core;
     this.#elements = core.elements;
     this.#scopes = core.scopes;
@@ -121,8 +131,10 @@ export class StreamReader extends NavigableReader {
     if (input.isAsync) return;
     try {
       core.readDeclaration();
+      if (errorState === undefined) core.errors.throwCallbackError();
     } catch (error) {
-      throw core.errors.reportFatalError(error);
+      const reported = core.errors.reportFatalError(error);
+      throw errorState === undefined ? core.errors.toCallerError(reported) : reported;
     }
   }
 
@@ -144,8 +156,24 @@ export class StreamReader extends NavigableReader {
     this.#core.input.end();
   }
 
-  /** Moves to the next event and returns its type. */
+  /** Moves to the next event and returns its type; once an error has ended the document, throws it again (§1.2). */
   next(): EventType {
+    const core = this.#core;
+    const { errorState } = core.errors;
+    if (errorState.endedBy !== undefined) throw errorState.endedBy;
+    let event: EventType;
+    try {
+      event = this.#processing.passesStraightThrough ? core.advance() : this.#processing.next();
+      core.event = event;
+    } catch (error) {
+      throw core.errors.toCallerError(this.#handleError(error));
+    }
+    if (errorState.callbackError !== undefined) throw core.errors.toCallerError(undefined);
+    return event;
+  }
+
+  /** Moves to the next event as `next()` does, leaving what a callback threw at it deferred. @internal */
+  [READ_EVENT](): EventType {
     const core = this.#core;
     try {
       const event = this.#processing.passesStraightThrough ? core.advance() : this.#processing.next();
@@ -156,13 +184,13 @@ export class StreamReader extends NavigableReader {
     }
   }
 
-  /** Handles a failed `next()`: returns the XMLError to throw, which ends the document when it is one that does. */
+  /** Handles a failed read: returns what to throw, an XMLError when the document has ended at it. */
   #handleError(error: unknown): unknown {
     const core = this.#core;
     core.recover();
-    const thrown = core.errors.reportFatalError(error);
-    if (thrown === core.errors.endedBy) core.stop();
-    return thrown;
+    const reported = core.errors.reportFatalError(error);
+    if (core.errors.errorState.endedBy !== undefined) releaseMatchedText();
+    return reported;
   }
 
   /** Adds a filter that every event must pass. @internal */
@@ -197,6 +225,11 @@ export class StreamReader extends NavigableReader {
     const { depth, inProlog } = this.#elements;
     const isRootStartTag = event === EventCode.START_ELEMENT && depth === 1;
     return inProlog || isRootStartTag ? inputSource.length : undefined;
+  }
+
+  /** What reports the reader's errors and defers what callbacks throw. @internal */
+  get [ERROR_REPORTER](): ErrorReporter {
+    return this.#core.errors;
   }
 
   /** The options the reader reads with. @internal */
@@ -284,7 +317,7 @@ export class StreamReader extends NavigableReader {
 
   /** Whether there are more events after this one. */
   hasNext(): boolean {
-    return this.#core.event !== EventCode.END_DOCUMENT && !this.#core.failed;
+    return this.#core.errors.errorState.endedBy === undefined && this.eventType() !== EventCode.END_DOCUMENT;
   }
 
   /** The current event's type. */

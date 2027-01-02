@@ -53,7 +53,12 @@ export class EntityExpander {
 
   /** What reads external entities, made when first needed. */
   get external(): ExternalEntityReader {
-    this.#externalReader ??= new ExternalEntityReader(this.#options, this.#registry, this.#core.input);
+    this.#externalReader ??= new ExternalEntityReader(
+      this.#options,
+      this.#registry,
+      this.#core.errors,
+      this.#core.input
+    );
     return this.#externalReader;
   }
 
@@ -227,13 +232,10 @@ export class EntityExpander {
     const { entities, processing } = this.#core;
     const hidden = entities.depth === processing.validatorOnlyDepth;
     const { entityName, parent } = entities.checkEntityEnd(this.#core.elements.depth);
-    try {
-      // Listeners hear of it at the end of its text, before the core goes back to the text around it.
-      processing.entityEnded(entityName, parent, entities.depth - 1);
-    } finally {
-      entities.leave();
-      this.#core.tokenizer = parent;
-    }
+    // Listeners hear of it at the end of its text, before the core goes back to the text around it.
+    processing.entityEnded(entityName, parent, entities.depth - 1);
+    entities.leave();
+    this.#core.tokenizer = parent;
     if (!hidden) return undefined;
     processing.validatorOnlyDepth = 0;
     ({ name: this.referenceName, text: this.referenceText, offset: this.#core.offset } = this.#pendingReference);

@@ -50,7 +50,10 @@ export class XMLError extends Error {
   }
 }
 
-/** Receives warnings and errors; a fatal error reaches `fatalError` before it is thrown. */
+/**
+ * Receives warnings and errors; a fatal error reaches `fatalError` before it is thrown. What a handler throws
+ * comes out of `next()` in place of the event being read; unless the error was fatal, the next call reads on.
+ */
 export interface ErrorHandler {
   warning?(error: XMLError): void;
 

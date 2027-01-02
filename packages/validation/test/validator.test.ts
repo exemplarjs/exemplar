@@ -61,6 +61,60 @@ describe('dtdValidator', () => {
   });
 });
 
+describe('reading on after the error handler throws', () => {
+  /** More calls than any document here needs, so that an error thrown for ever fails the test. */
+  const MAX_NEXT_CALLS = 30;
+
+  /** Reads to the end with a handler that throws error number `refused`; returns each error, and what `next()` threw. */
+  function readOn(xml: string, refused: number): { errors: string[]; thrown: unknown[] } {
+    const errors: string[] = [];
+    const thrown: unknown[] = [];
+    const report = ({ code, description }: XMLError) => {
+      if (errors.push(`${code}: ${description}`) === refused) throw new Error('refused');
+    };
+    const factory = new XMLInputFactory({ validator: dtdValidator(), errorHandler: { error: report } });
+    const reader = factory.createStreamReader(xml);
+    for (let calls = 0; reader.hasNext() && calls < MAX_NEXT_CALLS; calls++) {
+      try {
+        reader.next();
+      } catch (error) {
+        thrown.push(error);
+      }
+    }
+    return { errors, thrown };
+  }
+
+  it.each([
+    ['an element the DOCTYPE does not declare', '<doc><head/><bad><b/></bad><foot><bad/></foot></doc>', 2],
+    ['an element out of place', '<doc><head/><foot/><item id="a">t<b/></item></doc>', 1],
+    ['an attribute that is not declared', '<doc><head/><item n="1" z="" id="a"/><item id="b" ref="a"/></doc>', 1],
+    ['content that is incomplete', '<doc><item id="a"/></doc>', 1],
+    ['text in an EMPTY element', '<doc><head/><item id="a"><b>t</b>t</item></doc>', 1],
+  ])('checks the rest of the document as before, after %s', (_, body, refused) => {
+    const xml = `${DTD}${body}`;
+    const { errors, thrown } = readOn(xml, refused);
+    expect(thrown).toEqual([new Error('refused')]);
+    expect(errors).toEqual(readOn(xml, 0).errors);
+  });
+
+  it('checks a document without a DOCTYPE to its end', () => {
+    const { errors, thrown } = readOn('<doc><a/><b>t</b></doc>', 1);
+    expect(thrown).toEqual([new Error('refused')]);
+    expect(errors).toEqual([
+      'VC_ROOT_ELEMENT: The document has no DOCTYPE to be valid against',
+      'VC_ELEMENT_VALID: The element type a is not declared',
+      'VC_ELEMENT_VALID: The element type b is not declared',
+    ]);
+  });
+
+  it('checks the content against the declarations after one that was refused', () => {
+    const xml = withSubset('doc', '<!ELEMENT doc ANY><!ELEMENT doc ANY><!ELEMENT a EMPTY>', '<doc><a/></doc>');
+    const { errors, thrown } = readOn(xml, 1);
+    expect(thrown).toEqual([new Error('refused')]);
+    expect(errors).toHaveLength(1);
+  });
+});
+
 describe('VC: Root Element Type (§2.8)', () => {
   it('accepts a root of the type the DOCTYPE names', () => {
     expect(validity('<!DOCTYPE a [<!ELEMENT a EMPTY>]><a/>')).toEqual([]);

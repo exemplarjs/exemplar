@@ -1,5 +1,6 @@
 import * as EventCode from '@/cursor/event-codes';
 import { EventType, isSkippable } from '@/cursor/event-type';
+import { ERROR_REPORTER } from '@/cursor/internal';
 import type { AsyncStreamReader, StreamReader as PublicStreamReader } from '@/cursor/readers';
 import type { StreamReader } from '@/cursor/stream-reader';
 import { cursorOf } from '@/filters/delegate';
@@ -57,9 +58,9 @@ class EventPump {
     this.#cursor = cursorOf(reader);
   }
 
-  /** Whether there are no more events: END_DOCUMENT has been read, and none is left of a batch. */
+  /** Whether there are no more events: END_DOCUMENT has been read, and neither an event nor an error is left of a batch. */
   get ended(): boolean {
-    return this.#hasReadEnd && this.#batch.length === 0;
+    return this.#hasReadEnd && this.#batch.length === 0 && this.#deferredError === undefined;
   }
 
   /** Whether the next read has to wait for input first. */
@@ -78,7 +79,7 @@ class EventPump {
     const reader = this.reader;
     this.#isInputExhausted = false;
     while (!this.#hasReadEnd) {
-      const type = this.#started ? reader.next() : firstEvent(reader);
+      const type = this.#nextType();
       if (type === EventCode.NEED_INPUT) {
         this.#isInputExhausted = true;
         return undefined;
@@ -89,6 +90,18 @@ class EventPump {
       if (accepts(this.#filters, event)) return event;
     }
     return undefined;
+  }
+
+  /** Moves the cursor on; a callback may throw at END_DOCUMENT, which then ends the events too. */
+  #nextType(): EventType {
+    const reader = this.reader;
+    try {
+      return this.#started ? reader.next() : firstEvent(reader);
+    } catch (error) {
+      const hasFailed = this.#cursor[ERROR_REPORTER].errorState.endedBy !== undefined;
+      this.#hasReadEnd = !hasFailed && reader.eventType() === EventCode.END_DOCUMENT;
+      throw error;
+    }
   }
 
   /** The next event, one left of a batch before any other; undefined as for `read`. */
